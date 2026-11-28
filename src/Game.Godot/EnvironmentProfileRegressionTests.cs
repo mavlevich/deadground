@@ -555,6 +555,49 @@ internal static class EnvironmentProfileRegressionTests
                 }
             }
 
+            // Verify multi-tier tree meshes (bark vs foliage alpha masks), UseCustomData, and destructible woodland reactions
+            using Godot.Collections.Array conArr = mapView.ConiferTreeMesh.SurfaceGetArrays(0);
+            Color[] conCols = conArr[(int)Mesh.ArrayType.Color].AsColorArray();
+            Require(conCols.Any(c => c.A < 0.25f) && conCols.Any(c => c.A > 0.75f),
+                "ConiferTreeMesh must encode both bark (A=0) and foliage (A=1) vertices.");
+            using Godot.Collections.Array decArr = mapView.DeciduousTreeMesh.SurfaceGetArrays(0);
+            Color[] decCols = decArr[(int)Mesh.ArrayType.Color].AsColorArray();
+            Require(decCols.Any(c => c.A < 0.25f) && decCols.Any(c => c.A > 0.75f),
+                "DeciduousTreeMesh must encode both bark (A=0) and foliage (A=1) vertices.");
+
+            Require(mapView.ConiferMultiMeshes.Count > 0 && mapView.ConiferMultiMeshes[0].Multimesh is { UseCustomData: true },
+                "Conifer MultiMeshes must enable UseCustomData for per-tree hue, char, burn glow, and defoliation.");
+            Require(mapView.DeciduousMultiMeshes.Count > 0 && mapView.DeciduousMultiMeshes[0].Multimesh is { UseCustomData: true },
+                "Deciduous MultiMeshes must enable UseCustomData for per-tree hue, char, burn glow, and defoliation.");
+
+            // Pick a tracked tree position, detonate an artillery strike on it, verify felling/defoliation/charring/burn + 0 B update
+            ForestDestructionController forestCtrl = mapView.ForestDestruction
+                ?? throw new InvalidOperationException("ForestDestructionController must be initialized.");
+            Require(forestCtrl.TryGetTreeState(0, out Vector3 sampleTreePos, out _, out _, out _, out _),
+                "ForestDestructionController must track woodland trees.");
+            int treesHit = mapView.ApplyForestExplosion(sampleTreePos, 32f, 1.0f);
+            Require(treesHit >= 1 && forestCtrl is { DamagedTreeCount: >= 1, FallenTreeCount: >= 1 },
+                $"Forest explosion at {sampleTreePos} must damage and fell nearby trees (hit={treesHit}).");
+            Require(forestCtrl.TryGetTreeState(0, out _, out float charAmt, out float burnGlow, out float foliageHp, out _),
+                "Unable to read damaged tree state.");
+            Require(charAmt > 0.6f && burnGlow > 0.5f && foliageHp < 0.35f,
+                $"Core hit tree must char (char={charAmt:F2}), burn (burn={burnGlow:F2}), and lose foliage (foliage={foliageHp:F2}).");
+
+            // Warm up once, then verify steady-state UpdateForest allocates 0 B while animating falling/burning trees
+            mapView.UpdateForest(0.05);
+            long forestAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 30; f++)
+            {
+                mapView.UpdateForest(0.033);
+            }
+            long forestAllocDelta = GC.GetAllocatedBytesForCurrentThread() - forestAllocBefore;
+            Require(forestAllocDelta == 0,
+                $"ForestDestructionController.Update must allocate 0 bytes in steady state, got {forestAllocDelta} B.");
+
+            mapView.ResetForestDestruction();
+            Require(mapView.ForestDestruction is { DamagedTreeCount: 0, FallenTreeCount: 0 },
+                "ResetForestDestruction must restore all trees to intact state.");
+
             // Remove mapView from tree -> _ExitTree must unsubscribe from fog.EnabledChanged (no leak / stale updates).
             scene.RemoveChild(mapView);
             fog.SetEnabled(false);

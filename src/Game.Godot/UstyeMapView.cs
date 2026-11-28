@@ -42,8 +42,9 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
     private ShaderMaterial? _asphaltMaterial;
     private ShaderMaterial? _gravelMaterial;
     private ShaderMaterial? _dirtPathMaterial;
-    private StandardMaterial3D? _coniferMat;
-    private StandardMaterial3D? _deciduousMat;
+    private ShaderMaterial? _coniferMat;
+    private ShaderMaterial? _deciduousMat;
+    private ForestDestructionController? _forestDestruction;
     private Material? _terrainMaterial;
     private Action<bool>? _fogEnabledHandler;
     private bool _vegetationShadowsEnabled = true;
@@ -67,6 +68,20 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
     public int TotalConiferCount => _coniferMultiMeshes.Sum(m => m.Multimesh?.InstanceCount ?? 0);
     public int TotalDeciduousCount => _deciduousMultiMeshes.Sum(m => m.Multimesh?.InstanceCount ?? 0);
     public IReadOnlyList<ScaleVehicle> ScaleVehicles => _scaleVehicles;
+    internal ForestDestructionController? ForestDestruction => _forestDestruction;
+
+    public void ProcessForestCombatEvents(ReadOnlySpan<DeadGround.Engine.CombatEventObservation> events) =>
+        _forestDestruction?.ProcessCombatEvents(events);
+
+    public void ProcessForestVehicleContacts(ReadOnlySpan<DeadGround.Engine.OwnUnitObservation> ownUnits) =>
+        _forestDestruction?.ProcessVehicleContacts(ownUnits);
+
+    public int ApplyForestExplosion(Vector3 worldPos, float radius, float intensity) =>
+        _forestDestruction?.ApplyExplosion(worldPos, radius, intensity) ?? 0;
+
+    public void UpdateForest(double delta) => _forestDestruction?.Update(delta);
+
+    public void ResetForestDestruction() => _forestDestruction?.ResetAll();
 
     public UstyeMapView(UstyePlanData? plan = null, bool includeScaleVehicles = false, float initialVehicleCameraSize = 4500f)
         : this(plan, includeScaleVehicles, null, initialVehicleCameraSize)
@@ -120,6 +135,9 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             _asphaltMaterial?.SetShaderParameter("fog_enabled", enabled);
             _gravelMaterial?.SetShaderParameter("fog_enabled", enabled);
             _dirtPathMaterial?.SetShaderParameter("fog_enabled", enabled);
+            _coniferMat?.SetShaderParameter("fog_enabled", enabled);
+            _deciduousMat?.SetShaderParameter("fog_enabled", enabled);
+            _forestDestruction?.SetFogEnabled(enabled);
         };
         _fogOverlay.EnabledChanged += _fogEnabledHandler;
     }
@@ -142,6 +160,9 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         ApplyRoadFog(_asphaltMaterial, fogTex, mapSize, fogEnabled);
         ApplyRoadFog(_gravelMaterial, fogTex, mapSize, fogEnabled);
         ApplyRoadFog(_dirtPathMaterial, fogTex, mapSize, fogEnabled);
+        ApplyRoadFog(_coniferMat, fogTex, mapSize, fogEnabled);
+        ApplyRoadFog(_deciduousMat, fogTex, mapSize, fogEnabled);
+        _forestDestruction?.SyncFogParameters(fogTex, mapSize, fogEnabled);
     }
 
     private static void ApplyRoadFog(ShaderMaterial? mat, ImageTexture? fogTex, Vector2 mapSize, bool fogEnabled)
@@ -186,14 +207,28 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             }
             _waterMaterial.SetShaderParameter("rain_ripple", w);
         }
-        if (_coniferMat is not null && EnvironmentProfile.TryParseHexColor(tints.ForestConiferHex, out Color conifer))
+        if (_coniferMat is not null)
         {
-            _coniferMat.AlbedoColor = conifer;
+            if (EnvironmentProfile.TryParseHexColor(tints.ForestConiferHex, out Color conifer))
+            {
+                Color lifted = conifer.Lerp(new Color("426d3b"), 0.48f);
+                _coniferMat.SetShaderParameter("foliage_tint", lifted);
+                _coniferMat.SetShaderParameter("foliage_alt_tint", lifted.Lerp(new Color("567d42"), 0.44f));
+                _coniferMat.SetShaderParameter("foliage_autumn_tint", lifted.Lerp(new Color("5e6834"), 0.55f));
+            }
+            _coniferMat.SetShaderParameter("wetness", w);
         }
-        if (_deciduousMat is not null && EnvironmentProfile.TryParseHexColor(tints.ForestDeciduousHex, out Color deciduous))
+        if (_deciduousMat is not null)
         {
-            _deciduousMat.AlbedoColor = deciduous;
+            if (EnvironmentProfile.TryParseHexColor(tints.ForestDeciduousHex, out Color deciduous))
+            {
+                _deciduousMat.SetShaderParameter("foliage_tint", deciduous);
+                _deciduousMat.SetShaderParameter("foliage_alt_tint", deciduous.Lerp(new Color("686c30"), 0.44f));
+                _deciduousMat.SetShaderParameter("foliage_autumn_tint", deciduous.Lerp(new Color("8f722e"), 0.62f));
+            }
+            _deciduousMat.SetShaderParameter("wetness", w);
         }
+        _forestDestruction?.SetWetness(w);
 
         // Procedural road shader applies wet albedo darkening, glistening tire ruts, and feathered shoulders.
         Color gravelColor = EnvironmentProfile.TryParseHexColor(tints.RoadsGravelHex, out Color parsedGravel)
@@ -302,7 +337,34 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         return 0.5f + 0.5f * (0.50f * s1 + 0.35f * s2 + 0.15f * s3);
     }
 
-    private static Color EvaluateTerrainColor(float wx, float wy, float wz, Vector3 norm, Vector3 lightDir)
+    private float SampleForestFloorAlpha(float wx, float wz)
+    {
+        // Encodes woodland floor humus/needle-duff mask in terrain vertex alpha (1.0 = open field, <1.0 = forest floor)
+        float alpha = 1.0f;
+        NumericsVector2 pt = new(wx, wz);
+        foreach (UstyePlanData.Region reg in _plan.Regions)
+        {
+            if (reg.Kind == "dense_forest")
+            {
+                if (UstyePlanData.PointInPolygon(pt, reg.Polygon))
+                {
+                    float n = SmoothNoise2D(wx + 73f, wz - 41f, 0.018f);
+                    alpha = MathF.Min(alpha, 0.14f + 0.18f * n);
+                }
+            }
+            else if (reg.Kind == "sparse_forest")
+            {
+                if (UstyePlanData.PointInPolygon(pt, reg.Polygon))
+                {
+                    float n = SmoothNoise2D(wx - 29f, wz + 67f, 0.016f);
+                    alpha = MathF.Min(alpha, 0.46f + 0.24f * n);
+                }
+            }
+        }
+        return alpha;
+    }
+
+    private Color EvaluateTerrainColor(float wx, float wy, float wz, Vector3 norm, Vector3 lightDir)
     {
         float macro = SmoothNoise2D(wx, wz, 1f / 350f);
 
@@ -321,7 +383,8 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         }
 
         float shade = Mathf.Clamp(0.55f + 0.45f * norm.Dot(lightDir), 0.35f, 1.0f);
-        return new Color(meadowBase.R * shade, meadowBase.G * shade, meadowBase.B * shade, 1f);
+        float forestAlpha = wy > 2.4f ? SampleForestFloorAlpha(wx, wz) : 1.0f;
+        return new Color(meadowBase.R * shade, meadowBase.G * shade, meadowBase.B * shade, forestAlpha);
     }
 
     private void SetupTerrain()
@@ -1518,29 +1581,31 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         return mesh;
     }
 
-    private static Mesh BuildConiferTreeMesh()
-    {
-        CylinderMesh primitive = new()
-        {
-            TopRadius = 0.15f,
-            BottomRadius = 3.2f,
-            Height = 13.0f,
-            RadialSegments = 7,
-            Rings = 1
-        };
-        return CreateOffsetMesh(primitive, new Vector3(0f, 13.0f * 0.5f, 0f));
-    }
+    private static Mesh BuildConiferTreeMesh() => TreeMeshBuilder.BuildConiferMesh();
 
-    private static Mesh BuildDeciduousTreeMesh()
+    private static Mesh BuildDeciduousTreeMesh() => TreeMeshBuilder.BuildDeciduousMesh();
+
+    private static ShaderMaterial CreateTreeMaterial(
+        string foliageTexturePath,
+        Color foliagePrimary,
+        Color foliageAlt,
+        Color foliageAutumn,
+        Color barkColor,
+        float birchBarkMix)
     {
-        SphereMesh primitive = new()
-        {
-            Radius = 4.0f,
-            Height = 8.5f,
-            RadialSegments = 8,
-            Rings = 5
-        };
-        return CreateOffsetMesh(primitive, new Vector3(0f, 8.5f * 0.5f, 0f));
+        Shader? treeShader = GD.Load<Shader>("res://UstyeTree.gdshader");
+        Texture2D? foliageTex = GD.Load<Texture2D>(foliageTexturePath);
+        Texture2D? macroTex = GD.Load<Texture2D>("res://Assets/Terrain/macro_noise.png");
+        ShaderMaterial mat = new() { Shader = treeShader };
+        if (foliageTex is not null) mat.SetShaderParameter("foliage_albedo", foliageTex);
+        if (macroTex is not null) mat.SetShaderParameter("macro_tex", macroTex);
+        mat.SetShaderParameter("foliage_tint", foliagePrimary);
+        mat.SetShaderParameter("foliage_alt_tint", foliageAlt);
+        mat.SetShaderParameter("foliage_autumn_tint", foliageAutumn);
+        mat.SetShaderParameter("bark_tint", barkColor);
+        mat.SetShaderParameter("birch_bark_mix", birchBarkMix);
+        mat.SetShaderParameter("wetness", 0f);
+        return mat;
     }
 
     private void SetupVegetation()
@@ -1549,22 +1614,24 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         AddChild(_vegetationRoot);
 
         _coniferTreeMesh = BuildConiferTreeMesh();
-        _coniferMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color("234226"),
-            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
-            SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled,
-            Roughness = 0.95f
-        };
+        _coniferMat = CreateTreeMaterial(
+            foliageTexturePath: "res://Assets/Foliage/conifer_branch_albedo.png",
+            foliagePrimary: new Color("365e32"),
+            foliageAlt: new Color("486f39"),
+            foliageAutumn: new Color("576032"),
+            barkColor: new Color("3c2d21"),
+            birchBarkMix: 0.0f);
 
         _deciduousTreeMesh = BuildDeciduousTreeMesh();
-        _deciduousMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color("42562c"),
-            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
-            SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled,
-            Roughness = 0.95f
-        };
+        _deciduousMat = CreateTreeMaterial(
+            foliageTexturePath: "res://Assets/Foliage/deciduous_branch_albedo.png",
+            foliagePrimary: new Color("40582c"),
+            foliageAlt: new Color("606631"),
+            foliageAutumn: new Color("866d2e"),
+            barkColor: new Color("4a4238"),
+            birchBarkMix: 0.42f);
+
+        Mesh understoryBushMesh = TreeMeshBuilder.BuildUnderstoryBushMesh();
 
         const float chunkSize = 500f;
         int chunkCols = (int)(_plan.ExtentX / chunkSize);
@@ -1572,6 +1639,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
 
         List<Transform3D>[,] coniferBuckets = new List<Transform3D>[chunkCols, chunkRows];
         List<Transform3D>[,] deciduousBuckets = new List<Transform3D>[chunkCols, chunkRows];
+        List<Transform3D>[,] understoryBuckets = new List<Transform3D>[chunkCols, chunkRows];
 
         for (int cz = 0; cz < chunkRows; cz++)
         {
@@ -1579,6 +1647,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             {
                 coniferBuckets[cx, cz] = [];
                 deciduousBuckets[cx, cz] = [];
+                understoryBuckets[cx, cz] = [];
             }
         }
 
@@ -1590,11 +1659,11 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
 
             if (region.Kind == "dense_forest")
             {
-                CollectChunkedTrees(poly, step: 26f, chunkSize, chunkCols, chunkRows, coniferBuckets);
+                CollectChunkedTrees(poly, step: 34f, clusterSpread: 7.4f, isDense: true, chunkSize, chunkCols, chunkRows, coniferBuckets, understoryBuckets);
             }
             else if (region.Kind == "sparse_forest")
             {
-                CollectChunkedTrees(poly, step: 42f, chunkSize, chunkCols, chunkRows, deciduousBuckets);
+                CollectChunkedTrees(poly, step: 44f, clusterSpread: 6.4f, isDense: false, chunkSize, chunkCols, chunkRows, deciduousBuckets, understoryBuckets);
             }
         }
 
@@ -1616,6 +1685,9 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
 
         _coniferMultiMeshes.Clear();
         _deciduousMultiMeshes.Clear();
+        List<(MultiMesh MultiMesh, List<Transform3D> Transforms)> coniferChunkData = [];
+        List<(MultiMesh MultiMesh, List<Transform3D> Transforms)> deciduousChunkData = [];
+        List<(MultiMesh MultiMesh, List<Transform3D> Transforms)> understoryChunkData = [];
 
         for (int cz = 0; cz < chunkRows; cz++)
         {
@@ -1627,6 +1699,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                     MultiMesh mm = new()
                     {
                         TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                        UseCustomData = true,
                         Mesh = _coniferTreeMesh,
                         InstanceCount = conifers.Count
                     };
@@ -1646,6 +1719,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                     };
                     _vegetationRoot.AddChild(mmi);
                     _coniferMultiMeshes.Add(mmi);
+                    coniferChunkData.Add((mm, conifers));
                 }
 
                 List<Transform3D> deciduous = deciduousBuckets[cx, cz];
@@ -1654,6 +1728,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                     MultiMesh mm = new()
                     {
                         TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                        UseCustomData = true,
                         Mesh = _deciduousTreeMesh,
                         InstanceCount = deciduous.Count
                     };
@@ -1673,9 +1748,48 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                     };
                     _vegetationRoot.AddChild(mmi);
                     _deciduousMultiMeshes.Add(mmi);
+                    deciduousChunkData.Add((mm, deciduous));
+                }
+
+                List<Transform3D> understory = understoryBuckets[cx, cz];
+                if (understory.Count > 0)
+                {
+                    MultiMesh mm = new()
+                    {
+                        TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                        UseCustomData = true,
+                        Mesh = understoryBushMesh,
+                        InstanceCount = understory.Count
+                    };
+                    for (int i = 0; i < understory.Count; i++)
+                    {
+                        mm.SetInstanceTransform(i, understory[i]);
+                    }
+
+                    MultiMeshInstance3D mmi = new()
+                    {
+                        Name = $"Understory_{cx}_{cz}",
+                        Multimesh = mm,
+                        MaterialOverride = _deciduousMat,
+                        CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                        VisibilityRangeEnd = 420f,
+                        VisibilityRangeEndMargin = 40f
+                    };
+                    _vegetationRoot.AddChild(mmi);
+                    understoryChunkData.Add((mm, understory));
                 }
             }
         }
+
+        _forestDestruction = new ForestDestructionController(chunkSize, chunkCols, chunkRows);
+        _forestDestruction.Initialize(
+            _vegetationRoot,
+            coniferChunkData,
+            deciduousChunkData,
+            (wx, wz) => SmoothNoise2D(wx + 211f, wz - 97f, 0.045f),
+            _plan.SampleTerrainElevation,
+            understoryChunkData);
+        SyncRoadFogParameters();
     }
 
     public bool VegetationShadowsEnabled => _vegetationShadowsEnabled;
@@ -1789,15 +1903,21 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
     private void CollectChunkedTrees(
         Vector2[] polygon,
         float step,
+        float clusterSpread,
+        bool isDense,
         float chunkSize,
         int chunkCols,
         int chunkRows,
-        List<Transform3D>[,] buckets)
+        List<Transform3D>[,] buckets,
+        List<Transform3D>[,] understoryBuckets)
     {
         float minX = float.MaxValue, maxX = float.MinValue;
         float minZ = float.MaxValue, maxZ = float.MinValue;
-        foreach (Vector2 p in polygon)
+        NumericsVector2[] numPoly = new NumericsVector2[polygon.Length];
+        for (int i = 0; i < polygon.Length; i++)
         {
+            Vector2 p = polygon[i];
+            numPoly[i] = new(p.X, p.Y);
             if (p.X < minX) minX = p.X;
             if (p.X > maxX) maxX = p.X;
             if (p.Y < minZ) minZ = p.Y;
@@ -1813,28 +1933,73 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         {
             for (float x = minX; x <= maxX; x += step)
             {
-                float jX = (SmoothNoise2D(x + 13f, z - 37f, 0.05f) - 0.5f) * (step * 0.7f);
-                float jZ = (SmoothNoise2D(x - 47f, z + 29f, 0.05f) - 0.5f) * (step * 0.7f);
-                Vector2 samplePt = new(x + jX, z + jZ);
+                // Broad grove density noise creates natural interlocking clusters with occasional narrow glades
+                float groveDensity = SmoothNoise2D(x * 0.7f + 31f, z * 0.7f - 53f, 0.014f);
+                if (isDense && groveDensity < 0.24f) continue;
 
-                NumericsVector2[] numPoly = new NumericsVector2[polygon.Length];
-                for (int i = 0; i < polygon.Length; i++) numPoly[i] = new(polygon[i].X, polygon[i].Y);
+                float jX = (SmoothNoise2D(x + 13f, z - 37f, 0.05f) - 0.5f) * (step * 0.65f);
+                float jZ = (SmoothNoise2D(x - 47f, z + 29f, 0.05f) - 0.5f) * (step * 0.65f);
+                Vector2 centerPt = new(x + jX, z + jZ);
 
-                if (UstyePlanData.PointInPolygon(new NumericsVector2(samplePt.X, samplePt.Y), numPoly) && !IsInClearing(samplePt))
+                if (!UstyePlanData.PointInPolygon(new NumericsVector2(centerPt.X, centerPt.Y), numPoly) || IsInClearing(centerPt))
                 {
-                    float y = _plan.SampleTerrainElevation(samplePt.X, samplePt.Y);
-                    if (y > 2.2f)
+                    continue;
+                }
+
+                // Place 2-3 clustered trees with interlocking crowns so woodland reads as dense European groves
+                int members = groveDensity > 0.60f ? 3 : 2;
+                float baseAngle = SmoothNoise2D(centerPt.X + 71f, centerPt.Y - 19f, 0.04f) * MathF.Tau;
+                for (int m = 0; m < members; m++)
+                {
+                    Vector2 samplePt = centerPt;
+                    if (m > 0)
                     {
-                        int cx = Math.Clamp((int)(samplePt.X / chunkSize), 0, chunkCols - 1);
-                        int cz = Math.Clamp((int)(samplePt.Y / chunkSize), 0, chunkRows - 1);
-
-                        float scale = 0.85f + 0.35f * SmoothNoise2D(samplePt.X, samplePt.Y, 0.08f);
-                        float rot = SmoothNoise2D(samplePt.X + 100f, samplePt.Y, 0.03f) * MathF.PI * 2f;
-
-                        Basis basis = Basis.Identity.Rotated(Vector3.Up, rot).Scaled(Vector3.One * scale);
-                        Transform3D t = new(basis, new Vector3(samplePt.X, y, samplePt.Y));
-                        buckets[cx, cz].Add(t);
+                        float ang = baseAngle + m * 2.15f + SmoothNoise2D(centerPt.X + m * 17f, centerPt.Y, 0.09f) * 0.8f;
+                        float dist = clusterSpread * (0.62f + 0.55f * SmoothNoise2D(centerPt.X, centerPt.Y + m * 23f, 0.08f));
+                        samplePt = new Vector2(centerPt.X + MathF.Cos(ang) * dist, centerPt.Y + MathF.Sin(ang) * dist);
+                        if (!UstyePlanData.PointInPolygon(new NumericsVector2(samplePt.X, samplePt.Y), numPoly) || IsInClearing(samplePt))
+                        {
+                            continue;
+                        }
                     }
+
+                    float y = _plan.SampleTerrainElevation(samplePt.X, samplePt.Y);
+                    if (y <= 2.2f) continue;
+
+                    int cx = Math.Clamp((int)(samplePt.X / chunkSize), 0, chunkCols - 1);
+                    int cz = Math.Clamp((int)(samplePt.Y / chunkSize), 0, chunkRows - 1);
+
+                    // Natural age/height diversity: dominant central canopy + shorter side companions
+                    float sizeBias = m == 0 ? 1.0f : (0.76f + 0.24f * SmoothNoise2D(samplePt.X + 19f, samplePt.Y, 0.11f));
+                    float scale = (0.78f + 0.50f * SmoothNoise2D(samplePt.X, samplePt.Y, 0.08f)) * sizeBias;
+                    float rot = SmoothNoise2D(samplePt.X + 100f, samplePt.Y, 0.03f) * MathF.Tau;
+                    float leanX = (SmoothNoise2D(samplePt.X - 61f, samplePt.Y + 43f, 0.07f) - 0.5f) * 0.10f;
+                    float leanZ = (SmoothNoise2D(samplePt.X + 83f, samplePt.Y - 19f, 0.07f) - 0.5f) * 0.10f;
+
+                    Basis basis = Basis.Identity
+                        .Rotated(Vector3.Up, rot)
+                        .Rotated(Vector3.Right, leanX)
+                        .Rotated(Vector3.Back, leanZ)
+                        .Scaled(Vector3.One * scale);
+                    buckets[cx, cz].Add(new Transform3D(basis, new Vector3(samplePt.X, y, samplePt.Y)));
+                }
+
+                // Tuck 1-2 low understory bushes around the cluster roots to ground trunks into the woodland floor
+                int bushCount = groveDensity > 0.52f ? 2 : 1;
+                for (int b = 0; b < bushCount; b++)
+                {
+                    float bAng = baseAngle + 1.05f + b * 2.85f;
+                    float bDist = clusterSpread * (0.45f + 0.45f * SmoothNoise2D(centerPt.X - b * 31f, centerPt.Y, 0.09f));
+                    Vector2 bPt = new(centerPt.X + MathF.Cos(bAng) * bDist, centerPt.Y + MathF.Sin(bAng) * bDist);
+                    float by = _plan.SampleTerrainElevation(bPt.X, bPt.Y);
+                    if (by <= 2.2f || IsInClearing(bPt)) continue;
+
+                    int bcx = Math.Clamp((int)(bPt.X / chunkSize), 0, chunkCols - 1);
+                    int bcz = Math.Clamp((int)(bPt.Y / chunkSize), 0, chunkRows - 1);
+                    float bScale = 0.72f + 0.58f * SmoothNoise2D(bPt.X + 41f, bPt.Y - 27f, 0.12f);
+                    float bRot = SmoothNoise2D(bPt.X, bPt.Y + 91f, 0.05f) * MathF.Tau;
+                    Basis bBasis = Basis.Identity.Rotated(Vector3.Up, bRot).Scaled(Vector3.One * bScale);
+                    understoryBuckets[bcx, bcz].Add(new Transform3D(bBasis, new Vector3(bPt.X, by, bPt.Y)));
                 }
             }
         }

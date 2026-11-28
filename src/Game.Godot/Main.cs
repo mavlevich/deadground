@@ -341,6 +341,8 @@ public partial class Main : Node3D
         float? overrideCameraPitchDeg = null;
         float overrideCameraFov = CameraRig.DefaultPerspectiveFov;
         bool usePerspectiveCamera = true;
+        bool demoForestShelling = false;
+        bool disableFogCli = false;
         Vector3? overrideCameraFocus = null;
         int port = 7777;
         bool enemyHoldFire = false;
@@ -419,6 +421,14 @@ public partial class Main : Node3D
                 else if (args[i] == "--enemy-hold-fire")
                 {
                     enemyHoldFire = true;
+                }
+                else if (args[i] == "--demo-forest-shelling")
+                {
+                    demoForestShelling = true;
+                }
+                else if (args[i] == "--no-fog")
+                {
+                    disableFogCli = true;
                 }
                 else if (args[i] == "--camera-size" && i + 1 < args.Length && float.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out float cSize))
                 {
@@ -1062,6 +1072,21 @@ public partial class Main : Node3D
         _buildingDestructionView?.UpdateLod(_cameraRig.Size);
         UpdateViews();
 
+        if (disableFogCli)
+        {
+            _fogOfWar?.SetEnabled(false);
+        }
+
+        if (demoForestShelling && _ustyeMapView is not null)
+        {
+            _fogOfWar?.SetEnabled(false);
+            Vector3 focus = _cameraRig.Focus;
+            _ustyeMapView.ApplyForestExplosion(focus + new Vector3(-24f, 0f, -12f), 42f, 1.0f);
+            _ustyeMapView.ApplyForestExplosion(focus + new Vector3(16f, 0f, -6f), 38f, 0.95f);
+            _ustyeMapView.ApplyForestExplosion(focus + new Vector3(-4f, 0f, 18f), 34f, 0.90f);
+            for (int s = 0; s < 22; s++) _ustyeMapView.UpdateForest(0.05);
+        }
+
         if (activeSettings.CaptureViewsDir is not null)
         {
             UstyePlanData plan = UstyePlanData.Load();
@@ -1470,6 +1495,12 @@ public partial class Main : Node3D
         _combatEffects.ProcessEvents(_session.Replica.Events, _unitViews, _session.Tick, _contactViews);
         _combatEffects.UpdateMissileWarningAudio(_session.Replica, (float)delta);
         _wreckViews.ProcessEvents(_session.Replica.Events, _session.Tick);
+        if (_ustyeMapView is not null)
+        {
+            _ustyeMapView.ProcessForestCombatEvents(_session.Replica.Events);
+            _ustyeMapView.ProcessForestVehicleContacts(_session.Replica.OwnUnits);
+            _ustyeMapView.UpdateForest(delta);
+        }
         _smokeView?.Update((float)delta, _session.Replica, _session.RenderTick);
         _buildingDestructionView?.Update(_session.Replica, (float)delta);
         if (_buildingGarrisonView is not null)
@@ -5583,6 +5614,7 @@ public partial class Main : Node3D
         _helpPanel?.Close();
         CancelActiveDrag();
         _selectionController.Reset();
+        _ustyeMapView?.ResetForestDestruction();
         _unitViews.Clear();
         _contactViews.Clear();
         _wreckViews.Clear();
