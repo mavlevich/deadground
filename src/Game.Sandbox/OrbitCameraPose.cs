@@ -6,7 +6,7 @@ namespace DeadGround.Sandbox;
 public sealed class OrbitCameraPose
 {
     public static readonly float DefaultPitch = MathF.Atan2(115f, 80f);
-    public const float MinPitch = 8f * MathF.PI / 180f;
+    public const float MinPitch = 15f * MathF.PI / 180f;
     public const float MaxPitch = 85f * MathF.PI / 180f;
     public float Yaw { get; private set; }
     public float Pitch { get; private set; } = DefaultPitch;

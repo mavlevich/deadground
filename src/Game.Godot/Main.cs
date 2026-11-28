@@ -338,6 +338,9 @@ public partial class Main : Node3D
         string? smokeCaptureDir = null;
         string? orderPreviewCaptureDir = null;
         float? overrideCameraSize = null;
+        float? overrideCameraPitchDeg = null;
+        float overrideCameraFov = CameraRig.DefaultPerspectiveFov;
+        bool usePerspectiveCamera = true;
         Vector3? overrideCameraFocus = null;
         int port = 7777;
         bool enemyHoldFire = false;
@@ -421,6 +424,27 @@ public partial class Main : Node3D
                 {
                     overrideCameraSize = cSize;
                     i++;
+                }
+                else if (args[i] == "--camera-pitch" && i + 1 < args.Length && float.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out float cPitch))
+                {
+                    overrideCameraPitchDeg = cPitch;
+                    i++;
+                }
+                else if (args[i] == "--camera-fov" && i + 1 < args.Length && float.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out float cFov))
+                {
+                    overrideCameraFov = Math.Clamp(cFov, 25f, 80f);
+                    i++;
+                }
+                else if (args[i] == "--projection" && i + 1 < args.Length)
+                {
+                    string proj = args[i + 1].Trim().ToLowerInvariant();
+                    usePerspectiveCamera = proj is not ("ortho" or "orthogonal");
+                    i++;
+                }
+                else if (args[i].StartsWith("--projection=", StringComparison.OrdinalIgnoreCase))
+                {
+                    string proj = args[i]["--projection=".Length..].Trim().ToLowerInvariant();
+                    usePerspectiveCamera = proj is not ("ortho" or "orthogonal");
                 }
                 else if (args[i] == "--benchmark-zoom-to" && i + 1 < args.Length && float.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out float zoomTo))
                 {
@@ -900,6 +924,12 @@ public partial class Main : Node3D
             _cameraRig.Model.SetSizeLimits(30f, 5500f);
             _cameraRig.FarClipMargin = 3000f;
             _cameraRig.GroundHeight = (x, z) => _map.GetHeight(x, z);
+        }
+        _cameraRig.SetPerspective(usePerspectiveCamera, overrideCameraFov);
+        if (overrideCameraPitchDeg.HasValue)
+        {
+            float targetPitchRad = overrideCameraPitchDeg.Value * (MathF.PI / 180f);
+            _cameraRig.Orbit(0f, targetPitchRad - _cameraRig.ViewPitch);
         }
         _cameraRig.SetDefaultView(initialFocus, initialCameraSize);
         _environmentView?.UpdateShadowTierForCamera(_cameraRig.Size, _activeShadowMapLayers);
@@ -1427,9 +1457,9 @@ public partial class Main : Node3D
         _unitViews.FaceHealthBars(_camera.GlobalTransform.Basis);
         int lodInstantiationBudget = _lodBudgetPerFrame;
         int lodSwitches = 0;
-        lodSwitches += _unitViews.UpdateLod(_cameraRig.Size, ref lodInstantiationBudget);
-        lodSwitches += _contactViews.UpdateLod(_cameraRig.Size, ref lodInstantiationBudget);
-        lodSwitches += _wreckViews.UpdateLod(_cameraRig.Size, ref lodInstantiationBudget);
+        lodSwitches += _unitViews.UpdateLod(_camera, ref lodInstantiationBudget);
+        lodSwitches += _contactViews.UpdateLod(_camera, ref lodInstantiationBudget);
+        lodSwitches += _wreckViews.UpdateLod(_camera, ref lodInstantiationBudget);
         _buildingDestructionView?.UpdateLod(_cameraRig.Size);
         long effectsStart = collectBench ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         _wreckViews.UpdateEffects(delta, _cameraRig.Focus, _cameraRig.Size, _session.Tick);
@@ -1876,7 +1906,7 @@ public partial class Main : Node3D
             _cameraRig.CenterOn(_panAnchor.Value + new Vector3(offsetX, 0f, offsetZ));
         }
         _cameraRig.Update(delta, allowInput: !_benchmarkActive && !_settingsPanel.IsOpen && !_pauseMenu.IsOpen && !_helpPanel.IsOpen);
-        _environmentView?.UpdateHazeForCamera(_cameraRig.Size, _cameraRig.Focus, _cameraRig.ViewPitch, _cameraRig.ViewYaw);
+        _environmentView?.UpdateHazeForCamera(_cameraRig.Size, _cameraRig.Focus, _cameraRig.EffectivePitch, _cameraRig.ViewYaw);
         _environmentView?.UpdateShadowTierForCamera(_cameraRig.Size, _activeShadowMapLayers);
         _environmentView?.UpdateShadowFade(delta);
         UpdateTerrainLodStep(_terrainView, _camera, _cachedTerrainViewportHeightPx);
@@ -2708,6 +2738,17 @@ public partial class Main : Node3D
                 return;
             }
 
+            if (key.Keycode == Key.P && key.ShiftPressed && !key.CtrlPressed && !key.MetaPressed && !key.AltPressed)
+            {
+                bool nextPerspective = !_cameraRig.IsPerspective;
+                _cameraRig.SetPerspective(nextPerspective, CameraRig.DefaultPerspectiveFov);
+                _status.Text = nextPerspective
+                    ? $"Camera projection: Perspective (FOV {_cameraRig.Fov:F0} deg, Shift+P to toggle)"
+                    : "Camera projection: Orthogonal (Shift+P to toggle)";
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+
             if (key.Keycode is Key.F10 or Key.O)
             {
                 CancelActiveDrag();
@@ -2757,7 +2798,7 @@ public partial class Main : Node3D
                     GetViewport().SetInputAsHandled();
                     return;
                 }
-                if (key.Keycode == Key.P && !key.CtrlPressed && !key.MetaPressed && !key.AltPressed)
+                if (key.Keycode == Key.P && !key.ShiftPressed && !key.CtrlPressed && !key.MetaPressed && !key.AltPressed)
                 {
                     _provingGroundPanel?.TogglePlacementMode();
                     GetViewport().SetInputAsHandled();
@@ -3727,13 +3768,11 @@ public partial class Main : Node3D
     private bool TryGetGroundPositionUnderMouse(Vector2 mousePos, out NumericsVector2 groundPos)
     {
         groundPos = default;
-        Vector3 origin = _camera.ProjectRayOrigin(mousePos);
-        Vector3 normal = _camera.ProjectRayNormal(mousePos);
-
-        if (MathF.Abs(normal.Y) < 1e-5f) return false;
-        float t = -origin.Y / normal.Y;
-        if (t < 0f) return false;
-        Vector3 hit = origin + normal * t;
+        float maxRayDist = MathF.Max(2600f, _cameraRig.Size * 4.5f);
+        if (!CameraRig.TryIntersectHorizontalPlane(_camera, mousePos, 0f, maxRayDist, out Vector3 hit))
+        {
+            return false;
+        }
         if (hit.X < 0f || hit.X > _map.Width || hit.Z < 0f || hit.Z > _map.Depth) return false;
         groundPos = new NumericsVector2(hit.X, hit.Z);
         return true;
@@ -6280,20 +6319,16 @@ public partial class Main : Node3D
     private void TryPlaceProvingGroundUnit(Vector2 mousePos, bool keepPlacing)
     {
         if (_session is not LocalSession local || _provingGroundPanel is null) return;
-        Vector3 origin = _camera.ProjectRayOrigin(mousePos);
-        Vector3 normal = _camera.ProjectRayNormal(mousePos);
-        if (MathF.Abs(normal.Y) < 1e-5f) return;
-
-        // Intersect at ProvingGround base elevation and refine once against HeightMap
-        float t = (ProvingGroundScenario.BaseHeight - origin.Y) / normal.Y;
-        if (t < 0f) return;
-        Vector3 hit = origin + normal * t;
+        float maxRayDist = MathF.Max(2600f, _cameraRig.Size * 4.5f);
+        if (!CameraRig.TryIntersectHorizontalPlane(_camera, mousePos, ProvingGroundScenario.BaseHeight, maxRayDist, out Vector3 hit))
+        {
+            return;
+        }
         if (hit.X < 8f || hit.X > _map.Width - 8f || hit.Z < 8f || hit.Z > _map.Depth - 8f) return;
         float terrainY = _map.GetHeight(hit.X, hit.Z);
-        float tRefined = (terrainY - origin.Y) / normal.Y;
-        if (tRefined > 0f)
+        if (CameraRig.TryIntersectHorizontalPlane(_camera, mousePos, terrainY, maxRayDist, out Vector3 refinedHit))
         {
-            hit = origin + normal * tRefined;
+            hit = refinedHit;
         }
         if (hit.X < 8f || hit.X > _map.Width - 8f || hit.Z < 8f || hit.Z > _map.Depth - 8f) return;
 

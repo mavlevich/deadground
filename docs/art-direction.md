@@ -53,6 +53,11 @@ Strong atmosphere, light, and weather are core pillars of the visual experience,
 
 ## 7. Camera Tiers, Side Identification, and Color Hierarchy
 
+Calibration camera baseline (locked for repeatable visual reviews):
+- **Projection and FOV:** Perspective projection with tunable baseline vertical **FOV 43 deg** (`Shift+P` debug toggle to Orthogonal for proportion checks).
+- **Pitch and zoom checkpoints:** Primary tactical pitch **55 deg**, low-angle horizon check **20 deg** (orbit bounds **15 to 85 deg**, no auto zoom-pitch in v1). Standard comparison zoom sizes: **150 m** (tactical combat) and **500 m** (operational overview).
+- **Tactical badges:** Fixed screen-space pixel size (`RoleBadgeOverlay`) projected from unit world positions so unit identification remains constant across perspective depth.
+
 Design visual readability explicitly across three camera distances:
 
 - **Close zoom:** Material character, soldier posture and weapon handling, vehicle mechanical details.

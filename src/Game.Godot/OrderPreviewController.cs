@@ -164,7 +164,17 @@ internal sealed class OrderPreviewController
     {
         Vector3 origin = camera.ProjectRayOrigin(screenPos);
         Vector3 dir = camera.ProjectRayNormal(screenPos);
-        float rayFar = camera.Far;
+        if (camera.Projection == Camera3D.ProjectionType.Perspective && dir.Y > CameraRig.MinGroundClickRayDownY)
+        {
+            hitPoint3D = default;
+            supportSurface = 0;
+            surfaceHeight = 0f;
+            hitStructureId = default;
+            return false;
+        }
+        float rayFar = camera.Projection == Camera3D.ProjectionType.Perspective
+            ? MathF.Min(camera.Far, MathF.Max(2600f, camera.Size * 4.5f))
+            : camera.Far;
 
         System.Numerics.Vector3 start = new(origin.X, origin.Y, origin.Z);
         System.Numerics.Vector3 end = start + new System.Numerics.Vector3(dir.X, dir.Y, dir.Z) * rayFar;

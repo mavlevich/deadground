@@ -574,6 +574,51 @@ internal static class ClientRegressionTests
             Require(rig.Focus == new Vector3(100, 0, 100), "ResetToDefault did not restore new default focus.");
             Require(rig.Size == 160f, "ResetToDefault did not restore new default size.");
 
+            // Verify Perspective mode: tunable default FOV, EffectivePitch over hills, per-unit distance LOD metric, and horizon ray guard
+            Require(MathF.Abs(OrbitCameraPose.MinPitch - 15f * MathF.PI / 180f) < 0.001f,
+                $"OrbitCameraPose.MinPitch must be 15 deg, got {OrbitCameraPose.MinPitch * 180f / MathF.PI:F2} deg.");
+            rig.SetPerspective(true);
+            Require(rig.IsPerspective && MathF.Abs(camera.Fov - CameraRig.DefaultPerspectiveFov) < 0.01f,
+                $"SetPerspective(true) must configure Perspective projection with FOV {CameraRig.DefaultPerspectiveFov}, got {camera.Projection} / {camera.Fov}.");
+
+            rig.ResetToDefault();
+            rig.Orbit(0f, OrbitCameraPose.MinPitch - rig.ViewPitch);
+            float flatEffectivePitch = rig.EffectivePitch;
+            Require(MathF.Abs(flatEffectivePitch - OrbitCameraPose.MinPitch) < 0.01f,
+                $"Flat EffectivePitch should match MinPitch, got {flatEffectivePitch:F3} vs {OrbitCameraPose.MinPitch:F3}.");
+
+            // When GroundHeight lifts the camera over a hill, EffectivePitch must exceed ViewPitch so sky/haze match actual camera sightline
+            rig.GroundHeight = (_, _) => 120f;
+            rig.Orbit(0f, 0f);
+            Require(rig.EffectivePitch > rig.ViewPitch + 0.1f,
+                $"Hill-clamped camera must raise EffectivePitch above ViewPitch (effective={rig.EffectivePitch:F3}, orbit={rig.ViewPitch:F3}).");
+            rig.GroundHeight = null;
+            rig.Orbit(0f, 0f);
+
+            // Distance-based LOD metric in Perspective matches Size at focus, drops for foreground units, rises for far horizon units
+            float focusLodMetric = CameraRig.ComputeEffectiveCameraSize(camera, rig.Focus);
+            Require(MathF.Abs(focusLodMetric - rig.Size) < 1.0f,
+                $"Perspective LOD metric at focus must match Size ({rig.Size:F1}), got {focusLodMetric:F1}.");
+            Vector3 toCam = (camera.Position - rig.Focus).Normalized();
+            Vector3 nearUnitPos = rig.Focus + toCam * (camera.Position.DistanceTo(rig.Focus) * 0.72f);
+            Vector3 farUnitPos = rig.Focus - toCam * 250f;
+            float nearMetric = CameraRig.ComputeEffectiveCameraSize(camera, nearUnitPos);
+            float farMetric = CameraRig.ComputeEffectiveCameraSize(camera, farUnitPos);
+            Require(nearMetric < UnitView.Lod1CameraSize && farMetric > UnitView.Lod2CameraSize,
+                $"Perspective per-unit LOD metric must differentiate near ({nearMetric:F1}) vs far ({farMetric:F1}) units at low pitch.");
+
+            // Horizon ray guard: clicking near top sky/horizon at MinPitch must fail, clicking center ground must succeed
+            Vector2 vp = scene.GetViewport().GetVisibleRect().Size;
+            if (vp.X > 10f && vp.Y > 10f)
+            {
+                bool hitSky = CameraRig.TryIntersectHorizontalPlane(camera, new Vector2(vp.X * 0.5f, 1f), 0f, 2600f, out _);
+                bool hitCenter = CameraRig.TryIntersectHorizontalPlane(camera, new Vector2(vp.X * 0.5f, vp.Y * 0.5f), 0f, 2600f, out Vector3 centerHit);
+                Require(!hitSky, "Horizon/sky click at MinPitch must be rejected by TryIntersectHorizontalPlane.");
+                Require(hitCenter && centerHit.DistanceTo(rig.Focus) < 10f,
+                    $"Center ground click at MinPitch must hit near focus, got hit={hitCenter} dist={centerHit.DistanceTo(rig.Focus):F1}.");
+            }
+            rig.SetPerspective(false);
+
             // Faction home focus mapping
             Vector3 fallback = new(64, 0, 64);
             Vector3 sovietHome = Main.GetDefaultHomeFocus("battle", 1, fallback, hasExplicitFocus: false);

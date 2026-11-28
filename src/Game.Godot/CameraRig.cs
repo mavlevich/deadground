@@ -10,6 +10,9 @@ namespace DeadGround.Client;
 /// </summary>
 internal sealed class CameraRig
 {
+    public const float DefaultPerspectiveFov = 43f;
+    public const float MinGroundClickRayDownY = -0.035f;
+
     private readonly Camera3D _camera;
     private readonly CameraModel _model;
     private readonly OrbitCameraPose _orbit = new();
@@ -17,6 +20,7 @@ internal sealed class CameraRig
     private float _defaultSize;
     private float _shakeTrauma;
     private float _shakePhase;
+    private float _effectivePitch = OrbitCameraPose.DefaultPitch;
 
     public CameraModel Model => _model;
     public Vector3 Focus => new(_model.Focus.X, _model.Focus.Y, _model.Focus.Z);
@@ -26,14 +30,57 @@ internal sealed class CameraRig
     public float DefaultSize => _defaultSize;
     public float ViewYaw => _orbit.Yaw;
     public float ViewPitch => _orbit.Pitch;
+    public float EffectivePitch => _effectivePitch;
+    public float Fov => _camera.Fov;
     public bool IsPerspective => _camera.Projection == Camera3D.ProjectionType.Perspective;
     public Func<float, float, float>? GroundHeight { get; set; }
 
-    public void SetPerspective(bool enabled)
+    public void SetPerspective(bool enabled, float fov = DefaultPerspectiveFov)
     {
         _camera.Projection = enabled ? Camera3D.ProjectionType.Perspective : Camera3D.ProjectionType.Orthogonal;
-        _camera.Fov = 55f;
+        _camera.Fov = Math.Clamp(fov, 25f, 80f);
         SyncCamera();
+    }
+
+    public static float ComputeEffectiveCameraSize(Camera3D camera, Vector3 worldPos)
+    {
+        if (camera.Projection != Camera3D.ProjectionType.Perspective)
+        {
+            return camera.Size;
+        }
+        float twoTanHalfFov = 2f * MathF.Tan(camera.Fov * (MathF.PI / 360f));
+        return ComputeEffectiveCameraSize(camera.Position, worldPos, twoTanHalfFov);
+    }
+
+    internal static float ComputeEffectiveCameraSize(Vector3 cameraPos, Vector3 worldPos, float twoTanHalfFov)
+    {
+        float dist = cameraPos.DistanceTo(worldPos);
+        return dist * twoTanHalfFov;
+    }
+
+    public static bool TryIntersectHorizontalPlane(
+        Camera3D camera,
+        Vector2 screenPos,
+        float planeY,
+        float maxRayDistance,
+        out Vector3 hit)
+    {
+        hit = default;
+        Vector3 origin = camera.ProjectRayOrigin(screenPos);
+        Vector3 dir = camera.ProjectRayNormal(screenPos);
+        if (camera.Projection == Camera3D.ProjectionType.Perspective)
+        {
+            if (dir.Y > MinGroundClickRayDownY) return false;
+        }
+        else if (MathF.Abs(dir.Y) < 1e-5f)
+        {
+            return false;
+        }
+
+        float t = (planeY - origin.Y) / dir.Y;
+        if (t < 0f || t > maxRayDistance) return false;
+        hit = origin + dir * t;
+        return true;
     }
 
     public void DragOrbit(Vector2 relative)
@@ -194,8 +241,13 @@ internal sealed class CameraRig
         Vector3 position = focus + new Vector3(offset.X, offset.Y, offset.Z) * distance;
         if (GroundHeight is not null)
             position.Y = MathF.Max(position.Y, GroundHeight(position.X, position.Z) + 6f);
+        Vector3 toCamera = position - focus;
+        float horizDist = MathF.Sqrt(toCamera.X * toCamera.X + toCamera.Z * toCamera.Z);
+        _effectivePitch = MathF.Atan2(MathF.Max(0f, toCamera.Y), MathF.Max(1e-4f, horizDist));
         _camera.Position = position;
-        _camera.Far = distance + size / MathF.Sin(_orbit.Pitch) + FarClipMargin;
+        _camera.Near = IsPerspective ? Math.Clamp(distance * 0.005f, 0.25f, 8.0f) : 0.05f;
+        float sinPitch = MathF.Sin(MathF.Max(_effectivePitch, 0.15f));
+        _camera.Far = distance + size / sinPitch + FarClipMargin;
         _camera.LookAt(focus, Vector3.Up);
     }
 }
