@@ -1192,12 +1192,14 @@ Visual style, materials, terrain priority, lighting/weather, and VFX rules are d
 
 ### 18.1 Camera controls
 
-- Orthogonal projection camera.
+- Perspective projection camera by default (`CameraRig.DefaultPerspectiveFov = 43 deg`, tunable baseline calibrated against both proving ground and Ustye), with a `Shift+P` debug toggle to switch between `Perspective` and `Orthogonal` at runtime (and `--projection <perspective|ortho>` CLI override).
 - Unified WASD and arrow key panning with normalized diagonal displacement, speed scaling proportionally to `CurrentSize / ReferenceSize`, clamped to map boundaries `[0, MapWidth]` and `[0, MapDepth]`.
 - Immediate stop on key release without inertia or drift.
-- Exponential zoom smoothing: `1 - exp(-12 * delta)`, frame-rate independent over arbitrary frame rates.
-- Space key restores default focus and zoom size.
-- The camera looks down at the focus along a fixed direction and backs off as the orthographic size grows, with the far plane following it. At a wide zoom the near rows of the view would otherwise start behind the camera and the near half of the map would be clipped.
+- Free camera orbit (`MMB` or `Alt+LMB/RMB`) within pitch bounds `[15 deg, 85 deg]` (default pitch `~55.2 deg`, no automatic zoom-pitch curve in v1 so manual orbit stays unambiguous). `Space` restores default focus, zoom size, yaw, and pitch.
+- `CameraRig.EffectivePitch` is derived from the actual camera-to-focus transform after terrain clearance clamping (`GroundHeight + 6 m`), so sky background and atmospheric haze always follow the real camera sightline over hills.
+- Perspective distance scales from `CurrentSize / (2 * tan(fov / 2))` with dynamic `Near` (`0.25..8.0 m`) and pitch-scaled `Far` planes; Orthogonal mode keeps the camera backed off behind the full visible view.
+- Ground-click picking guards against near-horizon rays (`dir.Y > -0.035`) and excessive click ray distances at low pitch angles so grazing clicks near the horizon do not issue accidental multi-kilometer orders.
+- Role badges and tactical unit icons render at fixed screen-space pixel sizes via `Camera3D.UnprojectPosition` (culled behind the camera).
 - Panning and zooming remain active while issuing move/attack orders and selecting units.
 
 Selection and control groups (client presentation only):
@@ -1336,8 +1338,7 @@ still require large-battle render validation before setting production GPU budge
   assets at import: procedural mottling, dirt, streaks, sun fade and, for the M60, MERDC Winter Verdant
   camouflage, all without UVs. Import compression, automatic LODs and shadow meshes are disabled for
   them because running gear meshes carry motion data in UV and UV2.
-- Each unit view holds the three authored LODs and switches by orthographic camera size: LOD0 below
-  45, LOD1 below 95, LOD2 beyond. Turret aim and barrel recoil are applied to every LOD.
+- Each unit view holds the three authored LODs and switches by screen-equivalent camera scale: in `Perspective`, each unit evaluates `2 * distToCamera * tan(fov / 2)` (matching `CurrentSize` at the focus while giving closer foreground units higher detail and far horizon units coarser LODs); in `Orthogonal`, it uses `camera.Size`. Thresholds are LOD0 below 45, LOD1 below 95, LOD2 beyond. Turret aim and barrel recoil are applied to every LOD.
 - Track motion is presentation only. The view accumulates travel per side from interpolated
   displacement, with a turn differential from the change in replicated heading, clamped so heading snaps
   do not spin the tracks. The travel goes to the shader as a per-instance parameter. Wheels rotate

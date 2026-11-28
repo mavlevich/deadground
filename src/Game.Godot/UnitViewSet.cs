@@ -318,6 +318,32 @@ internal sealed class UnitViewSet(Node3D parent, HeightMap map, Func<ushort, int
         return switches;
     }
 
+    internal int UpdateLod(Camera3D camera)
+    {
+        int unlimited = int.MaxValue;
+        return UpdateLod(camera, ref unlimited);
+    }
+
+    internal int UpdateLod(Camera3D camera, ref int remainingInstantiations)
+    {
+        _cameraSize = camera.Size;
+        bool isPerspective = camera.Projection == Camera3D.ProjectionType.Perspective;
+        if (!isPerspective)
+        {
+            return UpdateLod(camera.Size, ref remainingInstantiations);
+        }
+
+        Vector3 camPos = camera.Position;
+        float twoTanHalfFov = 2f * MathF.Tan(camera.Fov * (MathF.PI / 360f));
+        int switches = 0;
+        foreach (UnitView view in Views.Values)
+        {
+            float effectiveSize = CameraRig.ComputeEffectiveCameraSize(camPos, view.Root.Position, twoTanHalfFov);
+            if (view.UpdateLod(effectiveSize, ref remainingInstantiations)) switches++;
+        }
+        return switches;
+    }
+
     internal void UpdateSelectionVisuals()
     {
         foreach ((EntityId id, UnitView view) in Views)

@@ -101,6 +101,31 @@ internal sealed class ContactViewSet(
         return switches;
     }
 
+    internal int UpdateLod(Camera3D camera)
+    {
+        int unlimited = int.MaxValue;
+        return UpdateLod(camera, ref unlimited);
+    }
+
+    internal int UpdateLod(Camera3D camera, ref int remainingInstantiations)
+    {
+        _cameraSize = camera.Size;
+        if (camera.Projection != Camera3D.ProjectionType.Perspective)
+        {
+            return UpdateLod(camera.Size, ref remainingInstantiations);
+        }
+
+        Vector3 camPos = camera.Position;
+        float twoTanHalfFov = 2f * MathF.Tan(camera.Fov * (MathF.PI / 360f));
+        int switches = 0;
+        foreach (ContactView view in Views.Values)
+        {
+            float effectiveSize = CameraRig.ComputeEffectiveCameraSize(camPos, view.Root.Position, twoTanHalfFov);
+            if (view.UpdateLod(effectiveSize, ref remainingInstantiations)) switches++;
+        }
+        return switches;
+    }
+
     internal void Clear()
     {
         foreach (ContactView view in Views.Values)
