@@ -44,6 +44,10 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
     private ShaderMaterial? _dirtPathMaterial;
     private ShaderMaterial? _coniferMat;
     private ShaderMaterial? _deciduousMat;
+    private ShaderMaterial? _panelkaMaterial;
+    private readonly MultiMeshInstance3D?[] _panelkaLodInstances = new MultiMeshInstance3D?[3];
+    private int _panelkaLodLevel;
+    private int _panelkaSectionCount;
     private ForestDestructionController? _forestDestruction;
     private Material? _terrainMaterial;
     private Action<bool>? _fogEnabledHandler;
@@ -68,6 +72,8 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
     public int TotalConiferCount => _coniferMultiMeshes.Sum(m => m.Multimesh?.InstanceCount ?? 0);
     public int TotalDeciduousCount => _deciduousMultiMeshes.Sum(m => m.Multimesh?.InstanceCount ?? 0);
     public IReadOnlyList<ScaleVehicle> ScaleVehicles => _scaleVehicles;
+    public int PanelkaSectionCount => _panelkaSectionCount;
+    internal ShaderMaterial? PanelkaMaterial => _panelkaMaterial;
     internal ForestDestructionController? ForestDestruction => _forestDestruction;
 
     public void ProcessForestCombatEvents(ReadOnlySpan<DeadGround.Engine.CombatEventObservation> events, UnitCatalog? catalog = null) =>
@@ -137,6 +143,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             _dirtPathMaterial?.SetShaderParameter("fog_enabled", enabled);
             _coniferMat?.SetShaderParameter("fog_enabled", enabled);
             _deciduousMat?.SetShaderParameter("fog_enabled", enabled);
+            _panelkaMaterial?.SetShaderParameter("fog_enabled", enabled);
             _forestDestruction?.SetFogEnabled(enabled);
         };
         _fogOverlay.EnabledChanged += _fogEnabledHandler;
@@ -162,6 +169,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         ApplyRoadFog(_dirtPathMaterial, fogTex, mapSize, fogEnabled);
         ApplyRoadFog(_coniferMat, fogTex, mapSize, fogEnabled);
         ApplyRoadFog(_deciduousMat, fogTex, mapSize, fogEnabled);
+        ApplyRoadFog(_panelkaMaterial, fogTex, mapSize, fogEnabled);
         _forestDestruction?.SyncFogParameters(fogTex, mapSize, fogEnabled);
     }
 
@@ -229,6 +237,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             _deciduousMat.SetShaderParameter("wetness", w);
         }
         _forestDestruction?.SetWetness(w);
+        _panelkaMaterial?.SetShaderParameter("wetness", w);
 
         // Procedural road shader applies wet albedo darkening, glistening tire ruts, and feathered shoulders.
         Color gravelColor = EnvironmentProfile.TryParseHexColor(tints.RoadsGravelHex, out Color parsedGravel)
@@ -1140,11 +1149,19 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         _structuresRoot = new Node3D { Name = "StructuresRoot" };
         AddChild(_structuresRoot);
 
+        Texture2D? concreteAlb = GD.Load<Texture2D>("res://Assets/Buildings/Panelka1464/Textures/concrete_panel_albedo.png");
+        Texture2D? concreteNrm = GD.Load<Texture2D>("res://Assets/Buildings/Panelka1464/Textures/concrete_panel_normal.png");
+
         StandardMaterial3D panelBlockMat = new()
         {
             AlbedoColor = new Color("ababa7"),
+            AlbedoTexture = concreteAlb,
+            NormalEnabled = concreteNrm is not null,
+            NormalTexture = concreteNrm,
+            NormalScale = 0.55f,
+            Uv1Triplanar = true,
+            Uv1Scale = new Vector3(0.22f, 0.22f, 0.22f),
             DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
-            SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled,
             Roughness = 0.90f
         };
 
@@ -1157,9 +1174,14 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
 
         StandardMaterial3D warehouseWallMat = new()
         {
-            AlbedoColor = new Color("656e6d"),
+            AlbedoColor = new Color("747c79"),
+            AlbedoTexture = concreteAlb,
+            NormalEnabled = concreteNrm is not null,
+            NormalTexture = concreteNrm,
+            NormalScale = 0.65f,
+            Uv1Triplanar = true,
+            Uv1Scale = new Vector3(0.18f, 0.18f, 0.18f),
             DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
-            SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled,
             Roughness = 0.88f
         };
 
@@ -1181,9 +1203,14 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
 
         StandardMaterial3D waterTowerMat = new()
         {
-            AlbedoColor = new Color("888e92"),
+            AlbedoColor = new Color("90969a"),
+            AlbedoTexture = concreteAlb,
+            NormalEnabled = concreteNrm is not null,
+            NormalTexture = concreteNrm,
+            NormalScale = 0.55f,
+            Uv1Triplanar = true,
+            Uv1Scale = new Vector3(0.20f, 0.20f, 0.20f),
             DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
-            SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled,
             Roughness = 0.85f
         };
 
@@ -1193,6 +1220,13 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             Roughness = 0.65f,
             Metallic = 0.30f
         };
+
+        bool hasPanelkaGlb = BuildingDestructionView.TryLoadPanelkaIntactLods(
+            out Mesh? panelkaLod0,
+            out Mesh? panelkaLod1,
+            out Mesh? panelkaLod2);
+        List<(Transform3D Transform, Color Tint)> panelkaSections = [];
+        uint blockOrdinal = 0;
 
         foreach (UstyePlanData.Structure structure in _plan.Structures)
         {
@@ -1206,45 +1240,73 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
 
             if (structure.Kind == "panel_block")
             {
-                MeshInstance3D blockMesh = new()
+                if (hasPanelkaGlb)
                 {
-                    Name = "BlockBody",
-                    Mesh = new BoxMesh { Size = new Vector3(size.X, structure.Height, size.Y) },
-                    MaterialOverride = panelBlockMat,
-                    Position = new Vector3(center.X, baseElevation + structure.Height * 0.5f, center.Y)
-                };
-                node.AddChild(blockMesh);
+                    // Replace plain box placeholder with 5 chained authentic Series 1-464 pod'ezd sections
+                    // spanning the exact logical 80 x 18 x 15 m footprint with courtyard-facing entrances (+Z / -Z).
+                    const float refW = 14.4f;
+                    const float refD = 11.8f;
+                    const float refH = 13.75f;
+                    int sectionCount = Math.Max(1, (int)MathF.Round(size.X / 16.0f));
+                    float sectionWidth = size.X / sectionCount;
+                    float scaleX = sectionWidth / refW;
+                    float scaleY = structure.Height / refH;
+                    float scaleZ = size.Y / refD;
+                    // Face entrances (+Z) toward the central town avenue and inner courtyards
+                    float yaw = center.Y >= 2450f ? MathF.PI : 0f;
+                    Basis rotScale = new Basis(Vector3.Up, yaw).Scaled(new Vector3(scaleX, scaleY, scaleZ));
+                    Color blockTint = BuildingDestructionView.GetSovietFacadeTint(blockOrdinal++);
 
-                for (int floor = 1; floor <= 4; floor++)
-                {
-                    float yBand = baseElevation + floor * (structure.Height / 5f);
-                    MeshInstance3D bandNorth = new()
+                    for (int s = 0; s < sectionCount; s++)
                     {
-                        Name = $"WindowBand_N_{floor}",
-                        Mesh = new BoxMesh { Size = new Vector3(size.X * 0.92f, 1.1f, 0.15f) },
-                        MaterialOverride = windowBandMat,
-                        Position = new Vector3(center.X, yBand, center.Y - size.Y * 0.5f - 0.08f)
-                    };
-                    node.AddChild(bandNorth);
-
-                    MeshInstance3D bandSouth = new()
-                    {
-                        Name = $"WindowBand_S_{floor}",
-                        Mesh = new BoxMesh { Size = new Vector3(size.X * 0.92f, 1.1f, 0.15f) },
-                        MaterialOverride = windowBandMat,
-                        Position = new Vector3(center.X, yBand, center.Y + size.Y * 0.5f + 0.08f)
-                    };
-                    node.AddChild(bandSouth);
+                        float sx = min.X + (s + 0.5f) * sectionWidth;
+                        float sy = _plan.SampleTerrainElevation(sx, center.Y);
+                        Transform3D tr = new(rotScale, new Vector3(sx, sy, center.Y));
+                        panelkaSections.Add((tr, blockTint));
+                    }
                 }
-
-                MeshInstance3D roofBorder = new()
+                else
                 {
-                    Name = "RoofParapet",
-                    Mesh = new BoxMesh { Size = new Vector3(size.X + 0.4f, 0.6f, size.Y + 0.4f) },
-                    MaterialOverride = panelBlockMat,
-                    Position = new Vector3(center.X, baseElevation + structure.Height + 0.3f, center.Y)
-                };
-                node.AddChild(roofBorder);
+                    MeshInstance3D blockMesh = new()
+                    {
+                        Name = "BlockBody",
+                        Mesh = new BoxMesh { Size = new Vector3(size.X, structure.Height, size.Y) },
+                        MaterialOverride = panelBlockMat,
+                        Position = new Vector3(center.X, baseElevation + structure.Height * 0.5f, center.Y)
+                    };
+                    node.AddChild(blockMesh);
+
+                    for (int floor = 1; floor <= 4; floor++)
+                    {
+                        float yBand = baseElevation + floor * (structure.Height / 5f);
+                        MeshInstance3D bandNorth = new()
+                        {
+                            Name = $"WindowBand_N_{floor}",
+                            Mesh = new BoxMesh { Size = new Vector3(size.X * 0.92f, 1.1f, 0.15f) },
+                            MaterialOverride = windowBandMat,
+                            Position = new Vector3(center.X, yBand, center.Y - size.Y * 0.5f - 0.08f)
+                        };
+                        node.AddChild(bandNorth);
+
+                        MeshInstance3D bandSouth = new()
+                        {
+                            Name = $"WindowBand_S_{floor}",
+                            Mesh = new BoxMesh { Size = new Vector3(size.X * 0.92f, 1.1f, 0.15f) },
+                            MaterialOverride = windowBandMat,
+                            Position = new Vector3(center.X, yBand, center.Y + size.Y * 0.5f + 0.08f)
+                        };
+                        node.AddChild(bandSouth);
+                    }
+
+                    MeshInstance3D roofBorder = new()
+                    {
+                        Name = "RoofParapet",
+                        Mesh = new BoxMesh { Size = new Vector3(size.X + 0.4f, 0.6f, size.Y + 0.4f) },
+                        MaterialOverride = panelBlockMat,
+                        Position = new Vector3(center.X, baseElevation + structure.Height + 0.3f, center.Y)
+                    };
+                    node.AddChild(roofBorder);
+                }
             }
             else if (structure.Kind == "warehouse")
             {
@@ -1304,6 +1366,50 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                 node.AddChild(tank);
             }
         }
+
+        if (hasPanelkaGlb && panelkaSections.Count > 0)
+        {
+            _panelkaMaterial = BuildingDestructionView.CreatePanelkaPbrMaterial();
+            _panelkaSectionCount = panelkaSections.Count;
+            _panelkaLodLevel = 0;
+
+            Mesh?[] lodMeshes = [panelkaLod0, panelkaLod1, panelkaLod2];
+            for (int lod = 0; lod < 3; lod++)
+            {
+                MultiMesh mm = new()
+                {
+                    TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                    UseCustomData = true,
+                    Mesh = lodMeshes[lod],
+                    InstanceCount = panelkaSections.Count,
+                    VisibleInstanceCount = panelkaSections.Count
+                };
+
+                for (int i = 0; i < panelkaSections.Count; i++)
+                {
+                    mm.SetInstanceTransform(i, panelkaSections[i].Transform);
+                    mm.SetInstanceCustomData(i, panelkaSections[i].Tint);
+                }
+
+                MultiMeshInstance3D mmi = new()
+                {
+                    Name = $"PanelkaBlocks_LOD{lod}",
+                    Multimesh = mm,
+                    MaterialOverride = _panelkaMaterial,
+                    CastShadow = lod < 2
+                        ? GeometryInstance3D.ShadowCastingSetting.On
+                        : GeometryInstance3D.ShadowCastingSetting.Off,
+                    Visible = lod == 0,
+                    CustomAabb = new Aabb(
+                        new Vector3(0f, -10f, 0f),
+                        new Vector3(_plan.ExtentX, 120f, _plan.ExtentZ))
+                };
+                _structuresRoot.AddChild(mmi);
+                _panelkaLodInstances[lod] = mmi;
+            }
+
+            SyncRoadFogParameters();
+        }
     }
 
     private void SetupLocalContext()
@@ -1311,9 +1417,17 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         _contextRoot = new Node3D { Name = "LocalContextRoot" };
         AddChild(_contextRoot);
 
+        Texture2D? courtyardAlb = GD.Load<Texture2D>("res://Assets/Buildings/Panelka1464/Textures/concrete_panel_albedo.png");
+        Texture2D? courtyardNrm = GD.Load<Texture2D>("res://Assets/Buildings/Panelka1464/Textures/concrete_panel_normal.png");
         StandardMaterial3D concretePadMat = new()
         {
-            AlbedoColor = new Color("555759"),
+            AlbedoColor = new Color("6a6d70"),
+            AlbedoTexture = courtyardAlb,
+            NormalEnabled = courtyardNrm is not null,
+            NormalTexture = courtyardNrm,
+            NormalScale = 0.40f,
+            Uv1Triplanar = true,
+            Uv1Scale = new Vector3(0.16f, 0.16f, 0.16f),
             Roughness = 0.90f
         };
 
@@ -2039,6 +2153,25 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         foreach (ScaleVehicle sv in _scaleVehicles)
         {
             sv.UpdateLod(cameraSize);
+        }
+    }
+
+    public void UpdateBuildingLods(float cameraSize)
+    {
+        if (_panelkaSectionCount == 0)
+            return;
+
+        int targetLod = cameraSize <= 220f ? 0 : cameraSize <= 480f ? 1 : 2;
+        if (targetLod == _panelkaLodLevel)
+            return;
+
+        _panelkaLodLevel = targetLod;
+        for (int i = 0; i < 3; i++)
+        {
+            if (_panelkaLodInstances[i] is { } inst)
+            {
+                inst.Visible = i == targetLod;
+            }
         }
     }
 

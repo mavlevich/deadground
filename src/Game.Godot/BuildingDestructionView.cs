@@ -10,8 +10,9 @@ namespace DeadGround.Client;
 /// all intact sections on the map), settled impassable battle ruins render via 2 asymmetric Rubble
 /// MultiMesh batches, and actively damaged sections borrow a pre-allocated modular floor rig
 /// crowned by an asymmetric jagged upper-wall ruin cap (Top_Jagged_Cap).
-/// Live collapse transitions use a dense billowing dust curtain + multi-slab debris ejection +
-/// brief structural shudder and swap behind peak dust opacity (never sliding whole floor boxes).
+/// Live collapse transitions use a multi-stage gravity pancake collapse with cascading floor tilt,
+/// per-floor impact debris bursts, radial ground-hugging concrete dust surge, and post-collapse
+/// smoldering smoke rising from the charred ruin skeleton.
 /// Re-observed ruins from fog of war snap directly to settled visuals without replaying collapse FX.
 /// Zero gameplay logic, zero steady-state heap allocations.
 /// </summary>
@@ -22,9 +23,13 @@ internal sealed class BuildingDestructionView : IDisposable
     private const float ReferenceDepth = 11.8f;
     private const float ReferenceFloorHeight = 2.75f;
     private const float ReferenceRubbleHeight = 1.65f;
-    private const float CollapseSwapDelaySec = 0.22f;
-    private const float CollapseShudderDurationSec = 0.42f;
-    private const int MaxDustPuffs = 96;
+    private const float CollapsePreBreakSec = 0.16f;
+    private const float CollapseFallEndSec = 1.24f;
+    private const float CollapseTotalDurationSec = 1.52f;
+    private const float CollapseGravity = 16.5f;
+    private const float CollapseFloorCascadeDelaySec = 0.065f;
+    private const float CollapseCrushDurationSec = 0.14f;
+    private const int MaxDustPuffs = 160;
     private const int InitialDamagedRigPoolSize = 24;
     private const float Lod1CameraSize = 180.0f;
     private const float Lod2CameraSize = 420.0f;
@@ -74,26 +79,34 @@ internal sealed class BuildingDestructionView : IDisposable
         public byte ObservedBreachMask;
         public ushort ObservedHealth;
 
-        // Dust-masked structural shudder transition state (brief shudder -> swap behind dust -> settle)
+        // Cascading gravity pancake collapse state (pre-break shudder -> floor-by-floor fall & crush -> settle)
         public bool AnimatingCollapse;
         public bool CollapseSwapped;
         public float CollapseElapsed;
         public byte CollapseFromFloors;
         public byte CollapseToFloors;
+        public uint CollapseFloorImpactMask;
+        public float CollapseTiltSign;
+        public float SmolderRemainingSec;
+        public float SmolderCooldownSec;
     }
 
     private struct DustPuff
     {
         public bool Active;
         public MeshInstance3D Mesh;
-        public StandardMaterial3D Material;
+        public ShaderMaterial Material;
         public Vector3 Position;
         public Vector3 Velocity;
+        public Color BaseColor;
+        public float VerticalAccel;
+        public float Seed;
         public float Age;
         public float Lifetime;
         public float StartScale;
         public float EndScale;
         public float PeakAlpha;
+        public bool IsFlash;
     }
 
     private readonly Node3D _root;
@@ -112,6 +125,9 @@ internal sealed class BuildingDestructionView : IDisposable
     private readonly Mesh _roofMesh;
     private readonly Mesh _rubbleMeshA;
     private readonly Mesh _rubbleMeshB;
+    private readonly ShaderMaterial? _panelkaPbrMaterial;
+    private FogOfWarView? _fogOverlay;
+    private Action<bool>? _fogEnabledHandler;
 
     private readonly MultiMesh[] _intactLodMultiMeshes = new MultiMesh[3];
     private readonly MultiMeshInstance3D[] _intactLodInstances = new MultiMeshInstance3D[3];
@@ -135,6 +151,7 @@ internal sealed class BuildingDestructionView : IDisposable
     private readonly float[] _observedMaxYOverrides;
     private int _nextDustPuff;
     private uint _lastProcessedEventId;
+    private bool _demoFreezeReplicaSync;
     private bool _disposed;
 
     internal bool LoadedGlbAsset { get; }
@@ -214,18 +231,20 @@ internal sealed class BuildingDestructionView : IDisposable
 
         _debrisPool = new DebrisPhysicsPool(_root, slabAMesh, slabBMesh, chunkCMesh);
         _soundBank = new BuildingDestructionSoundBank(_root);
+        _panelkaPbrMaterial = LoadedGlbAsset ? CreatePanelkaPbrMaterial() : null;
 
-        // Pre-allocate pooled concrete dust puff billows for dense dust-curtain collapse masking (0 runtime allocs)
-        SphereMesh sharedPuffMesh = new() { Radius = 1.0f, Height = 1.65f, RadialSegments = 10, Rings = 6 };
+        // Pre-allocate pooled soft billowy dust/smoke billboards (0 runtime allocs, no hard sphere rims)
+        QuadMesh sharedPuffMesh = new() { Size = new Vector2(2.2f, 2.2f) };
+        Shader? puffShader = GD.Load<Shader>("res://BuildingDustPuff.gdshader");
+        Texture2D? puffNoise = GD.Load<Texture2D>("res://Assets/Terrain/macro_noise.png");
         for (int i = 0; i < MaxDustPuffs; i++)
         {
-            StandardMaterial3D mat = new()
-            {
-                AlbedoColor = new Color(0.70f, 0.68f, 0.63f, 0.0f),
-                Roughness = 1.0f,
-                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.PerVertex
-            };
+            ShaderMaterial mat = new() { Shader = puffShader };
+            if (puffNoise is not null) mat.SetShaderParameter("noise_tex", puffNoise);
+            mat.SetShaderParameter("puff_color", new Color(0.70f, 0.68f, 0.63f, 0.0f));
+            mat.SetShaderParameter("puff_seed", (i * 0.6180339f) % 1.0f);
+            mat.SetShaderParameter("puff_age", 0.0f);
+            mat.SetShaderParameter("puff_is_flash", 0.0f);
             MeshInstance3D mi = new()
             {
                 Name = $"DustPuff_{i}",
@@ -235,7 +254,7 @@ internal sealed class BuildingDestructionView : IDisposable
                 Visible = false
             };
             _root.AddChild(mi);
-            _dustPuffs[i] = new DustPuff { Mesh = mi, Material = mat };
+            _dustPuffs[i] = new DustPuff { Mesh = mi, Material = mat, Seed = (i * 0.6180339f) % 1.0f };
         }
 
         int validCount = 0;
@@ -266,6 +285,7 @@ internal sealed class BuildingDestructionView : IDisposable
             MultiMesh mm = new()
             {
                 TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                UseCustomData = true,
                 InstanceCount = batchCap,
                 VisibleInstanceCount = 0,
                 Mesh = lodMeshes[lod]
@@ -274,6 +294,7 @@ internal sealed class BuildingDestructionView : IDisposable
             {
                 Name = $"PanelkaIntactBatch_LOD{lod}",
                 Multimesh = mm,
+                MaterialOverride = _panelkaPbrMaterial,
                 CustomAabb = BatchCustomAabb,
                 CastShadow = lod < 2 ? GeometryInstance3D.ShadowCastingSetting.On : GeometryInstance3D.ShadowCastingSetting.Off,
                 Visible = lod == 0
@@ -298,6 +319,7 @@ internal sealed class BuildingDestructionView : IDisposable
             {
                 Name = v == 0 ? "PanelkaRubbleBatchA" : "PanelkaRubbleBatchB",
                 Multimesh = mm,
+                MaterialOverride = _panelkaPbrMaterial,
                 CustomAabb = BatchCustomAabb,
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
                 Visible = false
@@ -350,6 +372,7 @@ internal sealed class BuildingDestructionView : IDisposable
                 RubbleWorldTransform = rubbleTransform,
                 UseRubbleVariantB = (spec.Id.Value & 1) == 1,
                 CapMirrorSign = (spec.Id.Value & 1) == 0 ? 1f : -1f,
+                CollapseTiltSign = ((spec.Id.Value / 2) & 1) == 0 ? 1f : -1f,
                 Mode = VisualMode.IntactBatched,
                 BatchSlot = -1,
                 ObservedFloorsStanding = spec.Profile.FloorsTotal,
@@ -446,7 +469,7 @@ internal sealed class BuildingDestructionView : IDisposable
 
         // 2. Synchronize visual modules with authoritative FoW-filtered StructureObservation records
         ReadOnlySpan<StructureObservation> structures = replica.Structures;
-        for (int i = 0; i < structures.Length; i++)
+        for (int i = 0; !_demoFreezeReplicaSync && i < structures.Length; i++)
         {
             StructureObservation obs = structures[i];
             if (!_idToSection.TryGetValue(obs.Id, out int idx))
@@ -483,6 +506,7 @@ internal sealed class BuildingDestructionView : IDisposable
                     {
                         // Re-observed ruins or non-live state jump: snap directly to settled battle-ruin visuals
                         sec.AnimatingCollapse = false;
+                        sec.SmolderRemainingSec = 0f;
                         ApplySettledVisualState(idx, sec);
                     }
                 }
@@ -493,19 +517,25 @@ internal sealed class BuildingDestructionView : IDisposable
                     if (newlyBreached != 0 && (_liveDamageEventThisFrame[idx] || _liveCollapseEventThisFrame[idx]))
                     {
                         SpawnBreachDust(sec, newlyBreached);
+                        sec.SmolderRemainingSec = MathF.Max(sec.SmolderRemainingSec, 9.0f);
+                        sec.SmolderCooldownSec = 0.25f;
                     }
                 }
             }
         }
 
-        // 3. Advance active dust-masked structural shudder transitions
+        // 3. Advance active cascading pancake collapse transitions and post-collapse smoldering smoke
         for (int i = 0; i < _sections.Length; i++)
         {
             SectionVisual sec = _sections[i];
-            if (!sec.AnimatingCollapse)
-                continue;
-
-            AdvanceCollapseTransition(i, sec, deltaSeconds);
+            if (sec.AnimatingCollapse)
+            {
+                AdvanceCollapseTransition(i, sec, deltaSeconds);
+            }
+            else if (sec.SmolderRemainingSec > 0f)
+            {
+                AdvanceSmolderingSmoke(sec, deltaSeconds);
+            }
         }
 
         // 4. Advance Variant A MultiMesh debris physics and dust clouds
@@ -546,6 +576,13 @@ internal sealed class BuildingDestructionView : IDisposable
         }
     }
 
+    private static readonly Color ConcreteDustColor = new(0.70f, 0.68f, 0.63f, 1.0f);
+    private static readonly Color DarkFireSmokeColor = new(0.16f, 0.15f, 0.14f, 1.0f);
+    private static readonly Color CollapseFlashColor = new(1.00f, 0.62f, 0.22f, 1.0f);
+    private static readonly StringName PuffColorParam = "puff_color";
+    private static readonly StringName PuffAgeParam = "puff_age";
+    private static readonly StringName PuffIsFlashParam = "puff_is_flash";
+
     private void BeginDustMaskedCollapse(int secIdx, SectionVisual sec, byte fromFloors, byte toFloors)
     {
         DamagedSectionRig rig = AcquireDamagedRig(secIdx, sec);
@@ -554,62 +591,107 @@ internal sealed class BuildingDestructionView : IDisposable
         sec.CollapseElapsed = 0f;
         sec.CollapseFromFloors = fromFloors;
         sec.CollapseToFloors = toFloors;
+        sec.CollapseFloorImpactMask = 0u;
+        sec.SmolderRemainingSec = toFloors == 0 ? 16.0f : 10.5f;
+        sec.SmolderCooldownSec = 0.45f;
 
-        // Show current pre-collapse state for 0.22 s while violent dust curtain & debris shroud the swap
-        ConfigureRigFloors(rig, sec, fromFloors);
+        // Show surviving floors + fractured collapsing upper floors before they begin cascading downward
+        ConfigureRigFloorsForCollapseStart(rig, sec, fromFloors, toFloors);
 
-        // Dense multi-billow concrete dust curtain wrapping the collapsing section footprint
         float baseY = sec.BaseCenter.Y + toFloors * sec.Profile.FloorHeight;
         float topY = sec.BaseCenter.Y + fromFloors * sec.Profile.FloorHeight;
-        float midY = (baseY + topY) * 0.5f;
-        float halfX = (sec.Bounds.MaxX - sec.Bounds.MinX) * 0.45f;
-        float halfZ = (sec.Bounds.MaxZ - sec.Bounds.MinZ) * 0.45f;
+        float halfX = (sec.Bounds.MaxX - sec.Bounds.MinX) * 0.46f;
+        float halfZ = (sec.Bounds.MaxZ - sec.Bounds.MinZ) * 0.46f;
 
-        int ringCount = toFloors == 0 ? 14 : 10;
-        for (int p = 0; p < ringCount; p++)
+        // Brief bright blast flash inside the failing lower structural story
+        SpawnDustPuff(
+            new Vector3(sec.BaseCenter.X, baseY + 1.4f, sec.BaseCenter.Z),
+            Vector3.Up * 1.2f,
+            startScale: 2.2f,
+            endScale: 5.8f,
+            lifetime: 0.22f,
+            peakAlpha: 0.88f,
+            baseColor: CollapseFlashColor,
+            verticalAccel: 0.0f,
+            isFlash: true);
+
+        // High-velocity lateral dust jets blowing out through windows of the failing stories
+        int jetCount = toFloors == 0 ? 10 : 6;
+        for (int p = 0; p < jetCount; p++)
         {
-            float a = p * (MathF.Tau / ringCount) + (sec.Id.Value * 0.37f);
+            float a = p * (MathF.Tau / jetCount) + (sec.Id.Value * 0.41f);
             float cx = MathF.Cos(a);
             float sz = MathF.Sin(a);
+            float frac = (p % 3) * 0.30f + 0.12f;
             Vector3 puffPos = new(
-                sec.BaseCenter.X + cx * halfX * 0.82f,
-                baseY + ((p % 3) * 0.35f + 0.15f) * MathF.Max(2.5f, topY - baseY),
-                sec.BaseCenter.Z + sz * halfZ * 0.82f);
-            Vector3 puffVel = new(cx * (3.2f + (p % 3) * 1.1f), 1.6f + (p % 2) * 1.4f, sz * (3.2f + (p % 3) * 1.1f));
+                sec.BaseCenter.X + cx * halfX * 0.92f,
+                baseY + frac * MathF.Max(2.5f, topY - baseY),
+                sec.BaseCenter.Z + sz * halfZ * 0.92f);
+            Vector3 puffVel = new(cx * (5.4f + (p % 3) * 1.4f), 0.9f + (p % 2) * 0.8f, sz * (5.4f + (p % 3) * 1.4f));
             SpawnDustPuff(
                 puffPos,
                 puffVel,
-                startScale: toFloors == 0 ? 3.8f : 3.0f,
-                endScale: toFloors == 0 ? 11.5f : 8.8f,
-                lifetime: toFloors == 0 ? 3.4f : 2.5f,
-                peakAlpha: 0.78f);
+                startScale: 2.4f,
+                endScale: toFloors == 0 ? 9.8f : 7.6f,
+                lifetime: toFloors == 0 ? 3.8f : 2.8f,
+                peakAlpha: 0.72f,
+                baseColor: ConcreteDustColor,
+                verticalAccel: -0.25f);
         }
 
-        // Core vertical dust column rising from the shattered interior
-        for (int c = 0; c < 4; c++)
-        {
-            float cy = baseY + (c + 0.4f) * (MathF.Max(3.0f, topY - baseY) * 0.25f);
-            SpawnDustPuff(
-                new Vector3(sec.BaseCenter.X + (c - 1.5f) * 2.1f, cy, sec.BaseCenter.Z),
-                new Vector3((c - 1.5f) * 1.2f, 2.8f + c * 0.5f, (c % 2 == 0 ? 1f : -1f) * 1.4f),
-                startScale: 4.2f,
-                endScale: 12.2f,
-                lifetime: 3.6f,
-                peakAlpha: 0.82f);
-        }
-
-        // Eject heavy concrete slabs and rubble chunks around the perimeter during collapse
-        float floorY = sec.BaseCenter.Y + (toFloors == 0 ? sec.Profile.RubbleHeight * 0.65f : toFloors * sec.Profile.FloorHeight * 0.30f);
-        int burstCount = Math.Clamp((fromFloors - toFloors) * 16, 20, 48);
+        // Initial concrete slab burst blown outward from the shear zone
+        float floorY = sec.BaseCenter.Y + (toFloors == 0 ? sec.Profile.RubbleHeight * 0.55f : toFloors * sec.Profile.FloorHeight * 0.30f);
         _debrisPool.SpawnBurst(
-            new Vector3(sec.BaseCenter.X, midY, sec.BaseCenter.Z),
+            new Vector3(sec.BaseCenter.X, baseY + 1.5f, sec.BaseCenter.Z),
             Vector3.Up,
-            spreadRadius: MathF.Max(halfX, halfZ) * 1.05f,
-            count: burstCount,
-            minSpeed: 3.8f,
-            maxSpeed: 12.0f,
+            spreadRadius: MathF.Max(halfX, halfZ) * 0.95f,
+            count: Math.Clamp((fromFloors - toFloors) * 10, 14, 34),
+            minSpeed: 4.5f,
+            maxSpeed: 13.0f,
             rubbleFloorY: floorY,
             includeLargeSlabs: true);
+    }
+
+    private void ConfigureRigFloorsForCollapseStart(DamagedSectionRig rig, SectionVisual sec, byte fromFloors, byte toFloors)
+    {
+        int total = sec.Profile.FloorsTotal;
+        int standing = Math.Clamp((int)fromFloors, 0, total);
+        int target = Math.Clamp((int)toFloors, 0, standing);
+
+        for (int f = 0; f < rig.MaxFloors; f++)
+        {
+            bool visible = f < standing;
+            bool collapsing = visible && f >= target;
+            bool breached = visible && (collapsing || ((sec.ObservedBreachMask & (1 << f)) != 0) || (target > 0 && f == target - 1));
+            float y = f * sec.Profile.FloorHeight;
+
+            rig.IntactFloors[f].Position = new Vector3(0f, y, 0f);
+            rig.IntactFloors[f].Rotation = Vector3.Zero;
+            rig.IntactFloors[f].Scale = sec.FloorScale;
+            rig.IntactFloors[f].Visible = visible && !breached;
+
+            rig.BreachedFloors[f].Position = new Vector3(0f, y, 0f);
+            rig.BreachedFloors[f].Rotation = Vector3.Zero;
+            rig.BreachedFloors[f].Scale = sec.FloorScale;
+            rig.BreachedFloors[f].Visible = breached;
+        }
+
+        bool hadRoof = standing >= total;
+        rig.RoofNode.Position = new Vector3(0f, total * sec.Profile.FloorHeight, 0f);
+        rig.RoofNode.Rotation = Vector3.Zero;
+        rig.RoofNode.Scale = new Vector3(sec.FloorScale.X, 1f, sec.FloorScale.Z);
+        rig.RoofNode.Visible = hadRoof;
+
+        // Pre-position the underlying ruin skeleton / jagged cap (revealed as soon as upper stories drop)
+        rig.JaggedCapNode.Position = new Vector3(0f, target * sec.Profile.FloorHeight, 0f);
+        rig.JaggedCapNode.Rotation = sec.CapMirrorSign < 0f ? new Vector3(0f, MathF.PI, 0f) : Vector3.Zero;
+        rig.JaggedCapNode.Scale = sec.FloorScale;
+        rig.JaggedCapNode.Visible = false;
+
+        rig.RubbleNodeA.Scale = sec.RubbleScale;
+        rig.RubbleNodeB.Scale = sec.RubbleScale;
+        rig.RubbleNodeA.Visible = false;
+        rig.RubbleNodeB.Visible = false;
     }
 
     private void AdvanceCollapseTransition(int secIdx, SectionVisual sec, float dt)
@@ -623,38 +705,263 @@ internal sealed class BuildingDestructionView : IDisposable
         }
 
         sec.CollapseElapsed += dt;
+        float fh = sec.Profile.FloorHeight;
+        int total = sec.Profile.FloorsTotal;
+        int fromFloors = Math.Clamp((int)sec.CollapseFromFloors, 0, total);
+        int toFloors = Math.Clamp((int)sec.CollapseToFloors, 0, fromFloors);
+        float targetBaseY = toFloors == 0 ? sec.Profile.RubbleHeight * 0.35f : toFloors * fh;
 
-        // Phase 1 (0 .. 0.22 s): violent structural tremor right as dust curtain engulfs the section
-        if (!sec.CollapseSwapped && sec.CollapseElapsed < CollapseSwapDelaySec)
+        // Phase 1 (0 .. 0.16 s): violent structural fracture & initial downward lurch
+        if (sec.CollapseElapsed < CollapsePreBreakSec)
         {
-            float t = sec.CollapseElapsed / CollapseSwapDelaySec;
-            float shakeX = MathF.Sin(sec.CollapseElapsed * 62f) * 0.22f * (1f - 0.3f * t);
-            float shakeZ = MathF.Cos(sec.CollapseElapsed * 53f) * 0.18f * (1f - 0.3f * t);
-            float sagY = -0.35f * t * t;
-            rig.Root.Position = sec.BaseCenter + new Vector3(shakeX, sagY, shakeZ);
+            float t = sec.CollapseElapsed / CollapsePreBreakSec;
+            float shakeX = MathF.Sin(sec.CollapseElapsed * 68f) * 0.20f;
+            float shakeZ = MathF.Cos(sec.CollapseElapsed * 59f) * 0.16f;
+            rig.Root.Position = sec.BaseCenter + new Vector3(shakeX, 0f, shakeZ);
+
+            // Slight lurch on the failing stories right before free-fall begins
+            float lurch = 0.28f * t * t;
+            for (int f = toFloors; f < fromFloors; f++)
+            {
+                MeshInstance3D node = rig.BreachedFloors[f];
+                node.Position = new Vector3(0f, f * fh - lurch, 0f);
+                node.Rotation = new Vector3(0f, 0f, sec.CollapseTiltSign * 0.025f * t);
+            }
+            if (fromFloors >= total && rig.RoofNode.Visible)
+            {
+                rig.RoofNode.Position = new Vector3(0f, total * fh - lurch, 0f);
+                rig.RoofNode.Rotation = new Vector3(0f, 0f, sec.CollapseTiltSign * 0.028f * t);
+            }
             return;
         }
 
-        // Swap cleanly behind peak opaque dust cloud to asymmetric jagged shell or war-torn ground ruins
+        // Reveal the charred ruin skeleton / jagged top cap underneath the falling stories
         if (!sec.CollapseSwapped)
         {
             sec.CollapseSwapped = true;
-            rig.Root.Position = sec.BaseCenter;
+            if (toFloors == 0)
+            {
+                rig.RubbleNodeA.Visible = !sec.UseRubbleVariantB;
+                rig.RubbleNodeB.Visible = sec.UseRubbleVariantB;
+                rig.JaggedCapNode.Visible = false;
+            }
+            else
+            {
+                rig.JaggedCapNode.Visible = true;
+                rig.RubbleNodeA.Visible = false;
+                rig.RubbleNodeB.Visible = false;
+            }
+        }
+
+        // Phase 2 (0.16 .. 1.24 s): cascading gravity pancake collapse with floor tilt, crush, and ground dust surge
+        float fallElapsed = sec.CollapseElapsed - CollapsePreBreakSec;
+        if (sec.CollapseElapsed < CollapseFallEndSec)
+        {
+            float baseShake = 0.12f * MathF.Max(0f, 1f - fallElapsed / (CollapseFallEndSec - CollapsePreBreakSec));
+            rig.Root.Position = sec.BaseCenter + new Vector3(
+                MathF.Sin(sec.CollapseElapsed * 48f) * baseShake,
+                0f,
+                MathF.Cos(sec.CollapseElapsed * 41f) * baseShake * 0.8f);
+
+            bool anyStillFalling = false;
+            for (int f = toFloors; f < fromFloors; f++)
+            {
+                int cascadeIdx = f - toFloors;
+                float localT = MathF.Max(0f, fallElapsed - cascadeIdx * CollapseFloorCascadeDelaySec);
+                float startY = f * fh - 0.28f;
+                float dropDist = MathF.Max(0.5f, startY - targetBaseY);
+                float impactTime = MathF.Sqrt(2f * dropDist / CollapseGravity);
+
+                MeshInstance3D node = rig.BreachedFloors[f];
+                if (localT < impactTime)
+                {
+                    anyStillFalling = true;
+                    float curY = startY - 0.5f * CollapseGravity * localT * localT;
+                    float progress = Math.Clamp(localT / MathF.Max(0.08f, impactTime), 0f, 1f);
+                    float tiltZ = sec.CollapseTiltSign * (0.045f + cascadeIdx * 0.024f) * progress;
+                    float tiltX = ((f & 1) == 0 ? 1f : -1f) * (0.032f + cascadeIdx * 0.012f) * progress;
+                    float driftX = sec.CollapseTiltSign * (0.28f + cascadeIdx * 0.14f) * progress * progress;
+
+                    node.Visible = true;
+                    node.Position = new Vector3(driftX, curY, 0f);
+                    node.Rotation = new Vector3(tiltX, 0f, tiltZ);
+                    node.Scale = sec.FloorScale;
+                }
+                else
+                {
+                    // Trigger one-shot per-floor impact dust surge + heavy slab ejection when story hits the pile
+                    uint bit = 1u << f;
+                    if ((sec.CollapseFloorImpactMask & bit) == 0u)
+                    {
+                        sec.CollapseFloorImpactMask |= bit;
+                        SpawnFloorImpactSurge(sec, f, toFloors, targetBaseY);
+                    }
+
+                    float crushT = (localT - impactTime) / CollapseCrushDurationSec;
+                    if (crushT < 1f)
+                    {
+                        anyStillFalling = true;
+                        float scaleY = sec.FloorScale.Y * MathF.Max(0.18f, 1f - 0.82f * crushT);
+                        float tiltZ = sec.CollapseTiltSign * (0.055f + cascadeIdx * 0.025f);
+                        node.Visible = true;
+                        node.Position = new Vector3(sec.CollapseTiltSign * (0.28f + cascadeIdx * 0.14f), targetBaseY - 0.25f * crushT, 0f);
+                        node.Rotation = new Vector3(0f, 0f, tiltZ);
+                        node.Scale = new Vector3(sec.FloorScale.X * (1f + 0.04f * crushT), scaleY, sec.FloorScale.Z * (1f + 0.04f * crushT));
+                    }
+                    else
+                    {
+                        node.Visible = false;
+                        node.Scale = sec.FloorScale;
+                        node.Rotation = Vector3.Zero;
+                    }
+                }
+            }
+
+            // Roof cap pancakes down right on top of the highest falling story
+            if (fromFloors >= total)
+            {
+                int roofCascadeIdx = Math.Max(0, fromFloors - toFloors);
+                float localT = MathF.Max(0f, fallElapsed - roofCascadeIdx * CollapseFloorCascadeDelaySec);
+                float startY = total * fh - 0.28f;
+                float dropDist = MathF.Max(0.5f, startY - (targetBaseY + 0.45f));
+                float impactTime = MathF.Sqrt(2f * dropDist / CollapseGravity);
+
+                if (localT < impactTime)
+                {
+                    anyStillFalling = true;
+                    float curY = startY - 0.5f * CollapseGravity * localT * localT;
+                    float progress = Math.Clamp(localT / MathF.Max(0.08f, impactTime), 0f, 1f);
+                    rig.RoofNode.Visible = true;
+                    rig.RoofNode.Position = new Vector3(sec.CollapseTiltSign * 0.55f * progress * progress, curY, 0f);
+                    rig.RoofNode.Rotation = new Vector3(-0.04f * progress, 0f, sec.CollapseTiltSign * 0.14f * progress);
+                }
+                else
+                {
+                    uint roofBit = 1u << 15;
+                    if ((sec.CollapseFloorImpactMask & roofBit) == 0u)
+                    {
+                        sec.CollapseFloorImpactMask |= roofBit;
+                        SpawnFloorImpactSurge(sec, total, toFloors, targetBaseY);
+                    }
+                    float crushT = (localT - impactTime) / CollapseCrushDurationSec;
+                    if (crushT < 1f)
+                    {
+                        anyStillFalling = true;
+                        rig.RoofNode.Visible = true;
+                        rig.RoofNode.Position = new Vector3(sec.CollapseTiltSign * 0.55f, targetBaseY + 0.35f * (1f - crushT), 0f);
+                        rig.RoofNode.Scale = new Vector3(sec.FloorScale.X, MathF.Max(0.20f, 1f - 0.80f * crushT), sec.FloorScale.Z);
+                    }
+                    else
+                    {
+                        rig.RoofNode.Visible = false;
+                        rig.RoofNode.Scale = new Vector3(sec.FloorScale.X, 1f, sec.FloorScale.Z);
+                        rig.RoofNode.Rotation = Vector3.Zero;
+                    }
+                }
+            }
+
+            if (anyStillFalling)
+            {
+                return;
+            }
+            // All stories finished collapsing early (e.g. single-floor drop): fast-forward cleanly to settle phase
+            sec.CollapseElapsed = MathF.Max(sec.CollapseElapsed, CollapseFallEndSec);
             ConfigureRigFloors(rig, sec, sec.CollapseToFloors);
         }
 
-        // Phase 2 (0.22 .. 0.42 s): brief residual settling vibration of the new ruined shell
-        if (sec.CollapseElapsed < CollapseShudderDurationSec)
+        // Phase 3 (1.24 .. 1.52 s): residual settling vibration and dark fire smoke billowing from the fresh ruins
+        if (sec.CollapseElapsed < CollapseTotalDurationSec)
         {
-            float settleT = (sec.CollapseElapsed - CollapseSwapDelaySec) / (CollapseShudderDurationSec - CollapseSwapDelaySec);
-            float amp = 0.08f * (1f - settleT);
-            rig.Root.Position = sec.BaseCenter + new Vector3(MathF.Sin(sec.CollapseElapsed * 44f) * amp, 0f, 0f);
+            float settleT = (sec.CollapseElapsed - CollapseFallEndSec) / (CollapseTotalDurationSec - CollapseFallEndSec);
+            float amp = 0.06f * (1f - settleT);
+            rig.Root.Position = sec.BaseCenter + new Vector3(MathF.Sin(sec.CollapseElapsed * 40f) * amp, 0f, 0f);
             return;
         }
 
         rig.Root.Position = sec.BaseCenter;
         sec.AnimatingCollapse = false;
         ApplySettledVisualState(secIdx, sec);
+    }
+
+    private void SpawnFloorImpactSurge(SectionVisual sec, int floorIndex, int toFloors, float localTargetY)
+    {
+        float halfX = (sec.Bounds.MaxX - sec.Bounds.MinX) * 0.48f;
+        float halfZ = (sec.Bounds.MaxZ - sec.Bounds.MinZ) * 0.48f;
+        float impactWorldY = sec.BaseCenter.Y + localTargetY;
+
+        // Ground-hugging radial concrete dust base surge expanding outward on each floor pancake impact
+        int surgePuffs = toFloors == 0 ? 6 : 4;
+        for (int p = 0; p < surgePuffs; p++)
+        {
+            float a = p * (MathF.Tau / surgePuffs) + floorIndex * 0.73f + sec.Id.Value * 0.29f;
+            float cx = MathF.Cos(a);
+            float sz = MathF.Sin(a);
+            Vector3 pos = new(
+                sec.BaseCenter.X + cx * halfX * 0.85f,
+                impactWorldY + 0.8f + (p % 2) * 0.6f,
+                sec.BaseCenter.Z + sz * halfZ * 0.85f);
+            Vector3 vel = new(cx * (5.2f + (p % 3) * 1.4f), 1.0f + (p % 2) * 0.7f, sz * (5.2f + (p % 3) * 1.4f));
+            SpawnDustPuff(
+                pos,
+                vel,
+                startScale: 2.8f,
+                endScale: 10.6f,
+                lifetime: 3.6f,
+                peakAlpha: 0.76f,
+                baseColor: ConcreteDustColor,
+                verticalAccel: -0.22f);
+        }
+
+        // Dark charred smoke column rising from the crushed interior
+        SpawnDustPuff(
+            new Vector3(sec.BaseCenter.X + ((floorIndex & 1) == 0 ? -1.8f : 1.8f), impactWorldY + 1.4f, sec.BaseCenter.Z),
+            new Vector3(((floorIndex & 1) == 0 ? -0.6f : 0.6f), 2.4f, 0.5f),
+            startScale: 2.2f,
+            endScale: 7.4f,
+            lifetime: 4.2f,
+            peakAlpha: 0.64f,
+            baseColor: DarkFireSmokeColor,
+            verticalAccel: 0.45f);
+
+        // Eject tumbling precast slabs and rubble chunks at the exact instant the story impacts
+        _debrisPool.SpawnBurst(
+            new Vector3(sec.BaseCenter.X, impactWorldY + 1.1f, sec.BaseCenter.Z),
+            Vector3.Up,
+            spreadRadius: MathF.Max(halfX, halfZ) * 0.92f,
+            count: toFloors == 0 ? 12 : 8,
+            minSpeed: 3.8f,
+            maxSpeed: 11.5f,
+            rubbleFloorY: sec.BaseCenter.Y + (toFloors == 0 ? sec.Profile.RubbleHeight * 0.6f : localTargetY * 0.35f),
+            includeLargeSlabs: true);
+    }
+
+    private void AdvanceSmolderingSmoke(SectionVisual sec, float dt)
+    {
+        sec.SmolderRemainingSec -= dt;
+        sec.SmolderCooldownSec -= dt;
+        if (sec.SmolderCooldownSec > 0f || sec.SmolderRemainingSec <= 0f)
+            return;
+
+        // Deterministic gentle smoldering smoke rising out of burnt-out windows and collapsed ruin skeletons (0 B alloc)
+        int tickSeed = (int)(sec.SmolderRemainingSec * 7f) + sec.Id.Value * 13;
+        sec.SmolderCooldownSec = 0.65f + (tickSeed & 3) * 0.14f;
+
+        float smokeY = sec.BaseCenter.Y + (sec.ObservedFloorsStanding == 0
+            ? sec.Profile.RubbleHeight + 0.6f
+            : MathF.Max(1, sec.ObservedFloorsStanding) * sec.Profile.FloorHeight - 0.8f);
+        float offX = ((tickSeed % 5) - 2) * 1.9f;
+        float offZ = (((tickSeed / 3) % 3) - 1) * 1.8f;
+        float strength = Math.Clamp(sec.SmolderRemainingSec / 6.0f, 0.25f, 1.0f);
+
+        SpawnDustPuff(
+            new Vector3(sec.BaseCenter.X + offX, smokeY, sec.BaseCenter.Z + offZ),
+            new Vector3(0.55f + (tickSeed & 1) * 0.35f, 1.65f, -0.35f),
+            startScale: 1.3f,
+            endScale: 5.4f,
+            lifetime: 3.8f,
+            peakAlpha: 0.42f * strength,
+            baseColor: DarkFireSmokeColor,
+            verticalAccel: 0.38f);
     }
 
     private void ConfigureRigFloors(DamagedSectionRig rig, SectionVisual sec, byte standingFloors)
@@ -688,10 +995,12 @@ internal sealed class BuildingDestructionView : IDisposable
 
             rig.IntactFloors[f].Position = new Vector3(0f, y, 0f);
             rig.IntactFloors[f].Rotation = Vector3.Zero;
+            rig.IntactFloors[f].Scale = sec.FloorScale;
             rig.IntactFloors[f].Visible = visible && !breached;
 
             rig.BreachedFloors[f].Position = new Vector3(0f, y, 0f);
             rig.BreachedFloors[f].Rotation = Vector3.Zero;
+            rig.BreachedFloors[f].Scale = sec.FloorScale;
             rig.BreachedFloors[f].Visible = breached;
         }
 
@@ -699,6 +1008,7 @@ internal sealed class BuildingDestructionView : IDisposable
         bool hasIntactRoof = standing >= total;
         rig.RoofNode.Position = new Vector3(0f, total * sec.Profile.FloorHeight, 0f);
         rig.RoofNode.Rotation = Vector3.Zero;
+        rig.RoofNode.Scale = new Vector3(sec.FloorScale.X, 1f, sec.FloorScale.Z);
         rig.RoofNode.Visible = hasIntactRoof;
 
         rig.JaggedCapNode.Position = new Vector3(0f, standing * sec.Profile.FloorHeight, 0f);
@@ -733,6 +1043,18 @@ internal sealed class BuildingDestructionView : IDisposable
         ConfigureRigFloors(rig, sec, sec.ObservedFloorsStanding);
     }
 
+    internal static Color GetSovietFacadeTint(uint seed)
+    {
+        return (seed % 5u) switch
+        {
+            0u => new Color(1.00f, 0.99f, 0.96f, 1.0f), // classic weathered Soviet neutral grey-cream
+            1u => new Color(0.94f, 0.96f, 0.98f, 1.0f), // cool precast concrete slate
+            2u => new Color(1.03f, 0.98f, 0.90f, 1.0f), // warm sandy-ochre panelka
+            3u => new Color(0.95f, 0.97f, 0.93f, 1.0f), // dusty pale sage-concrete
+            _ => new Color(0.99f, 0.95f, 0.91f, 1.0f),  // faded warm plaster-grey
+        };
+    }
+
     private void AddToIntactBatch(int secIdx, SectionVisual sec)
     {
         if (sec.Mode == VisualMode.IntactBatched && sec.BatchSlot >= 0)
@@ -742,10 +1064,12 @@ internal sealed class BuildingDestructionView : IDisposable
         _intactSlotToSection[slot] = secIdx;
         sec.Mode = VisualMode.IntactBatched;
         sec.BatchSlot = slot;
+        Color facadeTint = GetSovietFacadeTint((uint)(sec.Id.Value / 4));
 
         for (int lod = 0; lod < 3; lod++)
         {
             _intactLodMultiMeshes[lod].SetInstanceTransform(slot, sec.IntactWorldTransform);
+            _intactLodMultiMeshes[lod].SetInstanceCustomData(slot, facadeTint);
             _intactLodMultiMeshes[lod].VisibleInstanceCount = _intactBatchedCount;
             _intactLodInstances[lod].Visible = lod == _activeLodLevel;
         }
@@ -764,9 +1088,11 @@ internal sealed class BuildingDestructionView : IDisposable
             SectionVisual movedSec = _sections[movedSecIdx];
             _intactSlotToSection[slot] = movedSecIdx;
             movedSec.BatchSlot = slot;
+            Color movedTint = GetSovietFacadeTint((uint)(movedSec.Id.Value / 4));
             for (int lod = 0; lod < 3; lod++)
             {
                 _intactLodMultiMeshes[lod].SetInstanceTransform(slot, movedSec.IntactWorldTransform);
+                _intactLodMultiMeshes[lod].SetInstanceCustomData(slot, movedTint);
             }
         }
 
@@ -894,6 +1220,7 @@ internal sealed class BuildingDestructionView : IDisposable
             {
                 Name = $"FloorIntact_{f}",
                 Mesh = f == 0 ? _groundFloorMesh : _midFloorMesh,
+                MaterialOverride = _panelkaPbrMaterial,
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
                 Visible = false
             };
@@ -904,6 +1231,7 @@ internal sealed class BuildingDestructionView : IDisposable
             {
                 Name = $"FloorBreached_{f}",
                 Mesh = _breachedFloorMesh,
+                MaterialOverride = _panelkaPbrMaterial,
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
                 Visible = false
             };
@@ -915,6 +1243,7 @@ internal sealed class BuildingDestructionView : IDisposable
         {
             Name = "TopJaggedCap",
             Mesh = _jaggedCapMesh,
+            MaterialOverride = _panelkaPbrMaterial,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
             Visible = false
         };
@@ -924,6 +1253,7 @@ internal sealed class BuildingDestructionView : IDisposable
         {
             Name = "RoofCap",
             Mesh = _roofMesh,
+            MaterialOverride = _panelkaPbrMaterial,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
             Visible = false
         };
@@ -933,6 +1263,7 @@ internal sealed class BuildingDestructionView : IDisposable
         {
             Name = "RubbleMoundA",
             Mesh = _rubbleMeshA,
+            MaterialOverride = _panelkaPbrMaterial,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
             Visible = false
         };
@@ -942,6 +1273,7 @@ internal sealed class BuildingDestructionView : IDisposable
         {
             Name = "RubbleMoundB",
             Mesh = _rubbleMeshB,
+            MaterialOverride = _panelkaPbrMaterial,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
             Visible = false
         };
@@ -972,14 +1304,27 @@ internal sealed class BuildingDestructionView : IDisposable
         }
     }
 
-    private void SpawnDustPuff(Vector3 position, Vector3 velocity, float startScale, float endScale, float lifetime, float peakAlpha = 0.62f)
+    private void SpawnDustPuff(
+        Vector3 position,
+        Vector3 velocity,
+        float startScale,
+        float endScale,
+        float lifetime,
+        float peakAlpha = 0.62f,
+        Color? baseColor = null,
+        float verticalAccel = 0f,
+        bool isFlash = false)
     {
         ref DustPuff puff = ref _dustPuffs[_nextDustPuff];
         _nextDustPuff = (_nextDustPuff + 1) % MaxDustPuffs;
 
+        Color col = baseColor ?? ConcreteDustColor;
         puff.Active = true;
         puff.Position = position;
         puff.Velocity = velocity;
+        puff.BaseColor = col;
+        puff.VerticalAccel = verticalAccel;
+        puff.IsFlash = isFlash;
         puff.Age = 0f;
         puff.Lifetime = lifetime;
         puff.StartScale = startScale;
@@ -988,7 +1333,9 @@ internal sealed class BuildingDestructionView : IDisposable
         puff.Mesh.Position = position;
         puff.Mesh.Scale = new Vector3(startScale, startScale, startScale);
         puff.Mesh.Visible = true;
-        puff.Material.AlbedoColor = new Color(0.71f, 0.69f, 0.64f, peakAlpha);
+        puff.Material.SetShaderParameter(PuffIsFlashParam, isFlash ? 1.0f : 0.0f);
+        puff.Material.SetShaderParameter(PuffAgeParam, 0.0f);
+        puff.Material.SetShaderParameter(PuffColorParam, new Color(col.R, col.G, col.B, peakAlpha));
     }
 
     private void UpdateDustPuffs(float dt)
@@ -1008,17 +1355,167 @@ internal sealed class BuildingDestructionView : IDisposable
             }
 
             float t = puff.Age / puff.Lifetime;
+            puff.Velocity.Y += puff.VerticalAccel * dt;
             puff.Position += puff.Velocity * dt;
-            puff.Velocity *= MathF.Max(0f, 1f - dt * 1.25f);
+            puff.Velocity *= MathF.Max(0f, 1f - dt * 1.18f);
             float scale = puff.StartScale + (puff.EndScale - puff.StartScale) * MathF.Pow(t, 0.45f);
-            // Hold opaque peak briefly during early bloom to mask geometry swap, then dissipate smoothly
-            float fade = t < 0.18f ? 1f : (1f - (t - 0.18f) / 0.82f);
+            float fade = puff.IsFlash
+                ? MathF.Max(0f, 1f - t)
+                : (t < 0.16f ? 1f : (1f - (t - 0.16f) / 0.84f));
             float alpha = puff.PeakAlpha * fade * fade;
 
             puff.Mesh.Position = puff.Position;
-            puff.Mesh.Scale = new Vector3(scale, scale * 0.80f, scale);
-            puff.Material.AlbedoColor = new Color(0.70f, 0.68f, 0.63f, alpha);
+            puff.Mesh.Scale = new Vector3(scale, scale * (puff.VerticalAccel > 0f ? 0.96f : 0.84f), scale);
+            puff.Material.SetShaderParameter(PuffAgeParam, puff.Age);
+            puff.Material.SetShaderParameter(PuffColorParam, new Color(puff.BaseColor.R, puff.BaseColor.G, puff.BaseColor.B, alpha));
         }
+    }
+
+    internal static ShaderMaterial CreatePanelkaPbrMaterial()
+    {
+        Shader? shader = GD.Load<Shader>("res://PanelkaPbr.gdshader");
+        Texture2D? concAlb = GD.Load<Texture2D>("res://Assets/Buildings/Panelka1464/Textures/concrete_panel_albedo.png");
+        Texture2D? concNrm = GD.Load<Texture2D>("res://Assets/Buildings/Panelka1464/Textures/concrete_panel_normal.png");
+        Texture2D? roofAlb = GD.Load<Texture2D>("res://Assets/Buildings/Panelka1464/Textures/roof_tar_albedo.png");
+        Texture2D? roofNrm = GD.Load<Texture2D>("res://Assets/Buildings/Panelka1464/Textures/roof_tar_normal.png");
+        Texture2D? macro = GD.Load<Texture2D>("res://Assets/Terrain/macro_noise.png");
+
+        ShaderMaterial mat = new() { Shader = shader };
+        if (concAlb is not null) mat.SetShaderParameter("concrete_albedo", concAlb);
+        if (concNrm is not null) mat.SetShaderParameter("concrete_normal", concNrm);
+        if (roofAlb is not null) mat.SetShaderParameter("roof_albedo", roofAlb);
+        if (roofNrm is not null) mat.SetShaderParameter("roof_normal", roofNrm);
+        if (macro is not null) mat.SetShaderParameter("macro_tex", macro);
+        mat.SetShaderParameter("wetness", 0f);
+        mat.SetShaderParameter("fog_enabled", false);
+        return mat;
+    }
+
+    internal static bool TryLoadPanelkaIntactLods(out Mesh? lod0, out Mesh? lod1, out Mesh? lod2)
+    {
+        lod0 = null;
+        lod1 = null;
+        lod2 = null;
+        PackedScene? packed = ResourceLoader.Exists(PanelkaAssetPath)
+            ? ResourceLoader.Load<PackedScene>(PanelkaAssetPath)
+            : null;
+        if (packed is null) return false;
+        Node3D? sceneRoot = packed.Instantiate<Node3D>();
+        if (sceneRoot is null) return false;
+        try
+        {
+            lod0 = ExtractSingleMesh(sceneRoot, "Section_Intact_LOD0");
+            lod1 = ExtractSingleMesh(sceneRoot, "Section_Intact_LOD1");
+            lod2 = ExtractSingleMesh(sceneRoot, "Section_Intact_LOD2");
+            return lod0 is not null && lod1 is not null && lod2 is not null;
+        }
+        finally
+        {
+            sceneRoot.Free();
+        }
+    }
+
+    internal void SetWetness(float wetness)
+    {
+        _panelkaPbrMaterial?.SetShaderParameter("wetness", Math.Clamp(wetness, 0f, 1f));
+    }
+
+    internal void TriggerDemoCollapseShowcase(bool midCollapse)
+    {
+        if (_sections.Length < 4)
+            return;
+
+        _demoFreezeReplicaSync = true;
+
+        // Section 0: 3-story war-torn jagged shell with breached mid floor and smoldering smoke
+        _sections[0].ObservedFloorsStanding = 3;
+        _sections[0].ObservedBreachMask = 0b00110;
+        _sections[0].SmolderRemainingSec = 15.0f;
+        _sections[0].SmolderCooldownSec = 0.1f;
+        ApplySettledVisualState(0, _sections[0]);
+
+        // Section 1: either active cascading mid-collapse or settled charred ruin skeleton A
+        _sections[1].UseRubbleVariantB = false;
+        _sections[1].ObservedFloorsStanding = 0;
+        if (midCollapse)
+        {
+            BeginDustMaskedCollapse(1, _sections[1], 5, 0);
+            for (int step = 0; step < 10; step++)
+            {
+                AdvanceCollapseTransition(1, _sections[1], 0.055f);
+                _debrisPool.Update(0.055f, _geometry.HeightMap);
+                UpdateDustPuffs(0.055f);
+            }
+        }
+        else
+        {
+            _sections[1].SmolderRemainingSec = 16.0f;
+            _sections[1].SmolderCooldownSec = 0.05f;
+            ApplySettledVisualState(1, _sections[1]);
+        }
+
+        // Section 2: settled charred ruin skeleton B with smoldering smoke
+        _sections[2].UseRubbleVariantB = true;
+        _sections[2].ObservedFloorsStanding = 0;
+        _sections[2].SmolderRemainingSec = 16.0f;
+        _sections[2].SmolderCooldownSec = 0.12f;
+        ApplySettledVisualState(2, _sections[2]);
+
+        // Section 3: 2-story shattered shell with asymmetric Top_Jagged_Cap
+        _sections[3].ObservedFloorsStanding = 2;
+        _sections[3].ObservedBreachMask = 0b00010;
+        _sections[3].SmolderRemainingSec = 12.0f;
+        _sections[3].SmolderCooldownSec = 0.18f;
+        ApplySettledVisualState(3, _sections[3]);
+
+        if (!midCollapse)
+        {
+            for (int step = 0; step < 18; step++)
+            {
+                for (int s = 0; s < 4; s++) AdvanceSmolderingSmoke(_sections[s], 0.08f);
+                UpdateDustPuffs(0.08f);
+            }
+        }
+    }
+
+    internal void AttachFogOfWar(FogOfWarView? fog, Vector2 mapSize)
+    {
+        if (_fogOverlay is not null && _fogEnabledHandler is not null)
+        {
+            _fogOverlay.EnabledChanged -= _fogEnabledHandler;
+        }
+        _fogOverlay = fog;
+        _fogEnabledHandler = null;
+
+        if (fog is null)
+        {
+            SyncFogParameters(null, mapSize, false);
+            return;
+        }
+
+        SyncFogParameters(fog.Texture, mapSize, fog.IsEnabled);
+        _fogEnabledHandler = SetFogEnabled;
+        fog.EnabledChanged += _fogEnabledHandler;
+    }
+
+    internal void SyncFogParameters(ImageTexture? fogTex, Vector2 mapSize, bool fogEnabled)
+    {
+        if (_panelkaPbrMaterial is null) return;
+        _panelkaPbrMaterial.SetShaderParameter("map_size", mapSize);
+        if (fogTex is not null)
+        {
+            _panelkaPbrMaterial.SetShaderParameter("fog_texture", fogTex);
+            _panelkaPbrMaterial.SetShaderParameter("fog_enabled", fogEnabled);
+        }
+        else
+        {
+            _panelkaPbrMaterial.SetShaderParameter("fog_enabled", false);
+        }
+    }
+
+    internal void SetFogEnabled(bool enabled)
+    {
+        _panelkaPbrMaterial?.SetShaderParameter("fog_enabled", enabled);
     }
 
     private static bool TryExtractMeshes(
@@ -1138,6 +1635,12 @@ internal sealed class BuildingDestructionView : IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        if (_fogOverlay is not null && _fogEnabledHandler is not null)
+        {
+            _fogOverlay.EnabledChanged -= _fogEnabledHandler;
+        }
+        _fogOverlay = null;
+        _fogEnabledHandler = null;
         _debrisPool.Dispose();
         _soundBank.Dispose();
         if (GodotObject.IsInstanceValid(_root))

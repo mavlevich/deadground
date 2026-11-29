@@ -227,16 +227,35 @@ def _build_ground_floor(m, parent, mats):
         _add_box(m, f"Ground_VentB_{bx}", (0.76, 0.22, 0.06), (bx, 0.24, -HALF_D + 0.01), mats["soot"], parent)
 
     # Front facade (+Z): Bay 1 (-1.8) is the iconic Soviet entrance (pod'ezd)
+    # Recessed dark vestibule, precast portal cheek walls, concrete visor with bitumen cap,
+    # 2-step concrete stair landing with steel side rails, double metal door, plaque, lamp, and courtyard bench.
     ent_x = BAY_CENTERS_X[1]
-    _add_box(m, "Ent_Step1", (2.25, 0.18, 0.86), (ent_x, 0.09, HALF_D + 0.43), mats["plinth"], parent)
-    _add_box(m, "Ent_Step2", (2.02, 0.18, 0.52), (ent_x, 0.27, HALF_D + 0.26), mats["plinth"], parent)
-    _add_box(m, "Ent_Surround", (1.74, 2.04, 0.12), (ent_x, 1.38, HALF_D + 0.02), mats["seam"], parent)
-    _add_box(m, "Ent_Door", (1.38, 1.86, 0.08), (ent_x, 1.30, HALF_D + 0.05), mats["rail"], parent, tint=0.88)
-    _add_box(m, "Ent_Transom", (1.34, 0.28, 0.04), (ent_x, 2.38, HALF_D + 0.04), mats["glass"], parent)
-    _add_box(m, "Ent_Visor", (2.35, 0.14, 1.02), (ent_x, 2.34, HALF_D + 0.51), mats["concrete"], parent, tint=0.90)
-    _add_box(m, "Ent_VisorTrim", (2.39, 0.05, 1.06), (ent_x, 2.42, HALF_D + 0.51), mats["roof_tar"], parent)
-    _add_box(m, "Ent_BracketL", (0.12, 0.42, 0.70), (ent_x - 1.02, 2.08, HALF_D + 0.35), mats["seam"], parent)
-    _add_box(m, "Ent_BracketR", (0.12, 0.42, 0.70), (ent_x + 1.02, 2.08, HALF_D + 0.35), mats["seam"], parent)
+    _add_box(m, "Ent_Landing", (2.56, 0.34, 0.80), (ent_x, 0.17, HALF_D + 0.40), mats["plinth"], parent, tint=0.96)
+    _add_box(m, "Ent_Step1", (2.48, 0.17, 0.34), (ent_x, 0.085, HALF_D + 0.97), mats["seam"], parent, tint=0.92)
+    # Steel porch guardrails flanking the entrance steps
+    for tag, sx in (("L", -1.0), ("R", 1.0)):
+        rx = ent_x + sx * 1.16
+        _add_box(m, f"Ent_Post_{tag}", (0.05, 0.92, 0.05), (rx, 0.56, HALF_D + 0.98), mats["rail"], parent)
+        _add_box(m, f"Ent_Rail_{tag}", (0.05, 0.05, 0.82), (rx, 1.00, HALF_D + 0.62), mats["rail"], parent)
+
+    # Precast concrete portal side cheek walls + deep shadowed doorway alcove
+    _add_box(m, "Ent_CheekL", (0.22, 2.08, 0.84), (ent_x - 1.14, 1.38, HALF_D + 0.42), mats["concrete"], parent, tint=0.86)
+    _add_box(m, "Ent_CheekR", (0.22, 2.08, 0.84), (ent_x + 1.14, 1.38, HALF_D + 0.42), mats["concrete"], parent, tint=0.86)
+    _add_box(m, "Ent_Alcove", (2.06, 2.06, 0.10), (ent_x, 1.38, HALF_D + 0.02), mats["soot"], parent)
+    # Heavy Soviet painted steel entrance door + house plaque + warm porch lamp
+    _add_box(m, "Ent_Door", (1.56, 1.90, 0.09), (ent_x, 1.31, HALF_D + 0.08), mats["door"], parent, tint=0.95)
+    _add_box(m, "Ent_Plaque", (0.36, 0.22, 0.04), (ent_x + 0.62, 2.26, HALF_D + 0.10), mats["frame"], parent, tint=1.02)
+    _add_box(m, "Ent_Lamp", (0.24, 0.12, 0.12), (ent_x, 2.28, HALF_D + 0.14), mats["porch_lamp"], parent)
+    _add_box(m, "Ent_Transom", (1.52, 0.24, 0.05), (ent_x, 2.38, HALF_D + 0.06), mats["glass"], parent)
+    # Cantilevered precast visor hood with dark bitumen cap
+    _add_box(m, "Ent_Visor", (2.64, 0.16, 1.18), (ent_x, 2.46, HALF_D + 0.59), mats["concrete"], parent, tint=0.89)
+    _add_box(m, "Ent_VisorTrim", (2.70, 0.06, 1.24), (ent_x, 2.57, HALF_D + 0.59), mats["roof_tar"], parent)
+
+    # Classic courtyard wooden bench tucked beside the pod'ezd entrance
+    bench_x = ent_x + 2.02
+    _add_box(m, "Ent_BenchSeat", (1.42, 0.08, 0.44), (bench_x, 0.44, HALF_D + 0.44), mats["brick_trim"], parent, tint=0.92)
+    _add_box(m, "Ent_BenchBack", (1.42, 0.28, 0.06), (bench_x, 0.70, HALF_D + 0.24), mats["brick_trim"], parent, tint=0.88)
+    _add_box(m, "Ent_BenchBase", (1.24, 0.40, 0.26), (bench_x, 0.20, HALF_D + 0.42), mats["rail"], parent)
 
     for i, bx in enumerate((BAY_CENTERS_X[0], BAY_CENTERS_X[2], BAY_CENTERS_X[3])):
         _add_window_z(m, f"Ground_WF{i}", bx, 1.62, HALF_D, 1.0, 1.68, 1.30, mats, parent)
@@ -257,10 +276,10 @@ def _build_mid_floor(m, parent, mats):
 
     _add_panel_seams(m, "Mid", parent, mats)
 
-    # Front (+Z): balconies on Bay 0 (-5.4) and Bay 2 (+1.8), stairwell window on Bay 1 (-1.8), apt window on Bay 3 (+5.4)
+    # Front (+Z): balconies on Bay 0 (-5.4) and Bay 2 (+1.8), distinct taller stairwell window on Bay 1 (-1.8), apt window on Bay 3 (+5.4)
     _add_balcony(m, "Mid_BalcF0", BAY_CENTERS_X[0], HALF_D, 1.0, mats, parent)
     _add_balcony(m, "Mid_BalcF2", BAY_CENTERS_X[2], HALF_D, 1.0, mats, parent)
-    _add_window_z(m, "Mid_StairF", BAY_CENTERS_X[1], 1.14, HALF_D, 1.0, 1.18, 1.64, mats, parent)
+    _add_window_z(m, "Mid_StairF", BAY_CENTERS_X[1], 1.14, HALF_D, 1.0, 1.26, 1.76, mats, parent)
     _add_window_z(m, "Mid_WF3", BAY_CENTERS_X[3], 1.42, HALF_D, 1.0, 1.68, 1.30, mats, parent)
 
     # Rear (-Z): balconies on Bay 1 & Bay 3, windows on Bay 0 & Bay 2
@@ -337,49 +356,59 @@ def _build_breached_floor(m, parent, mats):
 def _build_top_jagged_cap(m, parent, mats):
     """War-torn asymmetric jagged upper wall skeleton for partially collapsed panelkas.
 
-    Sits at Y = standing * FLOOR_HEIGHT so partially destroyed buildings never look like
-    clean flat-cut rectangular blocks: left/rear stairwell walls rise jaggedly 1.2-2.2 m
-    higher than the sheared right side, with overhanging broken slabs and rebar.
+    Sits at Y = standing * FLOOR_HEIGHT so partially destroyed buildings show exposed rooms,
+    hollow burnt-out window frames with soot plumes, hanging broken floor slabs, and rebar
+    rising asymmetrically up to 2.68 m (within test cap <= 2.8 m).
     """
-    # Scorched exposed broken concrete deck slab with debris scatter
+    # Scorched exposed broken concrete deck slab with interior blast cavity
     _add_box(m, "Cap_Deck", (SECTION_WIDTH - 0.30, 0.24, SECTION_DEPTH - 0.30), (0.0, 0.12, 0.0), mats["broken"], parent, tint=0.80)
-    _add_box(m, "Cap_SootCore", (6.8, 0.12, 5.2), (1.8, 0.26, 0.8), mats["soot"], parent)
+    _add_box(m, "Cap_SootCore", (7.4, 0.14, 5.8), (1.4, 0.27, 0.6), mats["soot"], parent)
+    _add_box(m, "Cap_SootLeft", (4.2, 0.12, 4.4), (-4.2, 0.26, -1.8), mats["soot"], parent)
 
-    # Jagged standing left gable & front-left stairwell corner pier (rises up to 2.25 m!)
-    _add_box(m, "Cap_LeftGable", (0.38, 1.95, 7.2), (-HALF_W + 0.20, 0.98, -1.4), mats["concrete"], parent, tint=0.86)
-    _add_box(m, "Cap_LeftGableTop", (0.38, 0.55, 3.8), (-HALF_W + 0.20, 2.02, -3.0), mats["broken"], parent, tint=0.82)
-    _add_box(m, "Cap_FrontLeftWall", (4.8, 1.55, 0.36), (-4.7, 0.78, HALF_D - 0.18), mats["concrete"], parent, tint=0.88)
-    _add_box(m, "Cap_FrontLeftTooth", (2.2, 0.65, 0.34), (-5.8, 1.72, HALF_D - 0.18), mats["broken"], parent, tint=0.83)
+    # Jagged standing left gable & hollow burnt-out front-left window wall (rises up to 2.66 m)
+    _add_box(m, "Cap_LeftGable", (0.38, 2.38, 7.6), (-HALF_W + 0.20, 1.19, -1.2), mats["concrete"], parent, tint=0.84)
+    _add_box(m, "Cap_LeftGableTop", (0.38, 0.42, 3.6), (-HALF_W + 0.20, 2.45, -2.8), mats["broken"], parent, tint=0.79)
+    # Hollow burnt window opening on front-left wall (X in [-6.8 .. -2.6]): sill + 2 piers + broken lintel
+    _add_box(m, "Cap_FrontSill", (4.6, 0.82, 0.36), (-4.7, 0.41, HALF_D - 0.18), mats["concrete"], parent, tint=0.86)
+    _add_box(m, "Cap_FrontPierL", (1.25, 1.78, 0.36), (-6.38, 1.71, HALF_D - 0.18), mats["concrete"], parent, tint=0.84)
+    _add_box(m, "Cap_FrontPierR", (1.20, 1.38, 0.36), (-3.15, 1.51, HALF_D - 0.18), mats["broken"], parent, tint=0.80)
+    _add_box(m, "Cap_FrontLintel", (2.60, 0.34, 0.34), (-5.20, 2.46, HALF_D - 0.18), mats["broken"], parent, tint=0.76)
+    _add_box(m, "Cap_FrontSoot", (1.85, 0.62, 0.06), (-4.95, 2.30, HALF_D + 0.02), mats["soot"], parent)
 
-    # Rear ragged wall descending diagonally from left (2.1 m) to right (0.7 m)
-    _add_box(m, "Cap_RearTall", (5.4, 1.90, 0.36), (-4.4, 0.95, -HALF_D + 0.18), mats["concrete"], parent, tint=0.85)
-    _add_box(m, "Cap_RearMid", (4.2, 1.25, 0.36), (0.3, 0.63, -HALF_D + 0.18), mats["broken"], parent, tint=0.82)
-    _add_box(m, "Cap_RearLow", (3.8, 0.62, 0.36), (4.6, 0.31, -HALF_D + 0.18), mats["broken"], parent, tint=0.79)
+    # Rear ragged wall descending diagonally from left (2.52 m) to right (0.72 m) with burnt opening
+    _add_box(m, "Cap_RearSill", (5.8, 0.78, 0.36), (-4.2, 0.39, -HALF_D + 0.18), mats["concrete"], parent, tint=0.83)
+    _add_box(m, "Cap_RearPierL", (1.70, 1.72, 0.36), (-6.15, 1.64, -HALF_D + 0.18), mats["concrete"], parent, tint=0.82)
+    _add_box(m, "Cap_RearPierM", (1.90, 1.48, 0.36), (-2.35, 1.52, -HALF_D + 0.18), mats["broken"], parent, tint=0.79)
+    _add_box(m, "Cap_RearMid", (4.2, 1.28, 0.36), (0.6, 0.64, -HALF_D + 0.18), mats["broken"], parent, tint=0.80)
+    _add_box(m, "Cap_RearLow", (3.8, 0.66, 0.36), (4.7, 0.33, -HALF_D + 0.18), mats["broken"], parent, tint=0.77)
+    _add_box(m, "Cap_RearSoot", (1.75, 0.80, 0.06), (-4.2, 1.55, -HALF_D - 0.02), mats["soot"], parent)
 
-    # Interior broken concrete room partition walls exposed to the sky!
-    _add_box(m, "Cap_IntWall1", (0.24, 1.48, 6.4), (-3.2, 0.74, -1.6), mats["broken"], parent, tint=0.76)
-    _add_box(m, "Cap_IntWall2", (5.2, 1.15, 0.24), (-0.8, 0.58, -0.4), mats["broken"], parent, tint=0.74)
-    _add_box(m, "Cap_RightStub", (0.36, 0.85, 4.4), (HALF_W - 0.18, 0.43, -2.6), mats["concrete"], parent, tint=0.82)
+    # Exposed interior concrete apartment partitions forming unmistakable open-top rooms
+    _add_box(m, "Cap_IntWall1", (0.24, 1.88, 6.8), (-3.1, 0.94, -1.4), mats["broken"], parent, tint=0.74)
+    _add_box(m, "Cap_IntWall2", (5.4, 1.38, 0.24), (-0.7, 0.69, -0.3), mats["broken"], parent, tint=0.72)
+    _add_box(m, "Cap_IntWall3", (0.24, 1.12, 4.8), (2.4, 0.56, -2.2), mats["broken"], parent, tint=0.73)
+    _add_box(m, "Cap_RightStub", (0.36, 0.96, 4.6), (HALF_W - 0.18, 0.48, -2.5), mats["concrete"], parent, tint=0.80)
 
-    # Draped/collapsed broken floor slabs tilting down over the torn front-right edge
+    # Draped/collapsed broken floor slabs tilting down over the torn edges (pancaked slabs)
     slabs = [
-        ((1.9, 0.42, 4.6), (3.4, 0.22, 2.4), (0.14, 0.32, -0.18), "concrete", 0.88),
-        ((4.6, 0.38, 2.2), (2.8, 0.22, 2.1), (-0.22, 0.26, 0.20), "broken", 0.84),
-        ((-1.2, 0.55, 2.6), (3.1, 0.22, 2.2), (0.28, -0.18, -0.14), "broken", 0.86),
-        ((-3.8, 0.52, -2.2), (2.6, 0.20, 1.9), (-0.15, 0.22, 0.16), "concrete", 0.84),
+        ((1.8, 0.46, 4.4), (3.6, 0.22, 2.5), (0.14, 0.38, -0.18), "concrete", 0.86),
+        ((4.5, 0.40, 2.1), (2.9, 0.22, 2.2), (-0.22, 0.30, 0.20), "broken", 0.82),
+        ((-1.1, 0.62, 2.4), (3.2, 0.22, 2.3), (0.28, -0.22, -0.14), "broken", 0.84),
+        ((-4.2, 0.82, -2.1), (2.8, 0.20, 2.1), (-0.15, 0.32, 0.16), "roof_tar", 0.95),
     ]
     for i, (center, size, rot, mat_key, tint) in enumerate(slabs):
         axes = _ortho_axes(*rot)
         _add_grounded_obox(m, f"Cap_Slab{i}", center, axes, (size[0] * 0.5, size[1] * 0.5, size[2] * 0.5), mats[mat_key], parent, tint=tint, min_y=0.14)
 
-    # Jutting bent steel rebar cages along broken wall crowns
+    # Jutting bent steel rebar cages along broken wall crowns and sheared slabs
     rebar = [
-        ((-5.2, 1.85, HALF_D - 0.18), (-4.7, 2.52, HALF_D + 0.12)),
-        ((-3.4, 1.48, HALF_D - 0.18), (-2.6, 1.96, HALF_D + 0.18)),
-        ((-4.2, 1.82, -HALF_D + 0.18), (-3.7, 2.48, -HALF_D - 0.15)),
-        ((0.8, 1.18, -HALF_D + 0.18), (1.4, 1.72, -HALF_D - 0.10)),
-        ((2.2, 0.48, 5.4), (2.8, 0.92, 6.05)),
-        ((-3.2, 1.42, 0.2), (-2.6, 1.98, 0.65)),
+        ((-6.1, 2.35, HALF_D - 0.18), (-5.5, 2.68, HALF_D + 0.15)),
+        ((-3.3, 2.05, HALF_D - 0.18), (-2.5, 2.48, HALF_D + 0.22)),
+        ((-6.0, 2.28, -HALF_D + 0.18), (-5.4, 2.66, -HALF_D - 0.16)),
+        ((-2.2, 2.10, -HALF_D + 0.18), (-1.4, 2.52, -HALF_D - 0.14)),
+        ((0.8, 1.24, -HALF_D + 0.18), (1.5, 1.82, -HALF_D - 0.12)),
+        ((2.2, 0.54, 5.3), (2.9, 1.02, 5.95)),
+        ((-3.1, 1.80, 0.4), (-2.5, 2.35, 0.95)),
     ]
     for i, (p0, p1) in enumerate(rebar):
         rod(m, f"Cap_Rebar{i}", p0, p1, 0.028, mats["rebar"], parent, sides=5)
@@ -414,81 +443,169 @@ def _build_roof_cap(m, parent, mats):
     rod(m, "Roof_TvCross", (mast_x, 2.28, mast_z - 0.56), (mast_x, 2.28, mast_z + 0.56), 0.018, mats["rail"], parent, sides=5)
 
 
-def _build_rubble_ruin(m, parent, mats, mirror_x=False):
-    """Impassable war-torn ground-floor battle ruin (1.65 m rubble crest + 1.85-2.05 m jagged corner stubs).
+def _add_ruin_hollow_window_wall(m, prefix, x0, x1, z_pos, wall_h, win_cx, win_w, win_y0, win_y1, face_sign, mats, parent):
+    """Build a standing war-torn concrete wall with a real hollow burnt-out window opening and soot plume."""
+    thickness = 0.40
+    # Lower sill spanning full wall segment
+    _add_box(m, f"{prefix}_Sill", (x1 - x0, win_y0, thickness), ((x0 + x1) * 0.5, win_y0 * 0.5, z_pos), mats["concrete"], parent, tint=0.84)
+    # Left & right vertical piers flanking the hollow window opening
+    wl_x1 = win_cx - win_w * 0.5
+    wr_x0 = win_cx + win_w * 0.5
+    if wl_x1 > x0 + 0.15:
+        _add_box(m, f"{prefix}_PierL", (wl_x1 - x0, wall_h - win_y0, thickness), ((x0 + wl_x1) * 0.5, win_y0 + (wall_h - win_y0) * 0.5, z_pos), mats["concrete"], parent, tint=0.85)
+    if x1 > wr_x0 + 0.15:
+        _add_box(m, f"{prefix}_PierR", (x1 - wr_x0, wall_h - win_y0, thickness), ((wr_x0 + x1) * 0.5, win_y0 + (wall_h - win_y0) * 0.5, z_pos), mats["concrete"], parent, tint=0.82)
+    # Upper lintel above the hollow opening + dark charred fire-tongue soot plume rising above the window
+    if wall_h > win_y1 + 0.18:
+        lh = wall_h - win_y1
+        _add_box(m, f"{prefix}_Lintel", (win_w + 0.16, lh, thickness - 0.02), (win_cx, win_y1 + lh * 0.5, z_pos), mats["broken"], parent, tint=0.78)
+        soot_h = min(lh * 0.92, 0.95)
+        _add_box(m, f"{prefix}_SootTop", (win_w * 1.05, soot_h, 0.05), (win_cx, win_y1 + soot_h * 0.48, z_pos + face_sign * (thickness * 0.5 + 0.02)), mats["soot"], parent)
+    # Charred inner window reveals so the hollow opening reads unmistakably as burnt-out concrete
+    _add_box(m, f"{prefix}_CharSill", (win_w, 0.08, thickness + 0.02), (win_cx, win_y0 + 0.04, z_pos), mats["soot"], parent)
 
-    Matches logical rubble_height (1.65 m) closely so tank turrets (2.2-2.9 m) clearly sight and fire
-    over the collapsed ruins while blown-out masonry piers and leaning slabs block vehicle movement.
+
+def _build_rubble_ruin(m, parent, mats, mirror_x=False):
+    """War-torn Soviet panelka battle ruin skeleton (1.65 m pancaked rubble saddle + 3.5-3.88 m hollow charred wall skeletons).
+
+    Two genuinely distinct architectural ruin silhouettes (not simple mirrors):
+    - Variant A (mirror_x=False): Standing 1.4-story charred corner skeleton on front-left with hollow
+      burnt-out window openings, exposed apartment partitions, collapsed entrance visor, and 35-deg
+      pancaked floor slabs leaning into the central rubble saddle.
+    - Variant B (mirror_x=True): Blown-out central breach with twin asymmetric standing ruin wings
+      (front-right charred frame + slumped balcony slab, rear-left broken wall with hanging roof-tar
+      slab), exposed interior stairwell skeleton, and dense rebar cages.
+
+    Central rubble crest stays ~1.65 m (matching logical rubble_height for tank LOS) while standing
+    perimeter wall skeletons reach 3.6-3.88 m (within test height cap <= 4.0 m).
     """
-    sx = -1.0 if mirror_x else 1.0
     pfx = "RubB" if mirror_x else "RubA"
 
-    # Heavy concrete rubble core choking the interior (1.65 m crest matching logical rubble_height)
-    _add_box(m, f"{pfx}_Base", (SECTION_WIDTH - 0.4, 0.58, SECTION_DEPTH - 0.4), (0.0, 0.29, 0.0), mats["broken"], parent, tint=0.80)
-    _add_box(m, f"{pfx}_Tier1", (SECTION_WIDTH - 2.6, 0.52, SECTION_DEPTH - 2.4), (sx * 0.25, 0.82, -0.15), mats["broken"], parent, tint=0.84)
-    _add_box(m, f"{pfx}_Tier2", (7.8, 0.46, 6.2), (sx * -0.45, 1.24, 0.25), mats["broken"], parent, tint=0.88)
-    _add_box(m, f"{pfx}_Crest", (4.2, 0.30, 3.4), (sx * -0.35, 1.50, 0.10), mats["concrete"], parent, tint=0.84)
+    # Heavy pancaked concrete rubble core choking the interior (1.65 m central saddle)
+    _add_box(m, f"{pfx}_Base", (SECTION_WIDTH - 0.4, 0.58, SECTION_DEPTH - 0.4), (0.0, 0.29, 0.0), mats["broken"], parent, tint=0.78)
+    _add_box(m, f"{pfx}_Tier1", (SECTION_WIDTH - 2.6, 0.52, SECTION_DEPTH - 2.4), (-0.25 if mirror_x else 0.25, 0.82, -0.15), mats["broken"], parent, tint=0.82)
+    _add_box(m, f"{pfx}_Tier2", (7.6, 0.46, 6.0), (0.40 if mirror_x else -0.45, 1.24, 0.20), mats["broken"], parent, tint=0.85)
+    _add_box(m, f"{pfx}_Crest", (4.0, 0.30, 3.2), (0.35 if mirror_x else -0.30, 1.50, 0.10), mats["concrete"], parent, tint=0.82)
 
-    # Dark scorched blast craters & ash
-    _add_box(m, f"{pfx}_Soot1", (4.6, 0.14, 2.9), (sx * 2.6, 0.62, 2.4), mats["soot"], parent)
-    _add_box(m, f"{pfx}_Soot2", (3.8, 0.14, 3.1), (sx * -3.2, 0.58, -2.2), mats["soot"], parent)
-    _add_box(m, f"{pfx}_Soot3", (3.4, 0.12, 2.4), (0.0, 1.48, 0.3), mats["soot"], parent)
+    # Dark scorched blast craters & fire ash across the collapsed interior
+    _add_box(m, f"{pfx}_Soot1", (4.8, 0.14, 3.2), (2.2 if not mirror_x else -2.2, 0.62, 2.2), mats["soot"], parent)
+    _add_box(m, f"{pfx}_Soot2", (4.2, 0.14, 3.4), (-3.0 if not mirror_x else 3.0, 0.58, -2.0), mats["soot"], parent)
+    _add_box(m, f"{pfx}_Soot3", (3.8, 0.14, 2.8), (0.0, 1.48, 0.2), mats["soot"], parent)
 
-    # Jagged surviving ground-floor corner stubs (1.75-2.05 m peak -> impassable ruin without clipping tank LOS)
-    # Corner 1: broken stairwell/front-left concrete corner pier (2.05 m peak)
-    _add_box(m, f"{pfx}_WallFL_Base", (3.8, 1.65, 0.42), (sx * -5.1, 0.825, HALF_D - 0.25), mats["concrete"], parent, tint=0.86)
-    _add_box(m, f"{pfx}_WallFL_Tooth", (1.8, 0.40, 0.40), (sx * -6.0, 1.85, HALF_D - 0.25), mats["broken"], parent, tint=0.82)
-    _add_box(m, f"{pfx}_WallFL_Side", (0.42, 1.85, 4.4), (sx * (-HALF_W + 0.25), 0.925, 3.4), mats["concrete"], parent, tint=0.84)
-    _add_box(m, f"{pfx}_WallFL_WinSoot", (1.45, 0.82, 0.10), (sx * -4.6, 1.05, HALF_D - 0.02), mats["soot"], parent)
+    if not mirror_x:
+        # VARIANT A: Iconic standing front-left 1.4-story charred corner skeleton (3.86 m peak!)
+        _add_ruin_hollow_window_wall(
+            m, f"{pfx}_FLWall", -HALF_W + 0.20, -2.15, HALF_D - 0.24, 3.68, -5.05, 1.72, 1.08, 2.42, 1.0, mats, parent
+        )
+        # Jagged upper concrete tooth above front-left corner reaching 3.86 m
+        _add_box(m, f"{pfx}_FLTooth", (1.65, 0.48, 0.38), (-6.15, 3.62, HALF_D - 0.24), mats["broken"], parent, tint=0.80)
+        # Left gable skeleton stepping down from 3.75 m (front) to 1.85 m (rear)
+        _add_box(m, f"{pfx}_LeftGableF", (0.42, 3.74, 4.2), (-HALF_W + 0.24, 1.87, 3.6), mats["concrete"], parent, tint=0.83)
+        _add_box(m, f"{pfx}_LeftGableM", (0.42, 2.55, 3.4), (-HALF_W + 0.24, 1.275, -0.1), mats["broken"], parent, tint=0.79)
+        _add_box(m, f"{pfx}_LeftGableR", (0.42, 1.45, 3.2), (-HALF_W + 0.24, 0.725, -3.5), mats["broken"], parent, tint=0.77)
 
-    # Corner 2: rear-right shattered corner pier (1.92 m peak)
-    _add_box(m, f"{pfx}_WallRB_Base", (4.2, 1.54, 0.42), (sx * 4.8, 0.77, -HALF_D + 0.25), mats["concrete"], parent, tint=0.83)
-    _add_box(m, f"{pfx}_WallRB_Tooth", (2.1, 0.38, 0.40), (sx * 5.7, 1.73, -HALF_D + 0.25), mats["broken"], parent, tint=0.79)
-    _add_box(m, f"{pfx}_WallRB_Side", (0.42, 1.72, 4.6), (sx * (HALF_W - 0.25), 0.86, -3.3), mats["concrete"], parent, tint=0.81)
-    _add_box(m, f"{pfx}_WallRB_WinSoot", (1.48, 0.80, 0.10), (sx * 4.4, 0.98, -HALF_D + 0.02), mats["soot"], parent)
+        # Exposed interior apartment floor slab (2.75 m) & soot-blackened room partition inside the corner skeleton
+        _add_box(m, f"{pfx}_IntPartL", (0.28, 3.15, 5.0), (-2.35, 1.575, 3.2), mats["broken"], parent, tint=0.74)
+        _add_box(m, f"{pfx}_IntBackL", (4.5, 2.85, 0.28), (-4.7, 1.425, 0.75), mats["soot"], parent)
+        # Upper broken floor slab jutting out of the standing corner and tilting down into the rubble
+        axes_upper = _ortho_axes(0.18, 0.34, -0.12)
+        _add_grounded_obox(m, f"{pfx}_CornerDeck", (-4.4, 2.52, 3.1), axes_upper, (2.15, 0.14, 2.05), mats["broken"], parent, tint=0.80, min_y=1.15)
 
-    # Corner 3: lower broken front-right pier stub (1.45 m) + interior partition stub (1.60 m)
-    _add_box(m, f"{pfx}_WallFR_Stub", (2.8, 1.45, 0.40), (sx * 5.4, 0.725, HALF_D - 0.25), mats["broken"], parent, tint=0.82)
-    _add_box(m, f"{pfx}_IntPier", (0.34, 1.60, 4.2), (sx * -1.4, 0.80, -2.4), mats["broken"], parent, tint=0.76)
+        # Rear-right charred wall skeleton with hollow burnt window (3.38 m peak)
+        _add_ruin_hollow_window_wall(
+            m, f"{pfx}_RBWall", 2.25, HALF_W - 0.20, -HALF_D + 0.24, 3.36, 4.85, 1.68, 1.05, 2.35, -1.0, mats, parent
+        )
+        _add_box(m, f"{pfx}_RBSide", (0.42, 2.88, 4.6), (HALF_W - 0.24, 1.44, -3.4), mats["concrete"], parent, tint=0.81)
+        _add_box(m, f"{pfx}_RBIntPart", (0.26, 2.40, 4.0), (2.40, 1.20, -3.6), mats["broken"], parent, tint=0.73)
 
-    # Leaning fractured precast wall panels (huge concrete slabs slumped across the ruins)
-    slab_specs = [
-        ((sx * -3.6, 0.98, 2.6), (3.4, 0.24, 2.3), (0.38 * sx, 0.34, -0.24 * sx), "concrete", 0.94),
-        ((sx * 3.5, 0.92, 2.1), (3.1, 0.24, 2.1), (-0.42 * sx, -0.30, 0.26 * sx), "concrete", 0.90),
-        ((sx * -2.8, 1.05, -3.2), (3.5, 0.24, 2.2), (0.24 * sx, -0.34, 0.20 * sx), "broken", 0.88),
-        ((sx * 2.9, 1.00, -2.5), (3.2, 0.24, 2.2), (-0.30 * sx, 0.30, -0.22 * sx), "concrete", 0.92),
-        ((sx * 0.2, 1.38, 1.2), (3.0, 0.22, 1.9), (0.16 * sx, 0.26, 0.18 * sx), "concrete", 0.96),
-        ((sx * -0.8, 1.32, -1.3), (2.8, 0.22, 1.8), (-0.22 * sx, -0.24, -0.18 * sx), "broken", 0.84),
-        ((sx * -5.4, 0.84, -0.9), (2.4, 0.26, 1.7), (0.48 * sx, 0.18, 0.24 * sx), "broken", 0.80),
-        ((sx * 5.2, 0.86, 0.6), (2.5, 0.26, 1.7), (-0.45 * sx, -0.18, -0.24 * sx), "concrete", 0.86),
-    ]
+        # Collapsed front-right pier stub & fallen entrance visor lying tilted across the pod'ezd
+        _add_box(m, f"{pfx}_FRStub", (2.6, 1.55, 0.40), (5.5, 0.775, HALF_D - 0.24), mats["broken"], parent, tint=0.80)
+        visor_axes = _ortho_axes(0.24, 0.36, -0.16)
+        _add_grounded_obox(m, f"{pfx}_FallenVisor", (-1.6, 0.72, HALF_D - 0.85), visor_axes, (1.32, 0.11, 0.62), mats["roof_tar"], parent, tint=0.92)
+
+        # Large pancaked precast concrete wall/floor slabs slumped at 25-42 deg across the central breach
+        slab_specs = [
+            ((-1.2, 1.48, 2.6), (3.8, 0.24, 2.5), (0.34, 0.42, -0.26), "concrete", 0.90),
+            ((3.2, 1.26, 2.1), (3.4, 0.24, 2.3), (-0.40, -0.34, 0.28), "concrete", 0.88),
+            ((-2.4, 1.22, -3.0), (3.6, 0.24, 2.3), (0.26, -0.36, 0.22), "broken", 0.85),
+            ((2.1, 1.38, -2.0), (3.4, 0.24, 2.2), (-0.28, 0.32, -0.24), "concrete", 0.89),
+            ((0.4, 1.52, 0.6), (3.2, 0.22, 2.1), (0.18, 0.28, 0.20), "roof_tar", 0.94),
+            ((5.1, 1.02, 0.5), (2.8, 0.26, 1.9), (-0.44, -0.22, -0.26), "concrete", 0.84),
+        ]
+        rebar_spikes = [
+            ((-6.2, 3.68, HALF_D - 0.24), (-5.6, 3.94, HALF_D + 0.08)),
+            ((-3.6, 3.45, HALF_D - 0.24), (-2.8, 3.82, HALF_D + 0.16)),
+            ((-2.35, 3.05, 4.8), (-1.65, 3.55, 5.25)),
+            ((-6.9, 3.55, 2.2), (-6.3, 3.92, 1.6)),
+            ((4.9, 3.22, -HALF_D + 0.24), (4.2, 3.66, -HALF_D - 0.12)),
+            ((6.9, 2.75, -1.6), (6.4, 3.28, -0.9)),
+            ((0.6, 1.52, 1.2), (1.4, 2.12, 1.9)),
+            ((-1.5, 1.48, -1.6), (-2.3, 2.04, -1.0)),
+        ]
+    else:
+        # VARIANT B: Blown-out central collapse with twin charred wings & slumped balcony frame (3.76 m peak)
+        _add_ruin_hollow_window_wall(
+            m, f"{pfx}_FRWall", 2.10, HALF_W - 0.20, HALF_D - 0.24, 3.64, 4.95, 1.70, 1.06, 2.38, 1.0, mats, parent
+        )
+        _add_box(m, f"{pfx}_FRTooth", (1.80, 0.42, 0.38), (6.05, 3.54, HALF_D - 0.24), mats["broken"], parent, tint=0.79)
+        _add_box(m, f"{pfx}_RightGableF", (0.42, 3.58, 4.6), (HALF_W - 0.24, 1.79, 3.4), mats["concrete"], parent, tint=0.82)
+        _add_box(m, f"{pfx}_RightGableM", (0.42, 2.15, 3.6), (HALF_W - 0.24, 1.075, -0.6), mats["broken"], parent, tint=0.78)
+        _add_box(m, f"{pfx}_IntPartR", (0.28, 2.95, 4.8), (2.25, 1.475, 3.2), mats["broken"], parent, tint=0.73)
+        _add_box(m, f"{pfx}_IntBackR", (4.5, 2.65, 0.28), (4.6, 1.325, 0.85), mats["soot"], parent)
+        # Slumped broken balcony hanging sideways off the surviving right wing!
+        balc_axes = _ortho_axes(0.16, 0.22, -0.44)
+        _add_grounded_obox(m, f"{pfx}_SlumpedBalc", (2.6, 2.35, HALF_D - 0.62), balc_axes, (1.30, 0.42, 0.44), mats["balcony_screen"], parent, tint=0.86, min_y=1.35)
+
+        # Rear-left burnt-out wing (3.44 m peak) with hanging black ruberoid roof slab
+        _add_ruin_hollow_window_wall(
+            m, f"{pfx}_LBWall", -HALF_W + 0.20, -2.05, -HALF_D + 0.24, 3.42, -4.85, 1.70, 1.05, 2.36, -1.0, mats, parent
+        )
+        _add_box(m, f"{pfx}_LBSide", (0.42, 3.12, 4.8), (-HALF_W + 0.24, 1.56, -3.3), mats["concrete"], parent, tint=0.82)
+        _add_box(m, f"{pfx}_LBIntPart", (0.26, 2.55, 4.4), (-2.25, 1.275, -3.5), mats["broken"], parent, tint=0.74)
+        roof_axes = _ortho_axes(-0.22, -0.34, 0.16)
+        _add_grounded_obox(m, f"{pfx}_HangRoof", (-4.4, 2.48, -3.2), roof_axes, (2.25, 0.14, 1.95), mats["roof_tar"], parent, tint=0.92, min_y=1.10)
+
+        # Front-left low shattered stairwell stub (1.85 m) framing the blown-out center
+        _add_box(m, f"{pfx}_FLStub", (3.2, 1.85, 0.42), (-5.3, 0.925, HALF_D - 0.24), mats["concrete"], parent, tint=0.81)
+        _add_box(m, f"{pfx}_FLSoot", (1.6, 0.95, 0.06), (-4.9, 1.15, HALF_D - 0.01), mats["soot"], parent)
+
+        # Accordion-stacked pancaked floor slabs choking the central collapse
+        slab_specs = [
+            ((-0.2, 1.54, 2.4), (4.0, 0.24, 2.5), (-0.32, 0.36, 0.24), "concrete", 0.90),
+            ((-3.2, 1.18, 2.0), (3.2, 0.24, 2.2), (0.42, -0.30, -0.26), "broken", 0.86),
+            ((2.6, 1.24, -2.8), (3.5, 0.24, 2.3), (-0.28, -0.38, -0.20), "concrete", 0.88),
+            ((-1.4, 1.38, -1.6), (3.4, 0.22, 2.1), (0.24, 0.34, 0.18), "broken", 0.84),
+            ((0.6, 1.46, -0.2), (3.1, 0.22, 2.0), (-0.18, -0.26, 0.22), "concrete", 0.92),
+            ((-5.2, 1.04, 0.4), (2.7, 0.26, 1.9), (0.46, 0.20, 0.24), "broken", 0.81),
+        ]
+        rebar_spikes = [
+            ((6.1, 3.62, HALF_D - 0.24), (5.4, 3.92, HALF_D + 0.10)),
+            ((3.2, 3.38, HALF_D - 0.24), (2.5, 3.78, HALF_D + 0.18)),
+            ((2.25, 2.88, 4.6), (1.55, 3.42, 5.10)),
+            ((-4.8, 3.32, -HALF_D + 0.24), (-4.1, 3.74, -HALF_D - 0.14)),
+            ((-6.9, 3.00, -1.4), (-6.3, 3.48, -0.8)),
+            ((-4.6, 1.80, HALF_D - 0.24), (-3.9, 2.28, HALF_D + 0.12)),
+            ((-0.4, 1.56, 1.4), (-1.2, 2.16, 2.0)),
+            ((1.4, 1.40, -1.5), (2.2, 1.98, -2.1)),
+        ]
+
     for i, (center, size, rot, mat_key, tint) in enumerate(slab_specs):
         axes = _ortho_axes(*rot)
         _add_grounded_obox(m, f"{pfx}_Slab{i}", center, axes, (size[0] * 0.5, size[1] * 0.5, size[2] * 0.5), mats[mat_key], parent, tint=tint)
 
-    # Heavy concrete boulders & broken balcony pieces spilled around perimeter (kept inside footprint)
+    # Heavy concrete boulders & broken panel fragments spilled around the footprint perimeter
     chunk_specs = [
-        ((sx * -5.8, 0.36, 4.3), (1.3, 0.62, 1.0), (0.4, 0.12, 0.2)),
-        ((sx * 5.6, 0.34, 4.4), (1.2, 0.56, 0.95), (-0.3, -0.15, 0.1)),
-        ((sx * -5.7, 0.38, -4.2), (1.4, 0.66, 1.05), (0.2, 0.14, -0.2)),
-        ((sx * 5.7, 0.32, -4.3), (1.1, 0.54, 0.90), (-0.5, 0.12, 0.15)),
-        ((sx * 0.6, 0.52, 4.7), (1.6, 0.60, 0.98), (0.15, -0.14, 0.08)),
-        ((sx * -0.7, 0.50, -4.6), (1.5, 0.62, 1.02), (-0.22, 0.16, -0.1)),
+        ((-5.8, 0.36, 4.3), (1.4, 0.64, 1.05), (0.4, 0.12, 0.2)),
+        ((5.6, 0.34, 4.4), (1.3, 0.58, 0.98), (-0.3, -0.15, 0.1)),
+        ((-5.7, 0.38, -4.2), (1.4, 0.66, 1.05), (0.2, 0.14, -0.2)),
+        ((5.7, 0.32, -4.3), (1.2, 0.56, 0.92), (-0.5, 0.12, 0.15)),
+        ((0.6, 0.52, 4.7), (1.7, 0.62, 1.02), (0.15, -0.14, 0.08)),
+        ((-0.7, 0.50, -4.6), (1.6, 0.64, 1.04), (-0.22, 0.16, -0.1)),
     ]
     for i, (center, size, rot) in enumerate(chunk_specs):
         axes = _ortho_axes(*rot)
-        _add_grounded_obox(m, f"{pfx}_Chunk{i}", center, axes, (size[0] * 0.5, size[1] * 0.5, size[2] * 0.5), mats["broken"], parent, tint=0.78)
+        _add_grounded_obox(m, f"{pfx}_Chunk{i}", center, axes, (size[0] * 0.5, size[1] * 0.5, size[2] * 0.5), mats["broken"], parent, tint=0.76)
 
-    # Twisted rebar spikes jutting out of corner walls and rubble core
-    rebar_spikes = [
-        ((sx * -5.6, 1.95, HALF_D - 0.25), (sx * -4.9, 2.25, HALF_D - 0.05)),
-        ((sx * -4.0, 1.60, HALF_D - 0.25), (sx * -3.2, 1.92, HALF_D + 0.12)),
-        ((sx * 5.2, 1.82, -HALF_D + 0.25), (sx * 4.5, 2.15, -HALF_D - 0.05)),
-        ((sx * -1.4, 1.54, -1.6), (sx * -0.8, 1.95, -0.9)),
-        ((sx * 1.4, 1.22, 1.4), (sx * 2.1, 1.72, 2.1)),
-        ((sx * -2.6, 1.18, 0.4), (sx * -3.4, 1.68, 1.0)),
-        ((sx * 3.1, 1.08, -1.8), (sx * 3.8, 1.58, -2.4)),
-    ]
     for i, (p0, p1) in enumerate(rebar_spikes):
         rod(m, f"{pfx}_Rebar{i}", p0, p1, 0.032, mats["rebar"], parent, sides=5)
 
@@ -543,9 +660,12 @@ def _build_intact_lod1(m, parent, mats):
     _add_box(m, "Lod1_Body", (SECTION_WIDTH, body_h, SECTION_DEPTH), (0.0, plinth_h + body_h * 0.5, 0.0), mats["concrete"], parent, tint=0.99)
 
     ent_x = BAY_CENTERS_X[1]
-    _add_box(m, "Lod1_EntStep", (2.25, 0.28, 0.86), (ent_x, 0.14, HALF_D + 0.43), mats["plinth"], parent)
-    _add_box(m, "Lod1_EntDoor", (1.50, 1.94, 0.08), (ent_x, 1.32, HALF_D + 0.04), mats["rail"], parent, tint=0.88)
-    _add_box(m, "Lod1_EntVisor", (2.35, 0.16, 1.02), (ent_x, 2.34, HALF_D + 0.51), mats["concrete"], parent, tint=0.90)
+    _add_box(m, "Lod1_EntLanding", (2.56, 0.34, 1.10), (ent_x, 0.17, HALF_D + 0.55), mats["plinth"], parent)
+    _add_box(m, "Lod1_EntCheekL", (0.24, 2.08, 0.86), (ent_x - 1.14, 1.38, HALF_D + 0.43), mats["concrete"], parent, tint=0.86)
+    _add_box(m, "Lod1_EntCheekR", (0.24, 2.08, 0.86), (ent_x + 1.14, 1.38, HALF_D + 0.43), mats["concrete"], parent, tint=0.86)
+    _add_box(m, "Lod1_EntDoor", (1.64, 1.96, 0.10), (ent_x, 1.34, HALF_D + 0.06), mats["door"], parent, tint=0.94)
+    _add_box(m, "Lod1_EntLamp", (0.26, 0.14, 0.12), (ent_x, 2.30, HALF_D + 0.14), mats["porch_lamp"], parent)
+    _add_box(m, "Lod1_EntVisor", (2.68, 0.22, 1.18), (ent_x, 2.48, HALF_D + 0.59), mats["roof_tar"], parent)
 
     for f in range(FLOORS_TOTAL):
         y0 = f * FLOOR_HEIGHT
@@ -588,7 +708,8 @@ def _build_intact_lod2(m, parent, mats):
 
     _add_box(m, "Lod2_Plinth", (SECTION_WIDTH - 0.06, plinth_h, SECTION_DEPTH - 0.06), (0.0, plinth_h * 0.5, 0.0), mats["plinth"], parent)
     _add_box(m, "Lod2_Body", (SECTION_WIDTH, total_h - plinth_h, SECTION_DEPTH), (0.0, plinth_h + (total_h - plinth_h) * 0.5, 0.0), mats["concrete"], parent, tint=0.98)
-    _add_box(m, "Lod2_EntVisor", (2.35, 0.22, 1.02), (BAY_CENTERS_X[1], 2.32, HALF_D + 0.51), mats["concrete"], parent, tint=0.90)
+    _add_box(m, "Lod2_EntHood", (2.64, 2.55, 1.12), (BAY_CENTERS_X[1], 1.28, HALF_D + 0.56), mats["plinth"], parent, tint=0.88)
+    _add_box(m, "Lod2_EntDoor", (1.60, 1.90, 0.08), (BAY_CENTERS_X[1], 1.18, HALF_D + 1.12), mats["door"], parent)
 
     for f in range(FLOORS_TOTAL):
         wy = f * FLOOR_HEIGHT + (1.62 if f == 0 else 1.42)
@@ -623,6 +744,8 @@ def build_panelka_model():
         "frame": m.material("WindowFrame", "#dbd4c4", metal=0.0, rough=0.78),
         "glass": m.material("WindowGlass", "#23313a", metal=0.18, rough=0.22),
         "rail": m.material("BalconyRail", "#42504a", metal=0.45, rough=0.62),
+        "door": m.material("EntranceDoor", "#2d443d", metal=0.35, rough=0.58),
+        "porch_lamp": m.material("PorchLamp", "#e8b458", metal=0.0, rough=0.25),
         "balcony_screen": m.material("BalconyScreen", "#9ba097", metal=0.0, rough=0.88),
         "roof_tar": m.material("RoofTar", "#38393b", metal=0.0, rough=0.92),
         "soot": m.material("SootInterior", "#211f1d", metal=0.0, rough=0.96),

@@ -555,6 +555,41 @@ internal static class EnvironmentProfileRegressionTests
                 }
             }
 
+            // Verify Ustye panelka PBR MultiMesh batching (60 sections = 12 blocks x 5 pod'ezds), wetness, FoW, and LOD switching
+            Require(mapView.PanelkaSectionCount == 60,
+                $"UstyeMapView must batch 60 panelka pod'ezd sections (12 blocks x 5), got {mapView.PanelkaSectionCount}.");
+            ShaderMaterial panelkaMat = mapView.PanelkaMaterial
+                ?? throw new InvalidOperationException("UstyeMapView.PanelkaMaterial must be initialized.");
+            Require(panelkaMat.Shader is not null, "PanelkaMaterial must bind PanelkaPbr.gdshader.");
+            float panelkaWet = panelkaMat.GetShaderParameter("wetness").AsSingle();
+            Require(Mathf.IsEqualApprox(panelkaWet, expectedWet),
+                $"PanelkaMaterial expected wetness={expectedWet}, got {panelkaWet}.");
+            fog.SetEnabled(false);
+            Require(!panelkaMat.GetShaderParameter("fog_enabled").AsBool(),
+                "PanelkaMaterial must disable fog_enabled when FogOfWar is toggled off.");
+            fog.SetEnabled(true);
+            Require(panelkaMat.GetShaderParameter("fog_enabled").AsBool(),
+                "PanelkaMaterial must re-enable fog_enabled when FogOfWar is toggled on.");
+
+            MultiMeshInstance3D panelkaLod0 = mapView.StructuresRoot.GetNodeOrNull<MultiMeshInstance3D>("PanelkaBlocks_LOD0")
+                ?? throw new InvalidOperationException("PanelkaBlocks_LOD0 must exist in StructuresRoot.");
+            MultiMeshInstance3D panelkaLod1 = mapView.StructuresRoot.GetNodeOrNull<MultiMeshInstance3D>("PanelkaBlocks_LOD1")
+                ?? throw new InvalidOperationException("PanelkaBlocks_LOD1 must exist in StructuresRoot.");
+            MultiMeshInstance3D panelkaLod2 = mapView.StructuresRoot.GetNodeOrNull<MultiMeshInstance3D>("PanelkaBlocks_LOD2")
+                ?? throw new InvalidOperationException("PanelkaBlocks_LOD2 must exist in StructuresRoot.");
+            Require(panelkaLod0 is { Multimesh: { UseCustomData: true, InstanceCount: 60 } },
+                "PanelkaBlocks_LOD0 must batch 60 sections with UseCustomData=true for per-block facade tinting.");
+            mapView.UpdateBuildingLods(150f);
+            Require(panelkaLod0.Visible && !panelkaLod1.Visible && !panelkaLod2.Visible,
+                "Camera size 150 m must activate PanelkaBlocks_LOD0.");
+            mapView.UpdateBuildingLods(360f);
+            Require(!panelkaLod0.Visible && panelkaLod1.Visible && !panelkaLod2.Visible,
+                "Camera size 360 m must activate PanelkaBlocks_LOD1.");
+            mapView.UpdateBuildingLods(900f);
+            Require(!panelkaLod0.Visible && !panelkaLod1.Visible && panelkaLod2.Visible,
+                "Camera size 900 m must activate PanelkaBlocks_LOD2.");
+            mapView.UpdateBuildingLods(150f);
+
             // Verify multi-tier tree meshes (bark vs foliage alpha masks), UseCustomData, and destructible woodland reactions
             using Godot.Collections.Array conArr = mapView.ConiferTreeMesh.SurfaceGetArrays(0);
             Color[] conCols = conArr[(int)Mesh.ArrayType.Color].AsColorArray();

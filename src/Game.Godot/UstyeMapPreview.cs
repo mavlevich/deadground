@@ -508,6 +508,7 @@ public partial class UstyeMapPreview : Node3D
         _environmentView?.UpdateShadowTierForCamera(_cameraRig.Size, _mapView);
         _environmentView?.UpdateShadowFade(delta);
         _mapView.UpdateVehicleLods(_cameraRig.Size);
+        _mapView.UpdateBuildingLods(_cameraRig.Size);
 
         _telemetryTimer += delta;
         if (_telemetryTimer >= 0.25)
