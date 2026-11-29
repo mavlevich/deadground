@@ -1,5 +1,6 @@
 using DeadGround.Engine;
 using DeadGround.Engine.Net;
+using DeadGround.Rules.Ops;
 using Godot;
 
 namespace DeadGround.Client;
@@ -14,7 +15,7 @@ namespace DeadGround.Client;
 /// </summary>
 internal sealed class ForestDestructionController
 {
-    private const int MaxActiveTrees = 512;
+    internal const int MaxActiveTrees = 1024;
     private const int MaxSmokePlumes = 32;
     private const int PuffsPerPlume = 6;
     private const int SparksPerPlume = 4;
@@ -472,7 +473,40 @@ internal sealed class ForestDestructionController
         return ImageTexture.CreateFromImage(img);
     }
 
-    public void ProcessCombatEvents(ReadOnlySpan<CombatEventObservation> events)
+    private static bool IsInfantryOrAirborne(ushort definition, UnitCatalog? catalog, out bool found)
+    {
+        UnitCatalog activeCatalog = catalog ?? UnitViewSet.GetDefaultCatalog();
+        if (definition < activeCatalog.Units.Length)
+        {
+            found = true;
+            UnitDefinition def = activeCatalog.Units[definition];
+            bool isInfantry =
+                string.Equals(def.Classification, "infantry", StringComparison.OrdinalIgnoreCase) ||
+                (def.Capabilities & TraversabilityCapabilities.DenseForest) != 0;
+            bool isAirborne =
+                def.Flight is not null ||
+                string.Equals(def.Classification, "helicopter", StringComparison.OrdinalIgnoreCase);
+            return isInfantry || isAirborne;
+        }
+        found = false;
+        return true;
+    }
+
+    private static bool IsInfantryDefinition(ushort definition, UnitCatalog? catalog, out bool found)
+    {
+        UnitCatalog activeCatalog = catalog ?? UnitViewSet.GetDefaultCatalog();
+        if (definition < activeCatalog.Units.Length)
+        {
+            found = true;
+            UnitDefinition def = activeCatalog.Units[definition];
+            return string.Equals(def.Classification, "infantry", StringComparison.OrdinalIgnoreCase) ||
+                   (def.Capabilities & TraversabilityCapabilities.DenseForest) != 0;
+        }
+        found = false;
+        return true;
+    }
+
+    public void ProcessCombatEvents(ReadOnlySpan<CombatEventObservation> events, UnitCatalog? catalog = null)
     {
         if (_trees.Length == 0 || events.Length == 0) return;
 
@@ -488,7 +522,11 @@ internal sealed class ForestDestructionController
                     ApplyExplosion(new Vector3(ev.Target.X, ev.Target.Y, ev.Target.Z), radius: 28f, intensity: 1.0f);
                     break;
                 case CombatEventKind.UnitDestroyed:
-                    ApplyExplosion(new Vector3(ev.Target.X, ev.Target.Y, ev.Target.Z), radius: 18f, intensity: 0.85f);
+                    // Only explosive vehicle/aircraft destructions blast nearby trees; infantry deaths never burn forests
+                    if (!IsInfantryDefinition(ev.PresentationId, catalog, out bool victimFound) && victimFound)
+                    {
+                        ApplyExplosion(new Vector3(ev.Target.X, ev.Target.Y, ev.Target.Z), radius: 18f, intensity: 0.85f);
+                    }
                     break;
                 case CombatEventKind.MissileDetonated:
                     ApplyExplosion(new Vector3(ev.Target.X, ev.Target.Y, ev.Target.Z), radius: 22f, intensity: 0.90f);
@@ -498,23 +536,31 @@ internal sealed class ForestDestructionController
                     ApplyExplosion(new Vector3(ev.Target.X, ev.Target.Y, ev.Target.Z), radius: 20f, intensity: 0.75f);
                     break;
                 case CombatEventKind.ShotFired:
-                    if (ev.PresentationId >= 100)
+                    // Weapon kind is encoded in the upper byte of PresentationId; ignore rifles and machine guns
+                    WeaponPresentationKind weaponKind = WeaponPresentation.GetKind(ev.PresentationId);
+                    if (weaponKind == WeaponPresentationKind.Cannon)
                     {
                         ApplyExplosion(new Vector3(ev.Target.X, ev.Target.Y, ev.Target.Z), radius: 11f, intensity: 0.55f);
+                    }
+                    else if (weaponKind == WeaponPresentationKind.AntiTankRocket)
+                    {
+                        ApplyExplosion(new Vector3(ev.Target.X, ev.Target.Y, ev.Target.Z), radius: 10f, intensity: 0.60f);
                     }
                     break;
             }
         }
     }
 
-    public void ProcessVehicleContacts(ReadOnlySpan<OwnUnitObservation> ownUnits)
+    public void ProcessVehicleContacts(ReadOnlySpan<OwnUnitObservation> ownUnits, UnitCatalog? catalog = null)
     {
         if (_trees.Length == 0 || ownUnits.Length == 0) return;
 
         for (int u = 0; u < ownUnits.Length; u++)
         {
             OwnUnitObservation unit = ownUnits[u];
+            // Skip airborne helicopters, contained passengers, garrisoned infantry, and foot/airborne unit definitions
             if (unit.Altitude > 1.5f || unit.ContainerId != default || unit.GarrisonStructureId != default) continue;
+            if (IsInfantryOrAirborne(unit.Definition, catalog, out bool unitFound) || !unitFound) continue;
 
             float ux = unit.Position.X;
             float uz = unit.Position.Y;
@@ -581,8 +627,8 @@ internal sealed class ForestDestructionController
                             SpawnSplinteredStump(in tree, charAmt: 0.15f, burnGlow: 0f);
                         }
 
-                        ActivateTree(t);
                         WriteTreeCustomData(in tree);
+                        ActivateOrSettleTree(t);
                         SpawnLeafBurst(new Vector3(tree.X, tree.Y + 4.0f, tree.Z), new Vector3(pushX * 2.5f, 2.2f, pushZ * 2.5f), scorched: false, tree.HueVar);
                     }
                 }
@@ -595,6 +641,7 @@ internal sealed class ForestDestructionController
         if (_trees.Length == 0 || radius <= 0.1f || intensity <= 0.01f) return 0;
 
         float bx = worldPos.X;
+        float by = worldPos.Y;
         float bz = worldPos.Z;
         float rSq = radius * radius;
         int minCx = Math.Clamp((int)((bx - radius) / _chunkSize), 0, _chunkCols - 1);
@@ -619,10 +666,23 @@ internal sealed class ForestDestructionController
                     ref TreeRecord tree = ref _trees[t];
                     float dx = tree.X - bx;
                     float dz = tree.Z - bz;
-                    float dSq = dx * dx + dz * dz;
+                    float horizSq = dx * dx + dz * dz;
+                    if (horizSq > rSq) continue;
+
+                    // Account for 3D vertical clearance so high-altitude airbursts (e.g. SAM detonations) do not fell trees below
+                    float treeHeight = (tree.Kind switch
+                    {
+                        1 => TreeMeshBuilder.ConiferHeight,
+                        2 => 2.35f,
+                        _ => TreeMeshBuilder.DeciduousHeight
+                    }) * tree.BaseScale;
+                    float clampedY = Math.Clamp(by, tree.Y, tree.Y + treeHeight);
+                    float dy = by - clampedY;
+                    float dSq = horizSq + dy * dy;
                     if (dSq > rSq) continue;
 
                     float dist = MathF.Sqrt(dSq);
+                    float horizDist = MathF.Sqrt(horizSq);
                     float normDist = dist / radius;
                     float falloff = Math.Clamp((1f - normDist) * intensity, 0f, 1f);
                     if (falloff < 0.04f) continue;
@@ -631,8 +691,8 @@ internal sealed class ForestDestructionController
                     bool wasFallen = tree.FallTargetAngle > 0.8f;
 
                     float h = Hash01(tree.X * 0.17f + bx * 0.03f, tree.Z * 0.19f - bz * 0.05f);
-                    float dirX = dist > 0.05f ? dx / dist : MathF.Cos(tree.BaseYaw);
-                    float dirZ = dist > 0.05f ? dz / dist : MathF.Sin(tree.BaseYaw);
+                    float dirX = horizDist > 0.05f ? dx / horizDist : MathF.Cos(tree.BaseYaw);
+                    float dirZ = horizDist > 0.05f ? dz / horizDist : MathF.Sin(tree.BaseYaw);
 
                     // Understory bushes scorch and evaporate cleanly inside blast zones without spawning tree stumps/plumes
                     if (tree.Kind == 2)
@@ -720,7 +780,7 @@ internal sealed class ForestDestructionController
                     WriteTreeCustomData(in tree);
                     if (tree.FallAngle < tree.FallTargetAngle - 0.005f || tree.BurnTimer > 0f)
                     {
-                        ActivateTree(t);
+                        ActivateOrSettleTree(t);
                     }
 
                     if (tree.BurnTimer > 4f && plumesSpawned < 4)
@@ -743,15 +803,18 @@ internal sealed class ForestDestructionController
             }
         }
 
-        // Stamp a broad charred blast-crater & ash decal on the ground under woodland impacts
+        // Stamp a broad charred blast-crater & ash decal on the ground only when blast is near ground level
         if (affected > 0 && intensity >= 0.50f)
         {
-            SpawnScorchDecal(bx, bz, radius * (1.25f + 0.30f * intensity), intensity);
-            // Central crater smoke column even if trees were blown clear of the epicenter
-            if (plumesSpawned < 2)
+            float gy = _sampleHeight?.Invoke(bx, bz) ?? by;
+            if (MathF.Abs(by - gy) <= radius * 0.85f)
             {
-                float gy = _sampleHeight?.Invoke(bx, bz) ?? worldPos.Y;
-                SpawnSmokePlume(new Vector3(bx, gy + 0.7f, bz), 18f * intensity, 1.15f, Hash01(bx, bz));
+                SpawnScorchDecal(bx, bz, radius * (1.25f + 0.30f * intensity), intensity);
+                // Central crater smoke column even if trees were blown clear of the epicenter
+                if (plumesSpawned < 2)
+                {
+                    SpawnSmokePlume(new Vector3(bx, gy + 0.7f, bz), 18f * intensity, 1.15f, Hash01(bx, bz));
+                }
             }
         }
 
@@ -863,12 +926,33 @@ internal sealed class ForestDestructionController
         if (_stumpMultiMeshInstance is not null) _stumpMultiMeshInstance.Visible = false;
     }
 
-    private void ActivateTree(int treeIndex)
+    private void ActivateOrSettleTree(int treeIndex)
     {
         ref TreeRecord tree = ref _trees[treeIndex];
-        if (tree.IsActive || _activeTreeCount >= MaxActiveTrees) return;
-        tree.IsActive = true;
-        _activeTreeIndices[_activeTreeCount++] = treeIndex;
+        if (tree.IsActive) return;
+
+        if (_activeTreeCount < MaxActiveTrees)
+        {
+            tree.IsActive = true;
+            _activeTreeIndices[_activeTreeCount++] = treeIndex;
+            return;
+        }
+
+        // Pool capacity reached: settle tree directly to its completed post-damage state so it never sticks half-fallen or burning forever
+        if (tree.FallAngle < tree.FallTargetAngle)
+        {
+            tree.FallAngle = tree.FallTargetAngle;
+            tree.FallAngularVel = 0f;
+            WriteTreeTransform(in tree);
+        }
+        if (tree.BurnTimer > 0f)
+        {
+            tree.CharAmount = MathF.Min(1f, tree.CharAmount + 0.35f);
+            tree.FoliageHealth = MathF.Max(0f, tree.FoliageHealth - 0.45f);
+            tree.BurnTimer = 0f;
+            tree.BurnDuration = 0f;
+            WriteTreeCustomData(in tree);
+        }
     }
 
     private MultiMesh GetMultiMesh(in TreeRecord tree) => tree.Kind switch

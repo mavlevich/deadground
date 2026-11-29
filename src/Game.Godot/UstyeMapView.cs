@@ -70,11 +70,11 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
     public IReadOnlyList<ScaleVehicle> ScaleVehicles => _scaleVehicles;
     internal ForestDestructionController? ForestDestruction => _forestDestruction;
 
-    public void ProcessForestCombatEvents(ReadOnlySpan<DeadGround.Engine.CombatEventObservation> events) =>
-        _forestDestruction?.ProcessCombatEvents(events);
+    public void ProcessForestCombatEvents(ReadOnlySpan<DeadGround.Engine.CombatEventObservation> events, UnitCatalog? catalog = null) =>
+        _forestDestruction?.ProcessCombatEvents(events, catalog);
 
-    public void ProcessForestVehicleContacts(ReadOnlySpan<DeadGround.Engine.OwnUnitObservation> ownUnits) =>
-        _forestDestruction?.ProcessVehicleContacts(ownUnits);
+    public void ProcessForestVehicleContacts(ReadOnlySpan<DeadGround.Engine.OwnUnitObservation> ownUnits, UnitCatalog? catalog = null) =>
+        _forestDestruction?.ProcessVehicleContacts(ownUnits, catalog);
 
     public int ApplyForestExplosion(Vector3 worldPos, float radius, float intensity) =>
         _forestDestruction?.ApplyExplosion(worldPos, radius, intensity) ?? 0;

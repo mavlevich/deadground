@@ -598,6 +598,80 @@ internal static class EnvironmentProfileRegressionTests
             Require(mapView.ForestDestruction is { DamagedTreeCount: 0, FallenTreeCount: 0 },
                 "ResetForestDestruction must restore all trees to intact state.");
 
+            // P2 regressions: infantry contact, rifle fire, infantry death, high-altitude airburst, and active-pool overflow
+            UnitCatalog cwCatalog = ColdWarContent.LoadCatalog();
+            ushort riflemanDef = (ushort)Array.FindIndex(cwCatalog.Units, u => string.Equals(u.Id, "us_rifleman", StringComparison.OrdinalIgnoreCase));
+            ushort tankDef = (ushort)Array.FindIndex(cwCatalog.Units, u => string.Equals(u.Id, "t62", StringComparison.OrdinalIgnoreCase));
+            Require(riflemanDef < cwCatalog.Units.Length && tankDef < cwCatalog.Units.Length,
+                "ColdWarContent catalog must include us_rifleman and t62 definitions.");
+
+            // 1. Foot infantry walking right next to a tree must NOT damage or fell it
+            OwnUnitObservation infantryNearTree = new(
+                new EntityId(101),
+                riflemanDef,
+                new System.Numerics.Vector2(sampleTreePos.X, sampleTreePos.Z),
+                0u);
+            mapView.ProcessForestVehicleContacts([infantryNearTree], cwCatalog);
+            Require(forestCtrl is { DamagedTreeCount: 0, FallenTreeCount: 0 },
+                $"Infantry contact must not damage or fell trees (damaged={forestCtrl.DamagedTreeCount}, fallen={forestCtrl.FallenTreeCount}).");
+
+            // 2. Rifle shot (upper-byte PresentationId >= 768), infantry death, and 150 m high-altitude SAM airburst must NOT damage trees
+            CombatEventObservation[] nonDestructiveEvents =
+            [
+                new CombatEventObservation(
+                    10, 1, CombatEventKind.ShotFired,
+                    WeaponPresentation.MakeId(WeaponPresentationKind.Rifle, 0),
+                    new System.Numerics.Vector3(sampleTreePos.X + 20f, sampleTreePos.Y + 1.5f, sampleTreePos.Z),
+                    new System.Numerics.Vector3(sampleTreePos.X, sampleTreePos.Y + 1.5f, sampleTreePos.Z)),
+                new CombatEventObservation(
+                    11, 2, CombatEventKind.UnitDestroyed,
+                    riflemanDef,
+                    System.Numerics.Vector3.Zero,
+                    new System.Numerics.Vector3(sampleTreePos.X, sampleTreePos.Y, sampleTreePos.Z)),
+                new CombatEventObservation(
+                    12, 3, CombatEventKind.MissileDetonated,
+                    WeaponPresentation.MakeId(WeaponPresentationKind.SurfaceToAirMissile, 0),
+                    new System.Numerics.Vector3(sampleTreePos.X, sampleTreePos.Y + 150f, sampleTreePos.Z),
+                    new System.Numerics.Vector3(sampleTreePos.X, sampleTreePos.Y + 150f, sampleTreePos.Z)),
+            ];
+            mapView.ProcessForestCombatEvents(nonDestructiveEvents, cwCatalog);
+            Require(forestCtrl is { DamagedTreeCount: 0, FallenTreeCount: 0 },
+                $"Rifle shots, infantry deaths, and 150 m airbursts must not damage trees (damaged={forestCtrl.DamagedTreeCount}, fallen={forestCtrl.FallenTreeCount}).");
+
+            // 3. Armored vehicle contact (t62) MUST fell the tree cleanly
+            OwnUnitObservation tankNearTree = new(
+                new EntityId(102),
+                tankDef,
+                new System.Numerics.Vector2(sampleTreePos.X, sampleTreePos.Z),
+                0u);
+            mapView.ProcessForestVehicleContacts([tankNearTree], cwCatalog);
+            Require(forestCtrl is { DamagedTreeCount: >= 1, FallenTreeCount: >= 1 },
+                "Tank vehicle contact must fell nearby trees.");
+
+            // 4. Active pool overflow (> MaxActiveTrees damaged simultaneously) must leave zero stuck burning/unfallen trees after 60 s
+            mapView.ResetForestDestruction();
+            int overflowHit = 0;
+            for (int t = 0; t < forestCtrl.TotalTrackedTrees && forestCtrl.DamagedTreeCount <= ForestDestructionController.MaxActiveTrees + 120; t += 15)
+            {
+                if (forestCtrl.TryGetTreeState(t, out Vector3 p, out _, out _, out _, out _))
+                {
+                    overflowHit += mapView.ApplyForestExplosion(p, 55f, 1.0f);
+                }
+            }
+            Require(forestCtrl.DamagedTreeCount > ForestDestructionController.MaxActiveTrees,
+                $"Overflow test must damage > {ForestDestructionController.MaxActiveTrees} trees, got {forestCtrl.DamagedTreeCount} (hits={overflowHit}).");
+            // Advance 60 simulated seconds so all active burning/falling trees complete
+            for (int s = 0; s < 600; s++) mapView.UpdateForest(0.1);
+            Require(forestCtrl.ActiveAnimatedTreeCount == 0,
+                $"All animated trees must settle within 60 s, got {forestCtrl.ActiveAnimatedTreeCount} still active.");
+            for (int t = 0; t < forestCtrl.TotalTrackedTrees; t++)
+            {
+                forestCtrl.TryGetTreeState(t, out _, out _, out float glowAfter, out _, out _);
+                Require(glowAfter <= 0.001f,
+                    $"No tree may stay stuck burning after pool overflow + 60 s (tree {t} burnGlow={glowAfter:F2}).");
+            }
+            mapView.ResetForestDestruction();
+
             // Remove mapView from tree -> _ExitTree must unsubscribe from fog.EnabledChanged (no leak / stale updates).
             scene.RemoveChild(mapView);
             fog.SetEnabled(false);

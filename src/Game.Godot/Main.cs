@@ -1081,9 +1081,16 @@ public partial class Main : Node3D
         {
             _fogOfWar?.SetEnabled(false);
             Vector3 focus = _cameraRig.Focus;
-            _ustyeMapView.ApplyForestExplosion(focus + new Vector3(-24f, 0f, -12f), 42f, 1.0f);
-            _ustyeMapView.ApplyForestExplosion(focus + new Vector3(16f, 0f, -6f), 38f, 0.95f);
-            _ustyeMapView.ApplyForestExplosion(focus + new Vector3(-4f, 0f, 18f), 34f, 0.90f);
+            void DemoBlast(float ox, float oz, float r, float power)
+            {
+                float wx = focus.X + ox;
+                float wz = focus.Z + oz;
+                float wy = _ustyeMapView.Plan.SampleTerrainElevation(wx, wz);
+                _ustyeMapView.ApplyForestExplosion(new Vector3(wx, wy, wz), r, power);
+            }
+            DemoBlast(-24f, -12f, 42f, 1.0f);
+            DemoBlast(16f, -6f, 38f, 0.95f);
+            DemoBlast(-4f, 18f, 34f, 0.90f);
             for (int s = 0; s < 22; s++) _ustyeMapView.UpdateForest(0.05);
         }
 
@@ -1497,8 +1504,8 @@ public partial class Main : Node3D
         _wreckViews.ProcessEvents(_session.Replica.Events, _session.Tick);
         if (_ustyeMapView is not null)
         {
-            _ustyeMapView.ProcessForestCombatEvents(_session.Replica.Events);
-            _ustyeMapView.ProcessForestVehicleContacts(_session.Replica.OwnUnits);
+            _ustyeMapView.ProcessForestCombatEvents(_session.Replica.Events, _unitViews.Catalog);
+            _ustyeMapView.ProcessForestVehicleContacts(_session.Replica.OwnUnits, _unitViews.Catalog);
             _ustyeMapView.UpdateForest(delta);
         }
         _smokeView?.Update((float)delta, _session.Replica, _session.RenderTick);

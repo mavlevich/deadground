@@ -81,7 +81,10 @@ internal static class TreeMeshBuilder
                 float ca = MathF.Cos(angle);
                 float sa = MathF.Sin(angle);
                 Vector3 radial = right * ca + fwd * sa;
-                botRing[i] = start + radial * radiusBottom;
+                Vector3 botPt = start + radial * radiusBottom;
+                // Keep ground-anchored trunk root rings flush with Y = 0 even on gently leaning trunks
+                if (start.Y >= 0f && botPt.Y < 0f) botPt.Y = 0f;
+                botRing[i] = botPt;
                 topRing[i] = end + radial * radiusTop;
                 ringNorms[i] = radial.Normalized();
             }
