@@ -47,7 +47,7 @@ public sealed class UstyeGroundScenarioTests
         Assert.NotEqual(0UL, hash1);
 
         Assert.Equal(3, geo1.Bridges.Count);
-        Assert.Equal(23, geo1.Structures.Count);
+        Assert.Equal(99, geo1.Structures.Count);
         Assert.Equal(590, geo1.TerrainObstacles.Count);
 
         Assert.Equal(1, geo1.Bridges[0].Id.Value); // CROSS-N

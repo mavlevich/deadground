@@ -305,7 +305,13 @@ def render_svg(plan):
     out.append('</g><g id="layer-structures">')
     for structure in plan['structures']:
         x, z = structure['min']; w, h = structure['size']
-        fill = '#9a9c96' if structure['kind'] == 'panel_block' else '#ae9271'
+        if structure['kind'] == 'panel_block':
+            ht = structure.get('height_m', 15)
+            fill = '#7d858e' if ht >= 20 else '#9a9c96' if ht >= 13 else '#b09a86' if ht >= 9 else '#c0b294'
+        elif structure['kind'] == 'garage':
+            fill = '#7b746a'
+        else:
+            fill = '#ae9271'
         out.append(f'<polygon points="{coords([[x,z],[x+w,z],[x+w,z+h],[x,z+h]])}" fill="{fill}" stroke="#535b4c" stroke-width=".6"><title>{esc(structure["id"])}</title></polygon>')
     out.append('</g><g id="layer-deployments">')
     for deploy in plan['deployments']:

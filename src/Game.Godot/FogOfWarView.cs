@@ -957,7 +957,13 @@ void fragment() {
         int count = _pendingSweepCellCount;
         if (viewshed.Cells.Length < count)
         {
-            int newCapacity = Math.Max(256, viewshed.Cells.Length);
+            // Pre-size up to the unit's vision-disc cell bound on initial sweep so emerging from dense
+            // urban cover into open streets never reallocates during steady-state resweeps.
+            int discBound = Math.Clamp(
+                (int)(MathF.PI * _activeSweepRangeSq / (CellSize * CellSize)) + 64,
+                256,
+                _pendingSweepCells.Length);
+            int newCapacity = Math.Max(discBound, viewshed.Cells.Length);
             while (newCapacity < count)
             {
                 newCapacity *= 2;

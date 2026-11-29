@@ -320,28 +320,28 @@
       "kind": "urban",
       "polygon": [
         [
-          1910,
-          2030
+          1750,
+          1980
         ],
         [
           2340,
-          2040
+          1900
         ],
         [
-          2460,
-          2240
+          2570,
+          2360
         ],
         [
-          2500,
-          2600
+          2575,
+          2580
         ],
         [
-          2280,
-          2820
+          2480,
+          2940
         ],
         [
-          1910,
-          2720
+          1810,
+          2920
         ]
       ],
       "movement": "all_ground_except_building_footprints",
@@ -353,32 +353,32 @@
       "kind": "urban",
       "polygon": [
         [
-          2650,
-          2060
+          2530,
+          1940
         ],
         [
-          3120,
-          2020
+          3220,
+          1920
         ],
         [
-          3260,
-          2270
+          3285,
+          2280
         ],
         [
-          3200,
-          2700
+          3240,
+          2880
         ],
         [
-          2770,
-          2780
+          2670,
+          2920
         ],
         [
-          2780,
-          2460
+          2705,
+          2450
         ],
         [
-          2660,
-          2220
+          2600,
+          2180
         ]
       ],
       "movement": "all_ground_except_building_footprints",
@@ -946,174 +946,6 @@
   ],
   "structures": [
     {
-      "id": "BLOCK-WEST-1-1",
-      "kind": "panel_block",
-      "region_id": "TOWN-WEST",
-      "min": [
-        2040,
-        2160
-      ],
-      "size": [
-        80,
-        18
-      ],
-      "height_m": 15
-    },
-    {
-      "id": "BLOCK-WEST-1-2",
-      "kind": "panel_block",
-      "region_id": "TOWN-WEST",
-      "min": [
-        2250,
-        2160
-      ],
-      "size": [
-        80,
-        18
-      ],
-      "height_m": 15
-    },
-    {
-      "id": "BLOCK-WEST-2-1",
-      "kind": "panel_block",
-      "region_id": "TOWN-WEST",
-      "min": [
-        2040,
-        2340
-      ],
-      "size": [
-        80,
-        18
-      ],
-      "height_m": 15
-    },
-    {
-      "id": "BLOCK-WEST-2-2",
-      "kind": "panel_block",
-      "region_id": "TOWN-WEST",
-      "min": [
-        2250,
-        2340
-      ],
-      "size": [
-        80,
-        18
-      ],
-      "height_m": 15
-    },
-    {
-      "id": "BLOCK-WEST-3-1",
-      "kind": "panel_block",
-      "region_id": "TOWN-WEST",
-      "min": [
-        2040,
-        2650
-      ],
-      "size": [
-        80,
-        18
-      ],
-      "height_m": 15
-    },
-    {
-      "id": "BLOCK-WEST-3-2",
-      "kind": "panel_block",
-      "region_id": "TOWN-WEST",
-      "min": [
-        2250,
-        2650
-      ],
-      "size": [
-        80,
-        18
-      ],
-      "height_m": 15
-    },
-    {
-      "id": "BLOCK-EAST-1-1",
-      "kind": "panel_block",
-      "region_id": "TOWN-EAST",
-      "min": [
-        2820,
-        2160
-      ],
-      "size": [
-        80,
-        18
-      ],
-      "height_m": 15
-    },
-    {
-      "id": "BLOCK-EAST-1-2",
-      "kind": "panel_block",
-      "region_id": "TOWN-EAST",
-      "min": [
-        3030,
-        2160
-      ],
-      "size": [
-        80,
-        18
-      ],
-      "height_m": 15
-    },
-    {
-      "id": "BLOCK-EAST-2-1",
-      "kind": "panel_block",
-      "region_id": "TOWN-EAST",
-      "min": [
-        2820,
-        2340
-      ],
-      "size": [
-        80,
-        18
-      ],
-      "height_m": 15
-    },
-    {
-      "id": "BLOCK-EAST-2-2",
-      "kind": "panel_block",
-      "region_id": "TOWN-EAST",
-      "min": [
-        3030,
-        2340
-      ],
-      "size": [
-        80,
-        18
-      ],
-      "height_m": 15
-    },
-    {
-      "id": "BLOCK-EAST-3-1",
-      "kind": "panel_block",
-      "region_id": "TOWN-EAST",
-      "min": [
-        2820,
-        2580
-      ],
-      "size": [
-        80,
-        18
-      ],
-      "height_m": 15
-    },
-    {
-      "id": "BLOCK-EAST-3-2",
-      "kind": "panel_block",
-      "region_id": "TOWN-EAST",
-      "min": [
-        3030,
-        2580
-      ],
-      "size": [
-        80,
-        18
-      ],
-      "height_m": 15
-    },
-    {
       "id": "SHED-1",
       "kind": "warehouse",
       "min": [
@@ -1266,6 +1098,1326 @@
         20
       ],
       "height_m": 22
+    },
+    {
+      "id": "BLOCK-WEST-T1",
+      "name": "Block West T1",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2456,
+        2386
+      ],
+      "size": [
+        18,
+        16
+      ],
+      "height_m": 26
+    },
+    {
+      "id": "BLOCK-WEST-T2",
+      "name": "Block West T2",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2442,
+        2498
+      ],
+      "size": [
+        32,
+        14
+      ],
+      "height_m": 26
+    },
+    {
+      "id": "BLOCK-WEST-R8",
+      "name": "Block West R8",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2340,
+        2320
+      ],
+      "size": [
+        78,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-R1",
+      "name": "Block West R1",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2422,
+        2196
+      ],
+      "size": [
+        14,
+        46
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-R2",
+      "name": "Block West R2",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2368,
+        2120
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-R3",
+      "name": "Block West R3",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2314,
+        2036
+      ],
+      "size": [
+        62,
+        14
+      ],
+      "height_m": 10
+    },
+    {
+      "id": "BLOCK-WEST-R4",
+      "name": "Block West R4",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2456,
+        2558
+      ],
+      "size": [
+        14,
+        46
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-R5",
+      "name": "Block West R5",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2418,
+        2652
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-R6",
+      "name": "Block West R6",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2428,
+        2722
+      ],
+      "size": [
+        18,
+        16
+      ],
+      "height_m": 26
+    },
+    {
+      "id": "BLOCK-WEST-R7",
+      "name": "Block West R7",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2368,
+        2794
+      ],
+      "size": [
+        62,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "CIVIC-WEST-DK",
+      "name": "Civic West Dk",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2166,
+        2226
+      ],
+      "size": [
+        46,
+        20
+      ],
+      "height_m": 7
+    },
+    {
+      "id": "CIVIC-WEST-SHOP",
+      "name": "Civic West Shop",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2224,
+        2340
+      ],
+      "size": [
+        34,
+        16
+      ],
+      "height_m": 7
+    },
+    {
+      "id": "BLOCK-WEST-T3",
+      "name": "Block West T3",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2292,
+        2236
+      ],
+      "size": [
+        18,
+        16
+      ],
+      "height_m": 26
+    },
+    {
+      "id": "BLOCK-WEST-C1",
+      "name": "Block West C1",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2346,
+        2384
+      ],
+      "size": [
+        62,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-C2",
+      "name": "Block West C2",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2232,
+        2406
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 10
+    },
+    {
+      "id": "BLOCK-WEST-C3",
+      "name": "Block West C3",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2138,
+        2386
+      ],
+      "size": [
+        32,
+        14
+      ],
+      "height_m": 10
+    },
+    {
+      "id": "BLOCK-WEST-N1",
+      "name": "Block West N1",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2196,
+        2116
+      ],
+      "size": [
+        94,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-N2",
+      "name": "Block West N2",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2186,
+        2028
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 10
+    },
+    {
+      "id": "BLOCK-WEST-1-1",
+      "name": "Block West 1 1",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2040,
+        2160
+      ],
+      "size": [
+        80,
+        18
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-N4",
+      "name": "Block West N4",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        1994,
+        2012
+      ],
+      "size": [
+        62,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-N5",
+      "name": "Block West N5",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        1986,
+        2088
+      ],
+      "size": [
+        32,
+        14
+      ],
+      "height_m": 10
+    },
+    {
+      "id": "BLOCK-WEST-N6",
+      "name": "Block West N6",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        1882,
+        2054
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-N7",
+      "name": "Block West N7",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        1848,
+        2136
+      ],
+      "size": [
+        14,
+        46
+      ],
+      "height_m": 10
+    },
+    {
+      "id": "BLOCK-WEST-N8",
+      "name": "Block West N8",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        1924,
+        2166
+      ],
+      "size": [
+        78,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-N9",
+      "name": "Block West N9",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2046,
+        2234
+      ],
+      "size": [
+        14,
+        46
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-N10",
+      "name": "Block West N10",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        1916,
+        2248
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 10
+    },
+    {
+      "id": "BLOCK-WEST-N11",
+      "name": "Block West N11",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        1824,
+        2262
+      ],
+      "size": [
+        32,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-N12",
+      "name": "Block West N12",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        1980,
+        2328
+      ],
+      "size": [
+        62,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-N13",
+      "name": "Block West N13",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        1846,
+        2348
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 10
+    },
+    {
+      "id": "BLOCK-WEST-N14",
+      "name": "Block West N14",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        1938,
+        2418
+      ],
+      "size": [
+        32,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-3-1",
+      "name": "Block West 3 1",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2040,
+        2622
+      ],
+      "size": [
+        78,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-S1",
+      "name": "Block West S1",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2324,
+        2532
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-S2",
+      "name": "Block West S2",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2244,
+        2538
+      ],
+      "size": [
+        14,
+        46
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-S3",
+      "name": "Block West S3",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2292,
+        2588
+      ],
+      "size": [
+        62,
+        14
+      ],
+      "height_m": 26
+    },
+    {
+      "id": "BLOCK-WEST-S4",
+      "name": "Block West S4",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2164,
+        2612
+      ],
+      "size": [
+        32,
+        14
+      ],
+      "height_m": 10
+    },
+    {
+      "id": "BLOCK-WEST-S5",
+      "name": "Block West S5",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2318,
+        2668
+      ],
+      "size": [
+        14,
+        62
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-S6",
+      "name": "Block West S6",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2204,
+        2684
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 10
+    },
+    {
+      "id": "BLOCK-WEST-S7",
+      "name": "Block West S7",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2068,
+        2704
+      ],
+      "size": [
+        62,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-WEST-S8",
+      "name": "Block West S8",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2142,
+        2786
+      ],
+      "size": [
+        78,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "GARAGE-WEST-1",
+      "name": "Garage West 1",
+      "kind": "garage",
+      "region_id": "TOWN-WEST",
+      "min": [
+        1988,
+        2782
+      ],
+      "size": [
+        44,
+        8
+      ],
+      "height_m": 3.6
+    },
+    {
+      "id": "GARAGE-WEST-2",
+      "name": "Garage West 2",
+      "kind": "garage",
+      "region_id": "TOWN-WEST",
+      "min": [
+        1988,
+        2818
+      ],
+      "size": [
+        44,
+        8
+      ],
+      "height_m": 3.6
+    },
+    {
+      "id": "GARAGE-WEST-3",
+      "name": "Garage West 3",
+      "kind": "garage",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2058,
+        2818
+      ],
+      "size": [
+        40,
+        8
+      ],
+      "height_m": 3.6
+    },
+    {
+      "id": "BLOCK-EAST-T1",
+      "name": "Block East T1",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2704,
+        2376
+      ],
+      "size": [
+        48,
+        14
+      ],
+      "height_m": 26
+    },
+    {
+      "id": "BLOCK-EAST-T2",
+      "name": "Block East T2",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2714,
+        2498
+      ],
+      "size": [
+        18,
+        16
+      ],
+      "height_m": 26
+    },
+    {
+      "id": "BLOCK-EAST-T3",
+      "name": "Block East T3",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2658,
+        2196
+      ],
+      "size": [
+        14,
+        32
+      ],
+      "height_m": 26
+    },
+    {
+      "id": "BLOCK-EAST-T4",
+      "name": "Block East T4",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2714,
+        2656
+      ],
+      "size": [
+        18,
+        16
+      ],
+      "height_m": 26
+    },
+    {
+      "id": "BLOCK-EAST-R1",
+      "name": "Block East R1",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2608,
+        2076
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-R2",
+      "name": "Block East R2",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2698,
+        2002
+      ],
+      "size": [
+        62,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-R3",
+      "name": "Block East R3",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2712,
+        2284
+      ],
+      "size": [
+        32,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-R4",
+      "name": "Block East R4",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2778,
+        2486
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-R5",
+      "name": "Block East R5",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2704,
+        2566
+      ],
+      "size": [
+        14,
+        46
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-R6",
+      "name": "Block East R6",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2722,
+        2736
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-R7",
+      "name": "Block East R7",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2704,
+        2816
+      ],
+      "size": [
+        32,
+        14
+      ],
+      "height_m": 10
+    },
+    {
+      "id": "CIVIC-EAST-SCHOOL",
+      "name": "Civic East School",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2906,
+        2144
+      ],
+      "size": [
+        48,
+        16
+      ],
+      "height_m": 7
+    },
+    {
+      "id": "CIVIC-EAST-KINDER",
+      "name": "Civic East Kinder",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2852,
+        2224
+      ],
+      "size": [
+        30,
+        16
+      ],
+      "height_m": 7
+    },
+    {
+      "id": "BLOCK-EAST-N1",
+      "name": "Block East N1",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2816,
+        1986
+      ],
+      "size": [
+        94,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-N2",
+      "name": "Block East N2",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2964,
+        1998
+      ],
+      "size": [
+        62,
+        14
+      ],
+      "height_m": 26
+    },
+    {
+      "id": "BLOCK-EAST-N3",
+      "name": "Block East N3",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3082,
+        2006
+      ],
+      "size": [
+        78,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-N4",
+      "name": "Block East N4",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2774,
+        2076
+      ],
+      "size": [
+        14,
+        62
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-N5",
+      "name": "Block East N5",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2826,
+        2066
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-T5",
+      "name": "Block East T5",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2998,
+        2088
+      ],
+      "size": [
+        18,
+        16
+      ],
+      "height_m": 26
+    },
+    {
+      "id": "BLOCK-EAST-N6",
+      "name": "Block East N6",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3032,
+        2116
+      ],
+      "size": [
+        14,
+        46
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-E1",
+      "name": "Block East E1",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3096,
+        2158
+      ],
+      "size": [
+        78,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-N7",
+      "name": "Block East N7",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3164,
+        2228
+      ],
+      "size": [
+        14,
+        62
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-N8",
+      "name": "Block East N8",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2954,
+        2248
+      ],
+      "size": [
+        62,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-N9",
+      "name": "Block East N9",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2812,
+        2318
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-T6",
+      "name": "Block East T6",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3076,
+        2278
+      ],
+      "size": [
+        32,
+        14
+      ],
+      "height_m": 26
+    },
+    {
+      "id": "BLOCK-EAST-C1",
+      "name": "Block East C1",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2796,
+        2386
+      ],
+      "size": [
+        62,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-C2",
+      "name": "Block East C2",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2904,
+        2368
+      ],
+      "size": [
+        14,
+        46
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-C3",
+      "name": "Block East C3",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2962,
+        2376
+      ],
+      "size": [
+        78,
+        14
+      ],
+      "height_m": 26
+    },
+    {
+      "id": "BLOCK-EAST-C4",
+      "name": "Block East C4",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3098,
+        2368
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-C5",
+      "name": "Block East C5",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2854,
+        2504
+      ],
+      "size": [
+        32,
+        14
+      ],
+      "height_m": 10
+    },
+    {
+      "id": "BLOCK-EAST-C6",
+      "name": "Block East C6",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2920,
+        2498
+      ],
+      "size": [
+        62,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-T7",
+      "name": "Block East T7",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3036,
+        2504
+      ],
+      "size": [
+        18,
+        16
+      ],
+      "height_m": 26
+    },
+    {
+      "id": "BLOCK-EAST-C7",
+      "name": "Block East C7",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3104,
+        2444
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-S1",
+      "name": "Block East S1",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2786,
+        2576
+      ],
+      "size": [
+        62,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-S2",
+      "name": "Block East S2",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2894,
+        2584
+      ],
+      "size": [
+        14,
+        62
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-S3",
+      "name": "Block East S3",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2962,
+        2592
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 10
+    },
+    {
+      "id": "CIVIC-EAST-CLINIC",
+      "name": "Civic East Clinic",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3076,
+        2574
+      ],
+      "size": [
+        34,
+        16
+      ],
+      "height_m": 7
+    },
+    {
+      "id": "BLOCK-EAST-S4",
+      "name": "Block East S4",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2796,
+        2668
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 10
+    },
+    {
+      "id": "BLOCK-EAST-S5",
+      "name": "Block East S5",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2956,
+        2678
+      ],
+      "size": [
+        78,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-S6",
+      "name": "Block East S6",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2846,
+        2748
+      ],
+      "size": [
+        62,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-S7",
+      "name": "Block East S7",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2968,
+        2776
+      ],
+      "size": [
+        46,
+        14
+      ],
+      "height_m": 10
+    },
+    {
+      "id": "BLOCK-EAST-S8",
+      "name": "Block East S8",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2778,
+        2826
+      ],
+      "size": [
+        78,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "GARAGE-EAST-1",
+      "name": "Garage East 1",
+      "kind": "garage",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3118,
+        2664
+      ],
+      "size": [
+        48,
+        8
+      ],
+      "height_m": 3.6
+    },
+    {
+      "id": "GARAGE-EAST-2",
+      "name": "Garage East 2",
+      "kind": "garage",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3118,
+        2704
+      ],
+      "size": [
+        48,
+        8
+      ],
+      "height_m": 3.6
+    },
+    {
+      "id": "GARAGE-EAST-3",
+      "name": "Garage East 3",
+      "kind": "garage",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3088,
+        2752
+      ],
+      "size": [
+        40,
+        8
+      ],
+      "height_m": 3.6
+    },
+    {
+      "id": "GARAGE-EAST-4",
+      "name": "Garage East 4",
+      "kind": "garage",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3088,
+        2792
+      ],
+      "size": [
+        40,
+        8
+      ],
+      "height_m": 3.6
     }
   ],
   "access_roads": [

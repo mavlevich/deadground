@@ -525,24 +525,33 @@ public static class UstyeMapPreviewRegressionTests
     private static void CheckStructuresAndLandmarks(UstyeMapPreview preview)
     {
         UstyePlanData plan = preview.Plan;
-        Require(plan.Structures.Length == 23, $"Expected 23 structures in layout.json, got {plan.Structures.Length}");
+        Require(plan.Structures.Length == 99, $"Expected 99 structures in layout.json, got {plan.Structures.Length}");
 
         int panelCount = plan.Structures.Count(s => s.Kind == "panel_block");
+        int garageCount = plan.Structures.Count(s => s.Kind == "garage");
         int shedCount = plan.Structures.Count(s => s.Kind == "warehouse");
         int logCount = plan.Structures.Count(s => s.Kind == "log_stack");
         int towerCount = plan.Structures.Count(s => s.Kind == "water_tower");
 
-        Require(panelCount == 12, $"Expected 12 panel blocks, got {panelCount}");
+        Require(panelCount == 81, $"Expected 81 multi-story town blocks, got {panelCount}");
+        Require(garageCount == 7, $"Expected 7 garage cooperative rows, got {garageCount}");
         Require(shedCount == 6, $"Expected 6 warehouse sheds, got {shedCount}");
         Require(logCount == 4, $"Expected 4 log stacks, got {logCount}");
         Require(towerCount == 1, $"Expected 1 water tower, got {towerCount}");
 
+        HashSet<int> distinctHeights = [];
         foreach (UstyePlanData.Structure s in plan.Structures.Where(st => st.Kind == "panel_block"))
         {
-            Require(Mathf.IsEqualApprox(s.Height, 15f), $"Panel block {s.Id} height should be 15 m, got {s.Height}");
-            Require(Mathf.IsEqualApprox(s.Size.X, 80f) && Mathf.IsEqualApprox(s.Size.Y, 18f),
-                $"Panel block {s.Id} size should be 80 x 18 m, got {s.Size}");
+            Require(s.Height >= 6.5f && s.Height <= 27f,
+                $"Panel block {s.Id} height must represent 2-9 Soviet stories (7-26 m), got {s.Height}");
+            distinctHeights.Add((int)MathF.Round(s.Height));
+            float longSide = MathF.Max(s.Size.X, s.Size.Y);
+            float shortSide = MathF.Min(s.Size.X, s.Size.Y);
+            Require(longSide >= 17f && longSide <= 96f && shortSide >= 13f && shortSide <= 21f,
+                $"Panel block {s.Id} footprint must match 1-6 section Soviet proportions, got {s.Size}");
         }
+        Require(distinctHeights.Count >= 4,
+            $"Town must vary building heights across 2/3/5/9 stories, got {distinctHeights.Count} distinct heights.");
 
         UstyePlanData.Structure waterTower = plan.Structures.First(s => s.Kind == "water_tower");
         Require(Mathf.IsEqualApprox(waterTower.Height, 22f),

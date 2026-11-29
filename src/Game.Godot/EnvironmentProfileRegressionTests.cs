@@ -555,9 +555,9 @@ internal static class EnvironmentProfileRegressionTests
                 }
             }
 
-            // Verify Ustye panelka PBR MultiMesh batching (60 sections = 12 blocks x 5 pod'ezds), wetness, FoW, and LOD switching
-            Require(mapView.PanelkaSectionCount == 60,
-                $"UstyeMapView must batch 60 panelka pod'ezd sections (12 blocks x 5), got {mapView.PanelkaSectionCount}.");
+            // Verify Ustye panelka PBR MultiMesh batching (400 chained sections across 88 Soviet blocks), wetness, FoW, and LOD switching
+            Require(mapView.PanelkaSectionCount == 259,
+                $"UstyeMapView must batch 259 multi-story panelka sections across 81 town blocks, got {mapView.PanelkaSectionCount}.");
             ShaderMaterial panelkaMat = mapView.PanelkaMaterial
                 ?? throw new InvalidOperationException("UstyeMapView.PanelkaMaterial must be initialized.");
             Require(panelkaMat.Shader is not null, "PanelkaMaterial must bind PanelkaPbr.gdshader.");
@@ -571,14 +571,30 @@ internal static class EnvironmentProfileRegressionTests
             Require(panelkaMat.GetShaderParameter("fog_enabled").AsBool(),
                 "PanelkaMaterial must re-enable fog_enabled when FogOfWar is toggled on.");
 
-            MultiMeshInstance3D panelkaLod0 = mapView.StructuresRoot.GetNodeOrNull<MultiMeshInstance3D>("PanelkaBlocks_LOD0")
+            Node3D panelkaLod0 = mapView.StructuresRoot.GetNodeOrNull<Node3D>("PanelkaBlocks_LOD0")
                 ?? throw new InvalidOperationException("PanelkaBlocks_LOD0 must exist in StructuresRoot.");
-            MultiMeshInstance3D panelkaLod1 = mapView.StructuresRoot.GetNodeOrNull<MultiMeshInstance3D>("PanelkaBlocks_LOD1")
+            Node3D panelkaLod1 = mapView.StructuresRoot.GetNodeOrNull<Node3D>("PanelkaBlocks_LOD1")
                 ?? throw new InvalidOperationException("PanelkaBlocks_LOD1 must exist in StructuresRoot.");
-            MultiMeshInstance3D panelkaLod2 = mapView.StructuresRoot.GetNodeOrNull<MultiMeshInstance3D>("PanelkaBlocks_LOD2")
+            Node3D panelkaLod2 = mapView.StructuresRoot.GetNodeOrNull<Node3D>("PanelkaBlocks_LOD2")
                 ?? throw new InvalidOperationException("PanelkaBlocks_LOD2 must exist in StructuresRoot.");
-            Require(panelkaLod0 is { Multimesh: { UseCustomData: true, InstanceCount: 60 } },
-                "PanelkaBlocks_LOD0 must batch 60 sections with UseCustomData=true for per-block facade tinting.");
+            int lod0VisualSections = 0;
+            int lod0ChunkCount = 0;
+            foreach (Node child in panelkaLod0.GetChildren())
+            {
+                if (child is MultiMeshInstance3D mmi && mmi.CastShadow != GeometryInstance3D.ShadowCastingSetting.ShadowsOnly)
+                {
+                    Require(mmi.Multimesh is { UseCustomData: true },
+                        $"PanelkaBlocks_LOD0 chunk {mmi.Name} must enable UseCustomData for per-block facade tinting.");
+                    lod0VisualSections += mmi.Multimesh!.InstanceCount;
+                    lod0ChunkCount++;
+                }
+            }
+            Require(lod0VisualSections == 259 && lod0ChunkCount >= 4,
+                $"PanelkaBlocks_LOD0 must batch 259 sections across spatial multi-story chunks, got {lod0VisualSections} sections in {lod0ChunkCount} chunks.");
+            MultiMeshInstance3D garageBatch = mapView.StructuresRoot.GetNodeOrNull<MultiMeshInstance3D>("GarageRowsBatch")
+                ?? throw new InvalidOperationException("GarageRowsBatch must exist in StructuresRoot.");
+            Require(garageBatch is { Multimesh: { UseCustomData: true, InstanceCount: > 40 } },
+                "GarageRowsBatch must batch 1-story Soviet garage bays with UseCustomData=true.");
             mapView.UpdateBuildingLods(150f);
             Require(panelkaLod0.Visible && !panelkaLod1.Visible && !panelkaLod2.Visible,
                 "Camera size 150 m must activate PanelkaBlocks_LOD0.");

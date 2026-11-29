@@ -114,9 +114,10 @@ class UstyePlanTests(unittest.TestCase):
             plan_tool.validate(self.plan)
 
     def test_panel_districts_are_on_both_banks(self):
-        for district in ('TOWN-WEST', 'TOWN-EAST'):
+        expected_counts = {'TOWN-WEST': 42, 'TOWN-EAST': 46}
+        for district, expected in expected_counts.items():
             blocks = [s for s in self.plan['structures'] if s.get('region_id') == district]
-            self.assertEqual(len(blocks), 6)
+            self.assertEqual(len(blocks), expected)
             for block in blocks:
                 x, z = block['min']
                 river = self.plan['water']['river']

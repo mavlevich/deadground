@@ -45,7 +45,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
     private ShaderMaterial? _coniferMat;
     private ShaderMaterial? _deciduousMat;
     private ShaderMaterial? _panelkaMaterial;
-    private readonly MultiMeshInstance3D?[] _panelkaLodInstances = new MultiMeshInstance3D?[3];
+    private readonly Node3D?[] _panelkaLodRoots = new Node3D?[3];
     private int _panelkaLodLevel;
     private int _panelkaSectionCount;
     private ForestDestructionController? _forestDestruction;
@@ -860,7 +860,39 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         {
             BuildRoadRibbon(access.Points, access.Width, _gravelMaterial, $"Road_{access.Id}", null);
         }
+
+        for (int i = 0; i < TownStreets.Length; i++)
+        {
+            (string id, float width, NumericsVector2[] points) = TownStreets[i];
+            BuildRoadRibbon(points, width, _asphaltMaterial, $"Street_{id}", null);
+        }
     }
+
+    internal static readonly (string Id, float Width, NumericsVector2[] Points)[] TownStreets =
+    [
+        // West bank: curved river embankment, town square loop, staggered older avenues
+        ("W_Embankment", 9.5f, [new(2300f, 2070f), new(2354f, 2106f), new(2354f, 2178f), new(2406f, 2248f), new(2438f, 2328f), new(2438f, 2380f), new(2422f, 2454f), new(2422f, 2624f), new(2392f, 2684f), new(2392f, 2762f)]),
+        ("W_NorthAve", 10.0f, [new(1850f, 2116f), new(2068f, 2116f), new(2136f, 2070f), new(2370f, 2070f)]),
+        ("W_SquareNorth", 9.5f, [new(1890f, 2206f), new(2136f, 2206f), new(2388f, 2206f)]),
+        ("W_SquareSouth", 9.5f, [new(1860f, 2304f), new(2136f, 2304f), new(2324f, 2304f)]),
+        ("W_WestLoop", 9.0f, [new(1890f, 2116f), new(1890f, 2324f), new(1956f, 2394f), new(2024f, 2466f)]),
+        ("W_SquareWest", 9.5f, [new(2136f, 2070f), new(2136f, 2364f), new(2114f, 2462f)]),
+        ("W_SquareEast", 9.0f, [new(2324f, 2162f), new(2324f, 2456f)]),
+        ("W_SouthSpine", 9.5f, [new(2274f, 2456f), new(2274f, 2648f), new(2294f, 2762f)]),
+        ("W_SouthCross", 9.0f, [new(2020f, 2566f), new(2136f, 2566f), new(2274f, 2634f), new(2422f, 2634f)]),
+        ("W_GarageLane", 8.5f, [new(1976f, 2804f), new(2044f, 2804f), new(2044f, 2758f), new(2392f, 2758f)]),
+        // East bank: embankment boulevard, microdistrict ring road around schoolyard park, SE depot road
+        ("E_Embankment", 9.5f, [new(2672f, 2046f), new(2692f, 2248f), new(2686f, 2450f), new(2686f, 2628f), new(2686f, 2796f)]),
+        ("E_NorthRing", 10.0f, [new(2672f, 2046f), new(2946f, 2046f), new(3064f, 2088f), new(3204f, 2088f)]),
+        ("E_MicroWest", 9.5f, [new(2802f, 2046f), new(2802f, 2288f), new(2774f, 2358f), new(2774f, 2450f)]),
+        ("E_SchoolLoopS", 9.0f, [new(2802f, 2288f), new(3064f, 2288f)]),
+        ("E_EastRing", 9.5f, [new(3064f, 2088f), new(3064f, 2334f), new(3078f, 2454f), new(3058f, 2642f), new(3058f, 2826f)]),
+        ("E_CentralN", 9.5f, [new(2774f, 2354f), new(2938f, 2354f), new(2968f, 2334f), new(3204f, 2334f)]),
+        ("E_SouthCollector", 9.5f, [new(2756f, 2450f), new(2756f, 2638f), new(2868f, 2638f), new(2868f, 2722f), new(3058f, 2722f)]),
+        ("E_SouthMid", 9.0f, [new(2868f, 2550f), new(3190f, 2550f)]),
+        ("E_SouthEdge", 8.5f, [new(2750f, 2796f), new(2940f, 2796f), new(3058f, 2826f), new(3180f, 2826f)]),
+        ("E_GarageSpur", 8.0f, [new(3058f, 2688f), new(3185f, 2688f)])
+    ];
 
     private static List<Vector2> SubdividePoints(Vector2[] points, float maxStep = 6.0f)
     {
@@ -1221,11 +1253,10 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             Metallic = 0.30f
         };
 
-        bool hasPanelkaGlb = BuildingDestructionView.TryLoadPanelkaIntactLods(
-            out Mesh? panelkaLod0,
-            out Mesh? panelkaLod1,
-            out Mesh? panelkaLod2);
-        List<(Transform3D Transform, Color Tint)> panelkaSections = [];
+        bool hasPanelkaGlb = BuildingDestructionView.TryLoadPanelkaStoryVariants(
+            out Dictionary<int, BuildingDestructionView.PanelkaStoryMeshSet> storyVariants);
+        List<(int Floors, Transform3D Transform, Color Tint)> panelkaSections = [];
+        List<(Transform3D Transform, Color Tint)> garageBays = [];
         uint blockOrdinal = 0;
 
         foreach (UstyePlanData.Structure structure in _plan.Structures)
@@ -1242,27 +1273,51 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             {
                 if (hasPanelkaGlb)
                 {
-                    // Replace plain box placeholder with 5 chained authentic Series 1-464 pod'ezd sections
-                    // spanning the exact logical 80 x 18 x 15 m footprint with courtyard-facing entrances (+Z / -Z).
+                    // Replace plain box placeholder with 1-6 chained Soviet precast sections
+                    // at true 2-, 3-, 5-, or 9-story floor counts (zero Y-stretch distortion).
                     const float refW = 14.4f;
                     const float refD = 11.8f;
-                    const float refH = 13.75f;
-                    int sectionCount = Math.Max(1, (int)MathF.Round(size.X / 16.0f));
-                    float sectionWidth = size.X / sectionCount;
-                    float scaleX = sectionWidth / refW;
-                    float scaleY = structure.Height / refH;
-                    float scaleZ = size.Y / refD;
-                    // Face entrances (+Z) toward the central town avenue and inner courtyards
-                    float yaw = center.Y >= 2450f ? MathF.PI : 0f;
+                    int floors = structure.Height <= 8.5f ? 2
+                        : structure.Height <= 12.5f ? 3
+                        : structure.Height <= 20.0f ? 5
+                        : 9;
+                    float refH = storyVariants[floors].ReferenceHeight;
+
+                    bool vertical = size.Y > size.X;
+                    float length = vertical ? size.Y : size.X;
+                    float depth = vertical ? size.X : size.Y;
+                    int sectionCount = Math.Max(1, (int)MathF.Round(length / 15.6f));
+                    float sectionLength = length / sectionCount;
+                    float scaleX = sectionLength / refW;
+                    float scaleY = Math.Clamp(structure.Height / (refH + 0.9f), 0.92f, 1.08f);
+                    float scaleZ = depth / refD;
+
+                    // Vary entrance (+Z) orientation organically toward courtyards and nearby avenues
+                    uint hash = (blockOrdinal * 2654435761u) ^ (uint)MathF.Abs(center.X + center.Y);
+                    float yaw;
+                    if (!vertical)
+                    {
+                        yaw = (center.Y >= 2450f ^ ((hash & 1u) == 1u && MathF.Abs(center.Y - 2450f) > 120f))
+                            ? MathF.PI
+                            : 0f;
+                    }
+                    else
+                    {
+                        bool faceEast = center.X < 2200f || (center.X >= 2650f && center.X < 2960f);
+                        if ((hash & 3u) == 0u) faceEast = !faceEast;
+                        yaw = faceEast ? MathF.PI * 0.5f : -MathF.PI * 0.5f;
+                    }
+
                     Basis rotScale = new Basis(Vector3.Up, yaw).Scaled(new Vector3(scaleX, scaleY, scaleZ));
-                    Color blockTint = BuildingDestructionView.GetSovietFacadeTint(blockOrdinal++);
+                    Color blockTint = BuildingDestructionView.GetSovietFacadeTint(blockOrdinal++, floors);
 
                     for (int s = 0; s < sectionCount; s++)
                     {
-                        float sx = min.X + (s + 0.5f) * sectionWidth;
-                        float sy = _plan.SampleTerrainElevation(sx, center.Y);
-                        Transform3D tr = new(rotScale, new Vector3(sx, sy, center.Y));
-                        panelkaSections.Add((tr, blockTint));
+                        float sx = vertical ? center.X : min.X + (s + 0.5f) * sectionLength;
+                        float sz = vertical ? min.Y + (s + 0.5f) * sectionLength : center.Y;
+                        float sy = _plan.SampleTerrainElevation(sx, sz);
+                        Transform3D tr = new(rotScale, new Vector3(sx, sy, sz));
+                        panelkaSections.Add((floors, tr, blockTint));
                     }
                 }
                 else
@@ -1306,6 +1361,30 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                         Position = new Vector3(center.X, baseElevation + structure.Height + 0.3f, center.Y)
                     };
                     node.AddChild(roofBorder);
+                }
+            }
+            else if (structure.Kind == "garage")
+            {
+                bool vertical = size.Y > size.X;
+                float length = vertical ? size.Y : size.X;
+                float depth = vertical ? size.X : size.Y;
+                int bayCount = Math.Max(2, (int)MathF.Round(length / 4.2f));
+                float bayLen = length / bayCount;
+                float scaleX = bayLen / 4.0f;
+                float scaleY = Math.Clamp(structure.Height / 3.24f, 0.85f, 1.25f);
+                float scaleZ = depth / 6.4f;
+                float yaw = vertical ? (center.X < 2550f ? MathF.PI * 0.5f : -MathF.PI * 0.5f) : (center.Y >= 2450f ? MathF.PI : 0f);
+                Basis rotScale = new Basis(Vector3.Up, yaw).Scaled(new Vector3(scaleX, scaleY, scaleZ));
+                Color garageTint = (blockOrdinal++ % 2u) == 0u
+                    ? new Color(0.86f, 0.87f, 0.85f, 1.0f)
+                    : new Color(0.92f, 0.89f, 0.84f, 1.0f);
+
+                for (int b = 0; b < bayCount; b++)
+                {
+                    float bx = vertical ? center.X : min.X + (b + 0.5f) * bayLen;
+                    float bz = vertical ? min.Y + (b + 0.5f) * bayLen : center.Y;
+                    float by = _plan.SampleTerrainElevation(bx, bz);
+                    garageBays.Add((new Transform3D(rotScale, new Vector3(bx, by, bz)), garageTint));
                 }
             }
             else if (structure.Kind == "warehouse")
@@ -1373,39 +1452,171 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             _panelkaSectionCount = panelkaSections.Count;
             _panelkaLodLevel = 0;
 
-            Mesh?[] lodMeshes = [panelkaLod0, panelkaLod1, panelkaLod2];
-            for (int lod = 0; lod < 3; lod++)
+            // Group panelka sections into 250 m spatial chunks per floor-count variant with tight
+            // AABBs so zoomed-in LOD0/LOD1 cameras frustum-cull off-screen districts and mix true
+            // 2-, 3-, 5-, and 9-story Soviet buildings with zero Y-stretch distortion.
+            const float PanelkaChunkSize = 250f;
+            Dictionary<(int Floors, int Cx, int Cz), List<(Transform3D Transform, Color Tint)>> chunks = new();
+            Dictionary<int, List<(Transform3D Transform, Color Tint)>> byFloors = new();
+            Vector3 townMin = new(float.MaxValue, float.MaxValue, float.MaxValue);
+            Vector3 townMax = new(float.MinValue, float.MinValue, float.MinValue);
+
+            foreach ((int Floors, Transform3D Transform, Color Tint) sec in panelkaSections)
+            {
+                Vector3 o = sec.Transform.Origin;
+                int cx = Mathf.FloorToInt(o.X / PanelkaChunkSize);
+                int cz = Mathf.FloorToInt(o.Z / PanelkaChunkSize);
+                (int Floors, int Cx, int Cz) key = (sec.Floors, cx, cz);
+                if (!chunks.TryGetValue(key, out List<(Transform3D Transform, Color Tint)>? list))
+                {
+                    list = [];
+                    chunks[key] = list;
+                }
+                list.Add((sec.Transform, sec.Tint));
+
+                if (!byFloors.TryGetValue(sec.Floors, out List<(Transform3D Transform, Color Tint)>? floorList))
+                {
+                    floorList = [];
+                    byFloors[sec.Floors] = floorList;
+                }
+                floorList.Add((sec.Transform, sec.Tint));
+
+                townMin = new Vector3(MathF.Min(townMin.X, o.X), MathF.Min(townMin.Y, o.Y), MathF.Min(townMin.Z, o.Z));
+                townMax = new Vector3(MathF.Max(townMax.X, o.X), MathF.Max(townMax.Y, o.Y), MathF.Max(townMax.Z, o.Z));
+            }
+
+            List<((int Floors, int Cx, int Cz) Key, List<(Transform3D Transform, Color Tint)> Items, Aabb Bounds)> orderedChunks = new(chunks.Count);
+            foreach (KeyValuePair<(int Floors, int Cx, int Cz), List<(Transform3D Transform, Color Tint)>> kv in chunks)
+            {
+                Vector3 cMin = new(float.MaxValue, float.MaxValue, float.MaxValue);
+                Vector3 cMax = new(float.MinValue, float.MinValue, float.MinValue);
+                foreach ((Transform3D Transform, Color Tint) item in kv.Value)
+                {
+                    Vector3 o = item.Transform.Origin;
+                    cMin = new Vector3(MathF.Min(cMin.X, o.X), MathF.Min(cMin.Y, o.Y), MathF.Min(cMin.Z, o.Z));
+                    cMax = new Vector3(MathF.Max(cMax.X, o.X), MathF.Max(cMax.Y, o.Y), MathF.Max(cMax.Z, o.Z));
+                }
+
+                float heightPad = kv.Key.Floors >= 8 ? 32f : 22f;
+                Vector3 padMin = new(cMin.X - 14f, cMin.Y - 2f, cMin.Z - 14f);
+                Vector3 padMax = new(cMax.X + 14f, cMax.Y + heightPad, cMax.Z + 14f);
+                orderedChunks.Add((kv.Key, kv.Value, new Aabb(padMin, padMax - padMin)));
+            }
+            orderedChunks.Sort(static (a, b) =>
+            {
+                int cmp = a.Key.Floors.CompareTo(b.Key.Floors);
+                if (cmp != 0) return cmp;
+                cmp = a.Key.Cx.CompareTo(b.Key.Cx);
+                return cmp != 0 ? cmp : a.Key.Cz.CompareTo(b.Key.Cz);
+            });
+
+            static MultiMesh BuildSectionMultiMesh(Mesh? mesh, List<(Transform3D Transform, Color Tint)> items)
             {
                 MultiMesh mm = new()
                 {
                     TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
                     UseCustomData = true,
-                    Mesh = lodMeshes[lod],
-                    InstanceCount = panelkaSections.Count,
-                    VisibleInstanceCount = panelkaSections.Count
+                    Mesh = mesh,
+                    InstanceCount = items.Count,
+                    VisibleInstanceCount = items.Count
                 };
-
-                for (int i = 0; i < panelkaSections.Count; i++)
+                for (int i = 0; i < items.Count; i++)
                 {
-                    mm.SetInstanceTransform(i, panelkaSections[i].Transform);
-                    mm.SetInstanceCustomData(i, panelkaSections[i].Tint);
+                    mm.SetInstanceTransform(i, items[i].Transform);
+                    mm.SetInstanceCustomData(i, items[i].Tint);
                 }
+                return mm;
+            }
 
-                MultiMeshInstance3D mmi = new()
+            for (int lod = 0; lod < 3; lod++)
+            {
+                Node3D lodRoot = new()
                 {
                     Name = $"PanelkaBlocks_LOD{lod}",
-                    Multimesh = mm,
-                    MaterialOverride = _panelkaMaterial,
-                    CastShadow = lod < 2
-                        ? GeometryInstance3D.ShadowCastingSetting.On
-                        : GeometryInstance3D.ShadowCastingSetting.Off,
-                    Visible = lod == 0,
-                    CustomAabb = new Aabb(
-                        new Vector3(0f, -10f, 0f),
-                        new Vector3(_plan.ExtentX, 120f, _plan.ExtentZ))
+                    Visible = lod == 0
                 };
-                _structuresRoot.AddChild(mmi);
-                _panelkaLodInstances[lod] = mmi;
+
+                if (lod == 2)
+                {
+                    Vector3 padMin = new(townMin.X - 14f, townMin.Y - 2f, townMin.Z - 14f);
+                    Vector3 padMax = new(townMax.X + 14f, townMax.Y + 34f, townMax.Z + 14f);
+                    Aabb townBounds = new(padMin, padMax - padMin);
+                    foreach (KeyValuePair<int, List<(Transform3D Transform, Color Tint)>> kv in byFloors)
+                    {
+                        MultiMeshInstance3D mmi = new()
+                        {
+                            Name = $"PanelkaChunk_{kv.Key}F_All",
+                            Multimesh = BuildSectionMultiMesh(storyVariants[kv.Key].Lod2, kv.Value),
+                            MaterialOverride = _panelkaMaterial,
+                            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                            CustomAabb = townBounds
+                        };
+                        lodRoot.AddChild(mmi);
+                    }
+                }
+                else
+                {
+                    for (int c = 0; c < orderedChunks.Count; c++)
+                    {
+                        ((int Floors, int Cx, int Cz) key, List<(Transform3D Transform, Color Tint)> items, Aabb bounds) = orderedChunks[c];
+                        BuildingDestructionView.PanelkaStoryMeshSet set = storyVariants[key.Floors];
+                        Mesh visualMesh = lod == 0 ? set.Lod0 : set.Lod1;
+                        MultiMeshInstance3D visualChunk = new()
+                        {
+                            Name = $"PanelkaChunk_{key.Floors}F_{key.Cx}_{key.Cz}",
+                            Multimesh = BuildSectionMultiMesh(visualMesh, items),
+                            MaterialOverride = _panelkaMaterial,
+                            // At LOD0, delegate shadow casting to the lighter LOD1 silhouette mesh
+                            // so 4096-px directional shadow splits do not rasterize detailed window frames.
+                            CastShadow = lod == 0
+                                ? GeometryInstance3D.ShadowCastingSetting.Off
+                                : GeometryInstance3D.ShadowCastingSetting.On,
+                            CustomAabb = bounds
+                        };
+                        lodRoot.AddChild(visualChunk);
+
+                        if (lod == 0)
+                        {
+                            MultiMeshInstance3D shadowChunk = new()
+                            {
+                                Name = $"PanelkaShadow_{key.Floors}F_{key.Cx}_{key.Cz}",
+                                Multimesh = BuildSectionMultiMesh(set.Lod1, items),
+                                MaterialOverride = _panelkaMaterial,
+                                CastShadow = GeometryInstance3D.ShadowCastingSetting.ShadowsOnly,
+                                CustomAabb = bounds
+                            };
+                            lodRoot.AddChild(shadowChunk);
+                        }
+                    }
+                }
+
+                _structuresRoot.AddChild(lodRoot);
+                _panelkaLodRoots[lod] = lodRoot;
+            }
+
+            if (garageBays.Count > 0)
+            {
+                Mesh garageMesh = BuildingDestructionView.BuildGarageBayMesh();
+                Vector3 gMin = new(float.MaxValue, float.MaxValue, float.MaxValue);
+                Vector3 gMax = new(float.MinValue, float.MinValue, float.MinValue);
+                foreach ((Transform3D Transform, Color Tint) item in garageBays)
+                {
+                    Vector3 o = item.Transform.Origin;
+                    gMin = new Vector3(MathF.Min(gMin.X, o.X), MathF.Min(gMin.Y, o.Y), MathF.Min(gMin.Z, o.Z));
+                    gMax = new Vector3(MathF.Max(gMax.X, o.X), MathF.Max(gMax.Y, o.Y), MathF.Max(gMax.Z, o.Z));
+                }
+
+                MultiMeshInstance3D garageBatch = new()
+                {
+                    Name = "GarageRowsBatch",
+                    Multimesh = BuildSectionMultiMesh(garageMesh, garageBays),
+                    MaterialOverride = _panelkaMaterial,
+                    CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
+                    CustomAabb = new Aabb(
+                        new Vector3(gMin.X - 6f, gMin.Y - 1f, gMin.Z - 6f),
+                        new Vector3(gMax.X - gMin.X + 12f, gMax.Y - gMin.Y + 8f, gMax.Z - gMin.Z + 12f))
+                };
+                _structuresRoot.AddChild(garageBatch);
             }
 
             SyncRoadFogParameters();
@@ -1427,6 +1638,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             NormalTexture = courtyardNrm,
             NormalScale = 0.40f,
             Uv1Triplanar = true,
+            Uv1WorldTriplanar = true,
             Uv1Scale = new Vector3(0.16f, 0.16f, 0.16f),
             Roughness = 0.90f
         };
@@ -1443,23 +1655,40 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             Roughness = 0.96f
         };
 
+        List<Transform3D> courtyardTransforms = [];
         foreach (UstyePlanData.Structure st in _plan.Structures)
         {
-            if (st.Kind == "panel_block")
+            if (st.Kind is "panel_block" or "garage")
             {
+                float margin = st.Kind == "garage" ? 4.5f : 9f;
                 Vector2 center = new Vector2(st.Min.X, st.Min.Y) + new Vector2(st.Size.X, st.Size.Y) * 0.5f;
                 float y = _plan.SampleTerrainElevation(center.X, center.Y);
-
-                MeshInstance3D pad = new()
-                {
-                    Name = $"Courtyard_{st.Id}",
-                    Mesh = new BoxMesh { Size = new Vector3(st.Size.X + 8f, 0.15f, st.Size.Y + 8f) },
-                    MaterialOverride = concretePadMat,
-                    Position = new Vector3(center.X, y + 0.05f, center.Y),
-                    CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
-                };
-                _contextRoot.AddChild(pad);
+                Basis padScale = Basis.Identity.Scaled(new Vector3(st.Size.X + margin, 0.15f, st.Size.Y + margin));
+                courtyardTransforms.Add(new Transform3D(padScale, new Vector3(center.X, y + 0.04f, center.Y)));
             }
+        }
+
+        if (courtyardTransforms.Count > 0)
+        {
+            MultiMesh padMm = new()
+            {
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                Mesh = new BoxMesh { Size = Vector3.One },
+                InstanceCount = courtyardTransforms.Count,
+                VisibleInstanceCount = courtyardTransforms.Count
+            };
+            for (int i = 0; i < courtyardTransforms.Count; i++)
+            {
+                padMm.SetInstanceTransform(i, courtyardTransforms[i]);
+            }
+            MultiMeshInstance3D padBatch = new()
+            {
+                Name = "CourtyardPadsBatch",
+                Multimesh = padMm,
+                MaterialOverride = concretePadMat,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            };
+            _contextRoot.AddChild(padBatch);
         }
 
         Vector3[] lumberPiles =
@@ -1781,20 +2010,12 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             }
         }
 
-        Vector2[] townCourtyardTrees =
-        [
-            new(2120f, 2400f), new(2190f, 2405f),
-            new(2110f, 2505f), new(2185f, 2515f),
-            new(3010f, 2400f), new(3090f, 2405f),
-            new(3015f, 2505f), new(3085f, 2515f)
-        ];
-        foreach (Vector2 p in townCourtyardTrees)
+        // Populate lush Soviet residential courtyard birches & oaks inside TOWN-WEST and TOWN-EAST
+        // (batched inside existing DeciduousMultiMeshes -> 0 extra draw calls and fully destructible in combat!)
+        foreach (UstyePlanData.Region region in _plan.Regions)
         {
-            float y = _plan.SampleTerrainElevation(p.X, p.Y);
-            int cx = Math.Clamp((int)(p.X / chunkSize), 0, chunkCols - 1);
-            int cz = Math.Clamp((int)(p.Y / chunkSize), 0, chunkRows - 1);
-            Transform3D t = new(Basis.Identity.Scaled(Vector3.One * 0.9f), new Vector3(p.X, y, p.Y));
-            deciduousBuckets[cx, cz].Add(t);
+            if (region.Kind != "urban") continue;
+            CollectUrbanCourtyardTrees(region.Polygon, chunkSize, chunkCols, chunkRows, deciduousBuckets, understoryBuckets);
         }
 
         _coniferMultiMeshes.Clear();
@@ -2011,6 +2232,94 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             if (UstyePlanData.DistanceToPolyline(new NumericsVector2(pt.X, pt.Y), access.Points) < 14f)
                 return true;
         }
+        for (int i = 0; i < TownStreets.Length; i++)
+        {
+            if (UstyePlanData.DistanceToPolyline(new NumericsVector2(pt.X, pt.Y), TownStreets[i].Points) < TownStreets[i].Width * 0.5f + 5.5f)
+                return true;
+        }
+        return false;
+    }
+
+    private void CollectUrbanCourtyardTrees(
+        NumericsVector2[] poly,
+        float chunkSize,
+        int chunkCols,
+        int chunkRows,
+        List<Transform3D>[,] deciduousBuckets,
+        List<Transform3D>[,] understoryBuckets)
+    {
+        float minX = poly.Min(p => p.X);
+        float maxX = poly.Max(p => p.X);
+        float minZ = poly.Min(p => p.Y);
+        float maxZ = poly.Max(p => p.Y);
+
+        const float step = 42f;
+        for (float z = minZ + 12f; z <= maxZ - 12f; z += step)
+        {
+            for (float x = minX + 12f; x <= maxX - 12f; x += step)
+            {
+                float jx = (SmoothNoise2D(x + 31f, z + 17f, 0.08f) - 0.5f) * 18f;
+                float jz = (SmoothNoise2D(x - 19f, z + 53f, 0.08f) - 0.5f) * 18f;
+                Vector2 pt = new(x + jx, z + jz);
+                if (!UstyePlanData.PointInPolygon(new NumericsVector2(pt.X, pt.Y), poly)) continue;
+                bool inTownPark =
+                    (pt.X >= 2810f && pt.X <= 3030f && pt.Y >= 2095f && pt.Y <= 2280f) ||
+                    (pt.X >= 2145f && pt.X <= 2295f && pt.Y >= 2255f && pt.Y <= 2335f);
+                if (SmoothNoise2D(pt.X, pt.Y, 0.045f) < (inTownPark ? 0.34f : 0.52f)) continue;
+
+                // Keep Setup 2/3 recon spawn pockets clear for clean armor lanes
+                if (pt.X >= 2250f && pt.X <= 2365f && pt.Y >= 2205f && pt.Y <= 2315f) continue;
+                if (pt.X >= 2045f && pt.X <= 2125f && pt.Y >= 2060f && pt.Y <= 2265f) continue;
+
+                float y = _plan.SampleTerrainElevation(pt.X, pt.Y);
+                if (y <= 3.0f) continue;
+
+                // Keep generous clearance from every panel block, highway, town street, and riverbank
+                if (IsNearUrbanObstacle(pt)) continue;
+
+                int cx = Math.Clamp((int)(pt.X / chunkSize), 0, chunkCols - 1);
+                int cz = Math.Clamp((int)(pt.Y / chunkSize), 0, chunkRows - 1);
+                float scale = 0.80f + 0.42f * SmoothNoise2D(pt.X + 7f, pt.Y - 13f, 0.09f);
+                float rot = SmoothNoise2D(pt.X + 71f, pt.Y, 0.05f) * MathF.Tau;
+                Basis basis = Basis.Identity.Rotated(Vector3.Up, rot).Scaled(Vector3.One * scale);
+                deciduousBuckets[cx, cz].Add(new Transform3D(basis, new Vector3(pt.X, y, pt.Y)));
+
+                if (SmoothNoise2D(pt.X - 41f, pt.Y + 29f, 0.11f) > 0.55f)
+                {
+                    Vector2 bushPt = pt + new Vector2(MathF.Cos(rot) * 3.4f, MathF.Sin(rot) * 3.4f);
+                    if (!IsNearUrbanObstacle(bushPt))
+                    {
+                        float by = _plan.SampleTerrainElevation(bushPt.X, bushPt.Y);
+                        float bScale = 0.72f + 0.38f * SmoothNoise2D(bushPt.X, bushPt.Y, 0.12f);
+                        Basis bBasis = Basis.Identity.Rotated(Vector3.Up, rot + 1.2f).Scaled(Vector3.One * bScale);
+                        understoryBuckets[cx, cz].Add(new Transform3D(bBasis, new Vector3(bushPt.X, by, bushPt.Y)));
+                    }
+                }
+            }
+        }
+    }
+
+    private bool IsNearUrbanObstacle(Vector2 pt)
+    {
+        NumericsVector2 npt = new(pt.X, pt.Y);
+        foreach (UstyePlanData.Structure st in _plan.Structures)
+        {
+            if (pt.X >= st.Min.X - 9.5f && pt.X <= st.Min.X + st.Size.X + 9.5f &&
+                pt.Y >= st.Min.Y - 9.5f && pt.Y <= st.Min.Y + st.Size.Y + 9.5f)
+                return true;
+        }
+        foreach (UstyePlanData.Road road in _plan.Roads)
+        {
+            if (UstyePlanData.DistanceToPolyline(npt, road.Points) < road.Width * 0.5f + 7.5f)
+                return true;
+        }
+        for (int i = 0; i < TownStreets.Length; i++)
+        {
+            if (UstyePlanData.DistanceToPolyline(npt, TownStreets[i].Points) < TownStreets[i].Width * 0.5f + 5.5f)
+                return true;
+        }
+        if (UstyePlanData.DistanceToPolyline(npt, _plan.RiverSpline) < _plan.RiverWidth * 0.5f + 16f)
+            return true;
         return false;
     }
 
@@ -2168,9 +2477,9 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         _panelkaLodLevel = targetLod;
         for (int i = 0; i < 3; i++)
         {
-            if (_panelkaLodInstances[i] is { } inst)
+            if (_panelkaLodRoots[i] is { } root)
             {
-                inst.Visible = i == targetLod;
+                root.Visible = i == targetLod;
             }
         }
     }

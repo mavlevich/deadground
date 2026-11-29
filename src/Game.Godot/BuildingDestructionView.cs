@@ -1043,15 +1043,55 @@ internal sealed class BuildingDestructionView : IDisposable
         ConfigureRigFloors(rig, sec, sec.ObservedFloorsStanding);
     }
 
-    internal static Color GetSovietFacadeTint(uint seed)
+    internal static Color GetSovietFacadeTint(uint seed) => GetSovietFacadeTint(seed, floors: 5);
+
+    internal static Color GetSovietFacadeTint(uint seed, int floors)
     {
-        return (seed % 5u) switch
+        if (floors <= 2)
         {
-            0u => new Color(1.00f, 0.99f, 0.96f, 1.0f), // classic weathered Soviet neutral grey-cream
-            1u => new Color(0.94f, 0.96f, 0.98f, 1.0f), // cool precast concrete slate
-            2u => new Color(1.03f, 0.98f, 0.90f, 1.0f), // warm sandy-ochre panelka
-            3u => new Color(0.95f, 0.97f, 0.93f, 1.0f), // dusty pale sage-concrete
-            _ => new Color(0.99f, 0.95f, 0.91f, 1.0f),  // faded warm plaster-grey
+            // Civic / public Soviet buildings (House of Culture, school, clinic, univermag)
+            return (seed % 3u) switch
+            {
+                0u => new Color(1.06f, 1.02f, 0.94f, 1.0f), // whitewashed lime-cream stucco
+                1u => new Color(1.05f, 0.94f, 0.77f, 1.0f), // warm yellow-ochre civic plaster
+                _ => new Color(0.95f, 0.96f, 0.92f, 1.0f),  // pale weathered stone-grey
+            };
+        }
+
+        if (floors == 3)
+        {
+            // Older postwar 3-story brick and stucco residential blocks
+            return (seed % 4u) switch
+            {
+                0u => new Color(1.04f, 0.79f, 0.68f, 1.0f), // faded Soviet terracotta brick
+                1u => new Color(1.05f, 0.93f, 0.75f, 1.0f), // warm ochre plaster
+                2u => new Color(1.01f, 0.88f, 0.78f, 1.0f), // dusty rose-sand stucco
+                _ => new Color(0.96f, 0.94f, 0.86f, 1.0f),  // aged cream limestone
+            };
+        }
+
+        if (floors >= 8)
+        {
+            // Late-Soviet 9-story Brezhnevka towers and embankment slabs
+            return (seed % 5u) switch
+            {
+                0u => new Color(1.04f, 1.03f, 1.00f, 1.0f), // bright pale precast white-grey
+                1u => new Color(0.86f, 0.92f, 0.97f, 1.0f), // cool blue-grey ceramic tile panel
+                2u => new Color(1.03f, 0.78f, 0.68f, 1.0f), // red-brick 9-story point tower
+                3u => new Color(1.04f, 0.97f, 0.87f, 1.0f), // warm sandy-cream high-rise
+                _ => new Color(0.84f, 0.95f, 0.90f, 1.0f),  // pale Soviet mint-turquoise tile
+            };
+        }
+
+        // Classic 5-story Series 1-464 panel apartments
+        return (seed % 6u) switch
+        {
+            0u => new Color(1.00f, 0.98f, 0.94f, 1.0f), // weathered neutral grey-cream
+            1u => new Color(0.88f, 0.91f, 0.95f, 1.0f), // cool precast concrete slate
+            2u => new Color(1.04f, 0.96f, 0.84f, 1.0f), // warm sandy-ochre panelka
+            3u => new Color(0.85f, 0.95f, 0.90f, 1.0f), // dusty pale mint-turquoise tile
+            4u => new Color(0.92f, 0.92f, 0.86f, 1.0f), // aged olive-grey concrete
+            _ => new Color(1.01f, 0.91f, 0.82f, 1.0f),  // faded warm beige-brick
         };
     }
 
@@ -1389,6 +1429,392 @@ internal sealed class BuildingDestructionView : IDisposable
         mat.SetShaderParameter("wetness", 0f);
         mat.SetShaderParameter("fog_enabled", false);
         return mat;
+    }
+
+    internal readonly record struct PanelkaStoryMeshSet(
+        Mesh Lod0,
+        Mesh Lod1,
+        Mesh Lod2,
+        float ReferenceHeight);
+
+    internal static bool TryLoadPanelkaStoryVariants(out Dictionary<int, PanelkaStoryMeshSet> variants)
+    {
+        variants = [];
+        PackedScene? packed = ResourceLoader.Exists(PanelkaAssetPath)
+            ? ResourceLoader.Load<PackedScene>(PanelkaAssetPath)
+            : null;
+        if (packed is null) return false;
+        Node3D? sceneRoot = packed.Instantiate<Node3D>();
+        if (sceneRoot is null) return false;
+        try
+        {
+            Mesh? lod0Five = ExtractSingleMesh(sceneRoot, "Section_Intact_LOD0");
+            Mesh? lod1Five = ExtractSingleMesh(sceneRoot, "Section_Intact_LOD1");
+            Mesh? lod2Five = ExtractSingleMesh(sceneRoot, "Section_Intact_LOD2");
+            Mesh? ground = ExtractSingleMesh(sceneRoot, "Floor_Ground_Intact");
+            Mesh? mid = ExtractSingleMesh(sceneRoot, "Floor_Mid_Intact");
+            Mesh? roof = ExtractSingleMesh(sceneRoot, "Roof_Cap");
+            if (lod0Five is null || lod1Five is null || lod2Five is null ||
+                ground is null || mid is null || roof is null)
+            {
+                return false;
+            }
+
+            const float floorH = 2.75f;
+            variants[5] = new PanelkaStoryMeshSet(lod0Five, lod1Five, lod2Five, 5f * floorH);
+
+            // 2-story Soviet civic buildings (school, kindergarten, House of Culture, univermag, clinic):
+            // authentic wide ribbon windows, cornice, and entrance portico with ZERO residential balconies.
+            Mesh civicLod0 = BuildSovietCivic2StoryMesh(detailed: true);
+            Mesh civicLod1 = BuildSovietCivic2StoryMesh(detailed: true);
+            Mesh civicLod2 = BuildSovietCivic2StoryMesh(detailed: false);
+            variants[2] = new PanelkaStoryMeshSet(civicLod0, civicLod1, civicLod2, 6.30f);
+
+            int[] extraFloors = [3, 9];
+            foreach (int floors in extraFloors)
+            {
+                bool penthouse = floors >= 8;
+                Mesh lod0 = BuildStackedPanelkaLod0(ground, mid, roof, floors, floorH, penthouse);
+                Mesh lod1 = BuildLightweightPanelkaLod(floors, floorH, includeBalconies: true, includePenthouse: penthouse);
+                Mesh lod2 = BuildLightweightPanelkaLod(floors, floorH, includeBalconies: false, includePenthouse: penthouse);
+                variants[floors] = new PanelkaStoryMeshSet(lod0, lod1, lod2, floors * floorH);
+            }
+
+            return true;
+        }
+        finally
+        {
+            sceneRoot.Free();
+        }
+    }
+
+    internal static Mesh BuildGarageBayMesh()
+    {
+        // Single Soviet precast concrete garage bay (4.0m wide x 3.2m tall x 6.4m deep)
+        // encoded with PanelkaPbr.gdshader vertex color classification (concrete walls, dark metal gates, ruberoid roof).
+        List<Vector3> verts = [];
+        List<Vector3> norms = [];
+        List<Color> cols = [];
+        List<int> idxs = [];
+
+        Color wallCol = new(0.26f, 0.27f, 0.25f, 1.0f);
+        Color trimCol = new(0.21f, 0.21f, 0.19f, 1.0f);
+        Color roofCol = new(0.05f, 0.05f, 0.05f, 1.0f);
+        Color doorCol = new(0.05f, 0.08f, 0.06f, 1.0f); // triggers is_metal painted Soviet steel gate
+
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, 1.50f, 0f), new Vector3(4.0f, 3.00f, 6.4f), wallCol);
+        // Parapet curb + recessed bitumen roof slab
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, 3.12f, -3.05f), new Vector3(4.04f, 0.24f, 0.30f), trimCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, 3.12f, 3.05f), new Vector3(4.04f, 0.24f, 0.30f), trimCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(-1.87f, 3.12f, 0f), new Vector3(0.30f, 0.24f, 5.80f), trimCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(1.87f, 3.12f, 0f), new Vector3(0.30f, 0.24f, 5.80f), trimCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, 3.04f, 0f), new Vector3(3.46f, 0.08f, 5.82f), roofCol);
+        // Double steel garage gate on +Z front face
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, 1.18f, 3.21f), new Vector3(2.90f, 2.26f, 0.08f), doorCol);
+        // Concrete lintel above gate
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, 2.44f, 3.23f), new Vector3(3.26f, 0.22f, 0.12f), trimCol);
+
+        return CreateColoredArrayMesh(verts, norms, cols, idxs);
+    }
+
+    private static ArrayMesh BuildSovietCivic2StoryMesh(bool detailed)
+    {
+        // Authentic 2-story Soviet civic facade (school, kindergarten, DK, univermag, clinic):
+        // taller 3.15 m civic floors, wide classroom/hall windows, concrete cornice & belt course,
+        // and wide projecting entrance canopy with zero residential balconies.
+        List<Vector3> verts = [];
+        List<Vector3> norms = [];
+        List<Color> cols = [];
+        List<int> idxs = [];
+
+        const float w = 14.4f;
+        const float d = 11.8f;
+        const float floorH = 3.15f;
+        const float h = 2f * floorH; // 6.30 m walls + parapet
+
+        Color wallCol = new(0.29f, 0.30f, 0.27f, 1.0f);
+        Color trimCol = new(0.24f, 0.25f, 0.23f, 1.0f);
+        Color socleCol = new(0.20f, 0.21f, 0.19f, 1.0f);
+        Color glassCol = new(0.016f, 0.030f, 0.044f, 1.0f);
+        Color roofCol = new(0.05f, 0.05f, 0.05f, 1.0f);
+        Color doorCol = new(0.05f, 0.08f, 0.06f, 1.0f);
+
+        // Main volume + stone plinth socle
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, h * 0.5f, 0f), new Vector3(w, h, d), wallCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, 0.28f, 0f), new Vector3(w + 0.16f, 0.56f, d + 0.16f), socleCol);
+
+        // Horizontal concrete belt course between floors + projecting roof cornice + parapet + tar roof
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, floorH, 0f), new Vector3(w + 0.18f, 0.22f, d + 0.18f), trimCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, h + 0.10f, 0f), new Vector3(w + 0.42f, 0.24f, d + 0.42f), trimCol);
+
+        float pH = 0.58f;
+        float pY = h + 0.22f + pH * 0.5f;
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, pY, -d * 0.5f + 0.22f), new Vector3(w + 0.12f, pH, 0.44f), wallCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, pY, d * 0.5f - 0.22f), new Vector3(w + 0.12f, pH, 0.44f), wallCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(-w * 0.5f + 0.22f, pY, 0f), new Vector3(0.44f, pH, d - 0.88f), wallCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(w * 0.5f - 0.22f, pY, 0f), new Vector3(0.44f, pH, d - 0.88f), wallCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, h + 0.24f, 0f), new Vector3(w - 0.86f, 0.22f, d - 0.86f), roofCol);
+
+        // Wide civic entrance portico on +Z front facade
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, 1.25f, d * 0.5f + 0.05f), new Vector3(2.80f, 2.35f, 0.12f), doorCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, 2.66f, d * 0.5f + 0.85f), new Vector3(4.20f, 0.26f, 1.70f), trimCol);
+        if (detailed)
+        {
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(-1.85f, 1.32f, d * 0.5f + 1.50f), new Vector3(0.28f, 2.64f, 0.28f), trimCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(1.85f, 1.32f, d * 0.5f + 1.50f), new Vector3(0.28f, 2.64f, 0.28f), trimCol);
+            // Low civic roof skylight / ventilation block
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, h + 0.72f, -0.4f), new Vector3(4.2f, 0.85f, 2.8f), wallCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, h + 1.18f, -0.4f), new Vector3(4.36f, 0.12f, 2.96f), roofCol);
+        }
+
+        // Wide, evenly spaced Soviet school / civic windows on both floors (front +Z and rear -Z)
+        float[] bayXs = [-5.1f, -1.7f, 1.7f, 5.1f];
+        for (int f = 0; f < 2; f++)
+        {
+            float wy = f * floorH + 1.68f;
+            foreach (float bx in bayXs)
+            {
+                // Keep ground-floor center clear for the entrance portico on +Z
+                bool isFrontEntryBay = f == 0 && MathF.Abs(bx) < 2.2f;
+                if (!isFrontEntryBay)
+                {
+                    AppendColoredBox(verts, norms, cols, idxs, new Vector3(bx, wy, d * 0.5f + 0.03f), new Vector3(2.45f, 1.62f, 0.08f), glassCol);
+                    if (detailed)
+                    {
+                        AppendColoredBox(verts, norms, cols, idxs, new Vector3(bx, wy - 0.88f, d * 0.5f + 0.07f), new Vector3(2.62f, 0.14f, 0.16f), trimCol);
+                    }
+                }
+
+                // Rear (-Z) facade gets full 4-bay classroom / hall windows on both floors
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(bx, wy, -d * 0.5f - 0.03f), new Vector3(2.45f, 1.62f, 0.08f), glassCol);
+                if (detailed)
+                {
+                    AppendColoredBox(verts, norms, cols, idxs, new Vector3(bx, wy - 0.88f, -d * 0.5f - 0.07f), new Vector3(2.62f, 0.14f, 0.16f), trimCol);
+                }
+            }
+
+            // Side gable windows (+X and -X)
+            if (detailed)
+            {
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(w * 0.5f + 0.03f, wy, -2.4f), new Vector3(0.08f, 1.62f, 2.6f), glassCol);
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(w * 0.5f + 0.03f, wy, 2.4f), new Vector3(0.08f, 1.62f, 2.6f), glassCol);
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(-w * 0.5f - 0.03f, wy, -2.4f), new Vector3(0.08f, 1.62f, 2.6f), glassCol);
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(-w * 0.5f - 0.03f, wy, 2.4f), new Vector3(0.08f, 1.62f, 2.6f), glassCol);
+            }
+        }
+
+        return CreateColoredArrayMesh(verts, norms, cols, idxs);
+    }
+
+    private static ArrayMesh BuildStackedPanelkaLod0(
+        Mesh ground,
+        Mesh mid,
+        Mesh roof,
+        int floors,
+        float floorH,
+        bool includeElevatorPenthouse)
+    {
+        List<Vector3> verts = [];
+        List<Vector3> norms = [];
+        List<Color> cols = [];
+        List<int> idxs = [];
+
+        AppendMeshWithYOffset(verts, norms, cols, idxs, ground, 0f);
+        for (int f = 1; f < floors; f++)
+        {
+            AppendMeshWithYOffset(verts, norms, cols, idxs, mid, f * floorH);
+        }
+        AppendMeshWithYOffset(verts, norms, cols, idxs, roof, floors * floorH);
+
+        if (includeElevatorPenthouse)
+        {
+            // Authentic Soviet 9-story roof elevator machine room ("liftovaya nadstroyka")
+            float deckY = floors * floorH + 0.45f;
+            Color conc = new(0.28f, 0.29f, 0.26f, 1.0f);
+            Color tar = new(0.05f, 0.05f, 0.05f, 1.0f);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(-1.4f, deckY + 1.25f, -0.4f), new Vector3(4.0f, 2.5f, 4.4f), conc);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(-1.4f, deckY + 2.56f, -0.4f), new Vector3(4.15f, 0.14f, 4.55f), tar);
+        }
+
+        return CreateColoredArrayMesh(verts, norms, cols, idxs);
+    }
+
+    private static ArrayMesh BuildLightweightPanelkaLod(
+        int floors,
+        float floorH,
+        bool includeBalconies,
+        bool includePenthouse)
+    {
+        List<Vector3> verts = [];
+        List<Vector3> norms = [];
+        List<Color> cols = [];
+        List<int> idxs = [];
+
+        const float w = 14.4f;
+        const float d = 11.8f;
+        float h = floors * floorH;
+
+        // Linear vertex colors calibrated directly to panelka_1_464.glb Section_Intact_LOD1
+        // so LOD0 -> LOD1 -> LOD2 transitions have zero brightness pop across 2/3/5/9-story blocks.
+        Color wallCol = new(0.28f, 0.29f, 0.26f, 1.0f);
+        Color balconyCol = new(0.32f, 0.31f, 0.27f, 1.0f);
+        Color glassCol = new(0.016f, 0.030f, 0.044f, 1.0f); // triggers is_glass in PanelkaPbr.gdshader
+        Color roofCol = new(0.05f, 0.05f, 0.05f, 1.0f);     // triggers is_roof in PanelkaPbr.gdshader
+        Color doorCol = new(0.05f, 0.08f, 0.06f, 1.0f);     // triggers is_metal
+
+        // Main slab volume
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, h * 0.5f, 0f), new Vector3(w, h, d), wallCol);
+
+        // Roof parapet rim and dark ruberoid deck
+        float pH = 0.72f;
+        float pY = h + pH * 0.5f;
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, pY, -d * 0.5f + 0.22f), new Vector3(w + 0.12f, pH, 0.44f), wallCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, pY, d * 0.5f - 0.22f), new Vector3(w + 0.12f, pH, 0.44f), wallCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(-w * 0.5f + 0.22f, pY, 0f), new Vector3(0.44f, pH, d - 0.88f), wallCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(w * 0.5f - 0.22f, pY, 0f), new Vector3(0.44f, pH, d - 0.88f), wallCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, h + 0.14f, 0f), new Vector3(w - 0.86f, 0.28f, d - 0.86f), roofCol);
+
+        // Ground-floor entrance canopy and steel door (+Z courtyard facade)
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(-1.8f, 1.05f, d * 0.5f + 0.05f), new Vector3(1.5f, 2.1f, 0.12f), doorCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(-1.8f, 2.38f, d * 0.5f + 0.65f), new Vector3(2.4f, 0.22f, 1.3f), balconyCol);
+
+        // Window bands and balconies per floor
+        for (int f = 0; f < floors; f++)
+        {
+            float wy = f * floorH + 1.55f;
+            // Front (+Z) and rear (-Z) recessed window strips
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(2.3f, wy, d * 0.5f + 0.03f), new Vector3(8.4f, 1.28f, 0.08f), glassCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(-5.1f, wy, d * 0.5f + 0.03f), new Vector3(2.8f, 1.28f, 0.08f), glassCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, wy, -d * 0.5f - 0.03f), new Vector3(12.2f, 1.28f, 0.08f), glassCol);
+
+            if (f > 0)
+            {
+                // Stairwell window above entrance
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(-1.8f, wy - 0.25f, d * 0.5f + 0.04f), new Vector3(1.5f, 1.55f, 0.08f), glassCol);
+            }
+
+            if (includeBalconies && f > 0)
+            {
+                float by = f * floorH + 0.58f;
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(3.6f, by, d * 0.5f + 0.45f), new Vector3(3.1f, 1.05f, 0.90f), balconyCol);
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(-4.2f, by, -d * 0.5f - 0.45f), new Vector3(3.1f, 1.05f, 0.90f), balconyCol);
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(3.4f, by, -d * 0.5f - 0.45f), new Vector3(3.1f, 1.05f, 0.90f), balconyCol);
+            }
+        }
+
+        if (includePenthouse)
+        {
+            float deckY = h + 0.28f;
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(-1.4f, deckY + 1.25f, -0.4f), new Vector3(4.0f, 2.5f, 4.4f), wallCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(-1.4f, deckY + 2.56f, -0.4f), new Vector3(4.15f, 0.14f, 4.55f), roofCol);
+        }
+        else if (includeBalconies)
+        {
+            // Roof vent stacks
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(2.2f, h + 0.85f, -1.2f), new Vector3(1.2f, 1.15f, 1.6f), wallCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(-3.4f, h + 0.85f, 1.4f), new Vector3(1.1f, 1.15f, 1.4f), wallCol);
+        }
+
+        return CreateColoredArrayMesh(verts, norms, cols, idxs);
+    }
+
+    private static void AppendMeshWithYOffset(
+        List<Vector3> dstVerts,
+        List<Vector3> dstNorms,
+        List<Color> dstCols,
+        List<int> dstIdxs,
+        Mesh src,
+        float yOffset)
+    {
+        if (src.GetSurfaceCount() == 0) return;
+        using Godot.Collections.Array arrays = src.SurfaceGetArrays(0);
+        Vector3[] srcVerts = arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+        Vector3[] srcNorms = arrays[(int)Mesh.ArrayType.Normal].AsVector3Array();
+        Color[] srcCols = arrays[(int)Mesh.ArrayType.Color].AsColorArray();
+        int[] srcIdxs = arrays[(int)Mesh.ArrayType.Index].AsInt32Array();
+
+        int baseVertex = dstVerts.Count;
+        bool hasCols = srcCols.Length == srcVerts.Length;
+        for (int i = 0; i < srcVerts.Length; i++)
+        {
+            Vector3 v = srcVerts[i];
+            dstVerts.Add(new Vector3(v.X, v.Y + yOffset, v.Z));
+            dstNorms.Add(i < srcNorms.Length ? srcNorms[i] : Vector3.Up);
+            dstCols.Add(hasCols ? srcCols[i] : Colors.White);
+        }
+
+        if (srcIdxs.Length > 0)
+        {
+            for (int i = 0; i < srcIdxs.Length; i++)
+            {
+                dstIdxs.Add(baseVertex + srcIdxs[i]);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < srcVerts.Length; i++)
+            {
+                dstIdxs.Add(baseVertex + i);
+            }
+        }
+    }
+
+    private static void AppendColoredBox(
+        List<Vector3> verts,
+        List<Vector3> norms,
+        List<Color> cols,
+        List<int> idxs,
+        Vector3 center,
+        Vector3 size,
+        Color color)
+    {
+        float hx = size.X * 0.5f;
+        float hy = size.Y * 0.5f;
+        float hz = size.Z * 0.5f;
+
+        void AddQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n)
+        {
+            int v0 = verts.Count;
+            verts.Add(center + a);
+            verts.Add(center + b);
+            verts.Add(center + c);
+            verts.Add(center + d);
+            norms.Add(n);
+            norms.Add(n);
+            norms.Add(n);
+            norms.Add(n);
+            cols.Add(color);
+            cols.Add(color);
+            cols.Add(color);
+            cols.Add(color);
+            idxs.Add(v0); idxs.Add(v0 + 1); idxs.Add(v0 + 2);
+            idxs.Add(v0); idxs.Add(v0 + 2); idxs.Add(v0 + 3);
+        }
+
+        // Front (+Z), Back (-Z), Right (+X), Left (-X), Top (+Y), Bottom (-Y) with CW front-face winding (Godot)
+        AddQuad(new(-hx, -hy, hz), new(-hx, hy, hz), new(hx, hy, hz), new(hx, -hy, hz), Vector3.Back);
+        AddQuad(new(hx, -hy, -hz), new(hx, hy, -hz), new(-hx, hy, -hz), new(-hx, -hy, -hz), Vector3.Forward);
+        AddQuad(new(hx, -hy, hz), new(hx, hy, hz), new(hx, hy, -hz), new(hx, -hy, -hz), Vector3.Right);
+        AddQuad(new(-hx, -hy, -hz), new(-hx, hy, -hz), new(-hx, hy, hz), new(-hx, -hy, hz), Vector3.Left);
+        AddQuad(new(-hx, hy, hz), new(-hx, hy, -hz), new(hx, hy, -hz), new(hx, hy, hz), Vector3.Up);
+        AddQuad(new(-hx, -hy, -hz), new(-hx, -hy, hz), new(hx, -hy, hz), new(hx, -hy, -hz), Vector3.Down);
+    }
+
+    private static ArrayMesh CreateColoredArrayMesh(
+        List<Vector3> verts,
+        List<Vector3> norms,
+        List<Color> cols,
+        List<int> idxs)
+    {
+        ArrayMesh mesh = new();
+        using Godot.Collections.Array surfaceArrays = new();
+        surfaceArrays.Resize((int)Mesh.ArrayType.Max);
+        surfaceArrays[(int)Mesh.ArrayType.Vertex] = verts.ToArray();
+        surfaceArrays[(int)Mesh.ArrayType.Normal] = norms.ToArray();
+        surfaceArrays[(int)Mesh.ArrayType.Color] = cols.ToArray();
+        surfaceArrays[(int)Mesh.ArrayType.Index] = idxs.ToArray();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, surfaceArrays);
+        return mesh;
     }
 
     internal static bool TryLoadPanelkaIntactLods(out Mesh? lod0, out Mesh? lod1, out Mesh? lod2)
