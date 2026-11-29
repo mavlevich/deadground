@@ -91,7 +91,7 @@ public static class UstyeGroundScenario
         int structId = 101;
         foreach (UstyePlanData.Structure st in plan.Structures)
         {
-            if (st.Kind is not ("panel_block" or "warehouse" or "water_tower" or "log_stack"))
+            if (st.Kind is not ("panel_block" or "garage" or "warehouse" or "water_tower" or "log_stack"))
                 continue;
 
             float minX = st.Min.X;

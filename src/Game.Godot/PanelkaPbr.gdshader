@@ -118,7 +118,9 @@ void fragment() {
 
         float plinth_grime = 1.0 - smoothstep(0.0, 1.35, local_pos.y);
         float floor_drip = exp(-pow(fract(local_pos.y / 2.75) / 0.14, 2.0)) * (1.0 - n_loc.y);
-        float parapet_drip = smoothstep(12.2, 13.75, local_pos.y) * (1.0 - n_loc.y);
+        float parapet_band_5f = smoothstep(12.2, 13.75, local_pos.y) * (1.0 - smoothstep(14.1, 15.6, local_pos.y));
+        float parapet_band_9f = smoothstep(23.2, 24.75, local_pos.y);
+        float parapet_drip = max(parapet_band_5f, parapet_band_9f) * (1.0 - n_loc.y);
         float weather = 1.0 - plinth_grime * 0.18 - (floor_drip * 0.09 + parapet_drip * 0.14) * streak.g;
 
         // Apply subtle per-building Soviet precast tint only on light concrete / balcony panels (not dark soot/metal)

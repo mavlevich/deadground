@@ -1099,6 +1099,19 @@ public partial class TacticalMinimap : Control
                 RasterizeLine(pixels, w, h, p0, p1, TacticalMinimapTheme.RoadColor, 1);
             }
         }
+
+        // Draw riverside town urban street grid
+        for (int i = 0; i < UstyeMapView.TownStreets.Length; i++)
+        {
+            NumericsVector2[] pts = UstyeMapView.TownStreets[i].Points;
+            for (int p = 0; p < pts.Length - 1; p++)
+            {
+                Vector2 p0 = WorldToPixel(pts[p].X, pts[p].Y, mapW, mapD, w, h);
+                Vector2 p1 = WorldToPixel(pts[p + 1].X, pts[p + 1].Y, mapW, mapD, w, h);
+                RasterizeLine(pixels, w, h, p0, p1, TacticalMinimapTheme.RoadCasingColor, 2);
+                RasterizeLine(pixels, w, h, p0, p1, TacticalMinimapTheme.RoadColor, 1);
+            }
+        }
     }
 
     private static void RasterizeUstyeCrossings(byte[] pixels, int w, int h, UstyePlanData plan)
