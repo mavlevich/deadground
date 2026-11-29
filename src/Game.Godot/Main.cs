@@ -342,6 +342,8 @@ public partial class Main : Node3D
         float overrideCameraFov = CameraRig.DefaultPerspectiveFov;
         bool usePerspectiveCamera = true;
         bool demoForestShelling = false;
+        bool demoBuildingRuins = false;
+        bool demoBuildingCollapse = false;
         bool disableFogCli = false;
         Vector3? overrideCameraFocus = null;
         int port = 7777;
@@ -429,6 +431,14 @@ public partial class Main : Node3D
                 else if (args[i] == "--no-fog")
                 {
                     disableFogCli = true;
+                }
+                else if (args[i] == "--demo-building-ruins")
+                {
+                    demoBuildingRuins = true;
+                }
+                else if (args[i] == "--demo-building-collapse")
+                {
+                    demoBuildingCollapse = true;
                 }
                 else if (args[i] == "--camera-size" && i + 1 < args.Length && float.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out float cSize))
                 {
@@ -798,6 +808,7 @@ public partial class Main : Node3D
             _fogOfWar.SetTerrainWetness(activeProfile.Weather?.Wetness ?? 0f);
             _fogOfWar.SetDetailStrength(_scenario == "proving-ground" ? 0.35f : 1.0f);
         }
+        _buildingDestructionView?.SetWetness(activeProfile.Weather?.Wetness ?? 0f);
 
         _settingsPanel = new SettingsPanel();
         AddChild(_settingsPanel);
@@ -834,6 +845,7 @@ public partial class Main : Node3D
                 }
                 _fogOfWar.SetTerrainWetness(profile.Weather?.Wetness ?? 0f);
             }
+            _buildingDestructionView?.SetWetness(profile.Weather?.Wetness ?? 0f);
             _smokeView?.ApplyEnvironment(profile);
         };
 
@@ -968,6 +980,7 @@ public partial class Main : Node3D
         _contactViews.UpdateLod(_cameraRig.Size);
         _wreckViews.UpdateLod(_cameraRig.Size);
         _buildingDestructionView?.UpdateLod(_cameraRig.Size);
+        _ustyeMapView?.UpdateBuildingLods(_cameraRig.Size);
         _combatEffects = new CombatEffects(_map, _scenarioGeometry);
         _combatEffects.OnBlastImpulse = _cameraRig.AddBlastShake;
         AddChild(_combatEffects);
@@ -1070,6 +1083,7 @@ public partial class Main : Node3D
         _contactViews.UpdateLod(_cameraRig.Size);
         _wreckViews.UpdateLod(_cameraRig.Size);
         _buildingDestructionView?.UpdateLod(_cameraRig.Size);
+        _ustyeMapView?.UpdateBuildingLods(_cameraRig.Size);
         UpdateViews();
 
         if (disableFogCli)
@@ -1092,6 +1106,12 @@ public partial class Main : Node3D
             DemoBlast(16f, -6f, 38f, 0.95f);
             DemoBlast(-4f, 18f, 34f, 0.90f);
             for (int s = 0; s < 22; s++) _ustyeMapView.UpdateForest(0.05);
+        }
+
+        if ((demoBuildingRuins || demoBuildingCollapse) && _buildingDestructionView is not null)
+        {
+            _fogOfWar?.SetEnabled(false);
+            _buildingDestructionView.TriggerDemoCollapseShowcase(midCollapse: demoBuildingCollapse);
         }
 
         if (activeSettings.CaptureViewsDir is not null)
@@ -1259,6 +1279,10 @@ public partial class Main : Node3D
             {
                 _ustyeMapView.ApplyEnvironmentTints(_environmentView.ActiveProfile.MaterialTints, _environmentView.ActiveWetness, _environmentView.ActiveProfile.Sky.SkyHorizonColorHex);
             }
+            if (_cameraRig is not null)
+            {
+                _ustyeMapView.UpdateBuildingLods(_cameraRig.Size);
+            }
         }
         else
         {
@@ -1280,6 +1304,11 @@ public partial class Main : Node3D
                         scenarioGeometry,
                         scenarioGeometry.DestructibleBuildings,
                         OnObservedStructureHeightChanged);
+                    _buildingDestructionView.AttachFogOfWar(_fogOfWar, new Vector2(_map.Width, _map.Depth));
+                    if (_environmentView is not null)
+                    {
+                        _buildingDestructionView.SetWetness(_environmentView.ActiveWetness);
+                    }
                     _buildingGarrisonView = new BuildingGarrisonView(
                         _environmentRoot,
                         scenarioGeometry,
@@ -1493,6 +1522,7 @@ public partial class Main : Node3D
         lodSwitches += _contactViews.UpdateLod(_camera, ref lodInstantiationBudget);
         lodSwitches += _wreckViews.UpdateLod(_camera, ref lodInstantiationBudget);
         _buildingDestructionView?.UpdateLod(_cameraRig.Size);
+        _ustyeMapView?.UpdateBuildingLods(_cameraRig.Size);
         long effectsStart = collectBench ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         _wreckViews.UpdateEffects(delta, _cameraRig.Focus, _cameraRig.Size, _session.Tick);
         _unitViews.UpdateRecoil(delta);
@@ -5670,6 +5700,7 @@ public partial class Main : Node3D
         _contactViews.UpdateLod(_cameraRig.Size);
         _wreckViews.UpdateLod(_cameraRig.Size);
         _buildingDestructionView?.UpdateLod(_cameraRig.Size);
+        _ustyeMapView?.UpdateBuildingLods(_cameraRig.Size);
         UpdateViews();
 
         if (_session.Replica.OwnUnits.Length > 0)
@@ -6437,6 +6468,7 @@ public partial class Main : Node3D
         _contactViews.UpdateLod(_cameraRig.Size);
         _wreckViews.UpdateLod(_cameraRig.Size);
         _buildingDestructionView?.UpdateLod(_cameraRig.Size);
+        _ustyeMapView?.UpdateBuildingLods(_cameraRig.Size);
         UpdateViews();
         _minimap?.UpdateMinimap(0.016);
     }
