@@ -142,6 +142,16 @@ void fragment() {
     float shade_mod = clamp(v_lum / 0.24, 0.68, 1.18);
     vec3 ground = mix(COLOR.rgb, tex_col * shade_mod, detail_strength);
 
+    // Organic woodland needle-duff / mossy humus floor baked into terrain vertex alpha (1.0 = open ground, <1.0 = woodland)
+    // Tints and deepens the textured PBR ground instead of replacing it, preserving sharp soil/grass grain and normals.
+    float forest_floor = clamp(1.0 - COLOR.a, 0.0, 1.0);
+    if (forest_floor > 0.01) {
+        float duff_var = macro_mid.g * 0.55 + macro_far.r * 0.45;
+        vec3 floor_tint = mix(vec3(0.42, 0.44, 0.30), vec3(0.56, 0.58, 0.38), duff_var);
+        float canopy_dapple = mix(0.68, 1.04, macro_mid.b * 0.60 + macro_far.g * 0.40);
+        ground = mix(ground, ground * floor_tint * canopy_dapple, forest_floor * 0.92);
+    }
+
     // Rain wetness darkening + domain-warped organic puddles (1 texture channel, 0 ALU noise)
     float puddle = 0.0;
     if (terrain_wetness > 0.01) {
