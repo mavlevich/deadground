@@ -1268,10 +1268,16 @@ public partial class Main : Node3D
     {
         ClearEnvironment();
 
+        bool hasDestructibleBuildings = scenarioGeometry is { DestructibleBuildings.Count: > 0 };
+
         if (_scenario == "ustye-ground" || _scenario == "ustye-raid")
         {
             UstyePlanData plan = UstyePlanData.Load();
-            _ustyeMapView = new(plan, includeScaleVehicles: false, fogOverlay: _fogOfWar);
+            _ustyeMapView = new(
+                plan,
+                includeScaleVehicles: false,
+                fogOverlay: _fogOfWar,
+                skipDestructiblePanelBlocks: hasDestructibleBuildings);
             _activeShadowMapLayers = _ustyeMapView;
             _environmentRoot.AddChild(_ustyeMapView);
             _terrainWindingValid = !_smokeTest || _ustyeMapView.HasUpwardFrontFaces();
@@ -1294,33 +1300,37 @@ public partial class Main : Node3D
             MeshInstance3D grid = TerrainView.CreateGrid(_map);
             terrain.AttachGrid(grid);
             _environmentRoot.AddChild(grid);
+        }
 
-            if (scenarioGeometry is not null)
+        if (scenarioGeometry is not null)
+        {
+            if (hasDestructibleBuildings)
             {
-                if (scenarioGeometry.DestructibleBuildings.Count > 0)
+                _buildingDestructionView = new BuildingDestructionView(
+                    _environmentRoot,
+                    scenarioGeometry,
+                    scenarioGeometry.DestructibleBuildings,
+                    OnObservedStructureHeightChanged);
+                _buildingDestructionView.AttachFogOfWar(_fogOfWar, new Vector2(_map.Width, _map.Depth));
+                if (_environmentView is not null)
                 {
-                    _buildingDestructionView = new BuildingDestructionView(
-                        _environmentRoot,
-                        scenarioGeometry,
-                        scenarioGeometry.DestructibleBuildings,
-                        OnObservedStructureHeightChanged);
-                    _buildingDestructionView.AttachFogOfWar(_fogOfWar, new Vector2(_map.Width, _map.Depth));
-                    if (_environmentView is not null)
-                    {
-                        _buildingDestructionView.SetWetness(_environmentView.ActiveWetness);
-                    }
-                    _buildingGarrisonView = new BuildingGarrisonView(
-                        _environmentRoot,
-                        scenarioGeometry,
-                        scenarioGeometry.DestructibleBuildings,
-                        _garrisonBadgeRoot,
-                        OnGarrisonBadgeClicked);
-                    if (_cameraRig is not null)
-                    {
-                        _buildingDestructionView.UpdateLod(_cameraRig.Size);
-                    }
-                    SyncClientLosOverrides();
+                    _buildingDestructionView.SetWetness(_environmentView.ActiveWetness);
                 }
+                _buildingGarrisonView = new BuildingGarrisonView(
+                    _environmentRoot,
+                    scenarioGeometry,
+                    scenarioGeometry.DestructibleBuildings,
+                    _garrisonBadgeRoot,
+                    OnGarrisonBadgeClicked);
+                if (_cameraRig is not null)
+                {
+                    _buildingDestructionView.UpdateLod(_cameraRig.Size);
+                }
+                SyncClientLosOverrides();
+            }
+
+            if (_ustyeMapView is null)
+            {
                 SetupStructures(scenarioGeometry);
             }
         }

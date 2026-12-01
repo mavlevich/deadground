@@ -56,6 +56,18 @@ internal sealed class BuildingDestructionView : IDisposable
         public int MaxFloors;
     }
 
+    private sealed class IntactBucket
+    {
+        public int StoryVariant;
+        public MultiMesh[] LodMultiMeshes = new MultiMesh[3];
+        public MultiMeshInstance3D[] LodInstances = new MultiMeshInstance3D[3];
+        public MultiMesh? Lod0ShadowMultiMesh;
+        public MultiMeshInstance3D? Lod0ShadowInstance;
+        public int[] SlotToSection = [];
+        public int[] SlotToBay = [];
+        public int VisibleInstances;
+    }
+
     private sealed class SectionVisual
     {
         public StructureId Id;
@@ -68,6 +80,11 @@ internal sealed class BuildingDestructionView : IDisposable
         public Vector3 RubbleScale;
         public Transform3D IntactWorldTransform;
         public Transform3D RubbleWorldTransform;
+        public Transform3D[] IntactBayTransforms = [];
+        public int[] IntactSlots = [];
+        public int StoryVariant;
+        public int IntactBucketIndex;
+        public Color FacadeTint;
         public bool UseRubbleVariantB;
         public float CapMirrorSign;
 
@@ -129,9 +146,7 @@ internal sealed class BuildingDestructionView : IDisposable
     private FogOfWarView? _fogOverlay;
     private Action<bool>? _fogEnabledHandler;
 
-    private readonly MultiMesh[] _intactLodMultiMeshes = new MultiMesh[3];
-    private readonly MultiMeshInstance3D[] _intactLodInstances = new MultiMeshInstance3D[3];
-    private readonly int[] _intactSlotToSection;
+    private readonly IntactBucket[] _intactBuckets;
     private int _intactBatchedCount;
     private int _activeLodLevel;
 
@@ -166,15 +181,18 @@ internal sealed class BuildingDestructionView : IDisposable
 
     /// <summary>
     /// Exact count of active opaque draw calls submitted by this view (excluding shadow pass):
-    /// 1 for all sleeping intact sections + 1-2 for all settled asymmetric battle ruins + visible
-    /// 1-mesh modules on currently damaged rigs.
+    /// active intact MultiMesh buckets (1 on compact 5-story maps, spatial/story chunks on wide cities)
+    /// + 1-2 for all settled asymmetric battle ruins + visible 1-mesh modules on currently damaged rigs.
     /// </summary>
     internal int ActiveDrawCallEstimate
     {
         get
         {
             int calls = 0;
-            if (_intactBatchedCount > 0) calls++;
+            for (int b = 0; b < _intactBuckets.Length; b++)
+            {
+                if (_intactBuckets[b].VisibleInstances > 0) calls++;
+            }
             if (_rubbleBatchedCounts[0] > 0) calls++;
             if (_rubbleBatchedCounts[1] > 0) calls++;
             for (int i = 0; i < _sections.Length; i++)
@@ -259,13 +277,26 @@ internal sealed class BuildingDestructionView : IDisposable
 
         int validCount = 0;
         int maxFloors = 5;
+        float spanMinX = float.MaxValue;
+        float spanMaxX = float.MinValue;
+        float spanMinY = float.MaxValue;
+        float spanMaxY = float.MinValue;
+        float spanMinZ = float.MaxValue;
+        float spanMaxZ = float.MinValue;
         for (int i = 0; i < specs.Count; i++)
         {
-            if (specs[i].Profile.IsValid && geometry.TryGetStructureIndex(specs[i].Id, out _))
+            if (specs[i].Profile.IsValid && geometry.TryGetStructureIndex(specs[i].Id, out int gIdx))
             {
                 validCount++;
                 if (specs[i].Profile.FloorsTotal > maxFloors)
                     maxFloors = specs[i].Profile.FloorsTotal;
+                OpaqueStructure b = geometry.Structures[gIdx];
+                if (b.MinX < spanMinX) spanMinX = b.MinX;
+                if (b.MaxX > spanMaxX) spanMaxX = b.MaxX;
+                if (b.MinY < spanMinY) spanMinY = b.MinY;
+                if (b.MaxY > spanMaxY) spanMaxY = b.MaxY;
+                if (b.MinZ < spanMinZ) spanMinZ = b.MinZ;
+                if (b.MaxZ > spanMaxZ) spanMaxZ = b.MaxZ;
             }
         }
 
@@ -275,36 +306,38 @@ internal sealed class BuildingDestructionView : IDisposable
         _liveCollapseEventThisFrame = new bool[validCount];
         _liveDamageEventThisFrame = new bool[validCount];
         int batchCap = Math.Max(1, validCount);
-        _intactSlotToSection = new int[batchCap];
         _rubbleSlotToSection = [new int[batchCap], new int[batchCap]];
 
-        // Sleeping intact MultiMesh LOD batches (LOD0 close, LOD1 rts, LOD2 distant)
-        Mesh[] lodMeshes = [_intactLod0Mesh, _intactLod1Mesh, _intactLod2Mesh];
-        for (int lod = 0; lod < 3; lod++)
+        Aabb worldSpanAabb = validCount > 0
+            ? new Aabb(
+                new Vector3(spanMinX - 30f, spanMinY - 10f, spanMinZ - 30f),
+                new Vector3((spanMaxX - spanMinX) + 60f, MathF.Max(80f, (spanMaxY - spanMinY) + 40f), (spanMaxZ - spanMinZ) + 60f))
+            : BatchCustomAabb;
+        bool useSpatialChunking = validCount > 160 || (validCount > 0 && ((spanMaxX - spanMinX) > 1000f || (spanMaxZ - spanMinZ) > 1000f));
+
+        // Build story-matched intact LOD mesh sets directly from already-extracted GLB parts (zero extra loads)
+        Dictionary<int, PanelkaStoryMeshSet> storyVariants = new()
         {
-            MultiMesh mm = new()
+            [5] = new PanelkaStoryMeshSet(_intactLod0Mesh, _intactLod1Mesh, _intactLod2Mesh, 5f * ReferenceFloorHeight)
+        };
+        if (LoadedGlbAsset)
+        {
+            Mesh civicDetail = BuildSovietCivic2StoryMesh(detailed: true);
+            Mesh civicFar = BuildSovietCivic2StoryMesh(detailed: false);
+            storyVariants[2] = new PanelkaStoryMeshSet(civicDetail, civicDetail, civicFar, 6.30f);
+
+            int[] extraFloors = [3, 9];
+            foreach (int fl in extraFloors)
             {
-                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-                UseCustomData = true,
-                InstanceCount = batchCap,
-                VisibleInstanceCount = 0,
-                Mesh = lodMeshes[lod]
-            };
-            MultiMeshInstance3D mmi = new()
-            {
-                Name = $"PanelkaIntactBatch_LOD{lod}",
-                Multimesh = mm,
-                MaterialOverride = _panelkaPbrMaterial,
-                CustomAabb = BatchCustomAabb,
-                CastShadow = lod < 2 ? GeometryInstance3D.ShadowCastingSetting.On : GeometryInstance3D.ShadowCastingSetting.Off,
-                Visible = lod == 0
-            };
-            _root.AddChild(mmi);
-            _intactLodMultiMeshes[lod] = mm;
-            _intactLodInstances[lod] = mmi;
+                bool penthouse = fl >= 8;
+                Mesh l0 = BuildStackedPanelkaLod0(_groundFloorMesh, _midFloorMesh, _roofMesh, fl, ReferenceFloorHeight, penthouse);
+                Mesh l1 = BuildLightweightPanelkaLod(fl, ReferenceFloorHeight, includeBalconies: true, includePenthouse: penthouse);
+                Mesh l2 = BuildLightweightPanelkaLod(fl, ReferenceFloorHeight, includeBalconies: false, includePenthouse: penthouse);
+                storyVariants[fl] = new PanelkaStoryMeshSet(l0, l1, l2, fl * ReferenceFloorHeight);
+            }
         }
 
-        // Settled war-torn battle ruins MultiMesh batches (2 asymmetric variants -> max 2 draw calls for 120 ruins)
+        // Settled war-torn battle ruins MultiMesh batches (2 asymmetric variants -> max 2 draw calls)
         Mesh[] rubbleMeshes = [_rubbleMeshA, _rubbleMeshB];
         for (int v = 0; v < 2; v++)
         {
@@ -320,7 +353,7 @@ internal sealed class BuildingDestructionView : IDisposable
                 Name = v == 0 ? "PanelkaRubbleBatchA" : "PanelkaRubbleBatchB",
                 Multimesh = mm,
                 MaterialOverride = _panelkaPbrMaterial,
-                CustomAabb = BatchCustomAabb,
+                CustomAabb = worldSpanAabb,
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
                 Visible = false
             };
@@ -336,6 +369,9 @@ internal sealed class BuildingDestructionView : IDisposable
             _freeRigs.Add(CreateDamagedRig(r));
         }
 
+        // Construct SectionVisual records and partition intact instances into story/spatial buckets
+        const float IntactChunkSize = 250f;
+        Dictionary<(int StoryVariant, int Cx, int Cz), List<int>> bucketMembers = new();
         int idx = 0;
         for (int i = 0; i < specs.Count; i++)
         {
@@ -350,6 +386,13 @@ internal sealed class BuildingDestructionView : IDisposable
             float localWidthX = rotated90 ? sizeZ : sizeX;
             float localDepthZ = rotated90 ? sizeX : sizeZ;
 
+            int storyVariant = LoadedGlbAsset
+                ? (spec.Profile.FloorsTotal <= 2 ? 2
+                    : spec.Profile.FloorsTotal <= 3 ? 3
+                    : spec.Profile.FloorsTotal <= 6 ? 5
+                    : 9)
+                : 5;
+
             Vector3 baseCenter = new((bounds.MinX + bounds.MaxX) * 0.5f, bounds.MinY, (bounds.MinZ + bounds.MaxZ) * 0.5f);
             Vector3 floorScale = new(localWidthX / ReferenceWidth, spec.Profile.FloorHeight / ReferenceFloorHeight, localDepthZ / ReferenceDepth);
             Vector3 rubbleScale = new(localWidthX / ReferenceWidth, Math.Clamp(spec.Profile.RubbleHeight / ReferenceRubbleHeight, 0.75f, 1.35f), localDepthZ / ReferenceDepth);
@@ -357,6 +400,41 @@ internal sealed class BuildingDestructionView : IDisposable
             Basis rotYaw = new(Vector3.Up, spec.YawRad);
             Transform3D intactTransform = new(rotYaw.Scaled(floorScale), baseCenter);
             Transform3D rubbleTransform = new(rotYaw.Scaled(rubbleScale), baseCenter);
+
+            // Wide 2-story civic halls (e.g. 46 m House of Culture / 48 m School) render intact as 2-3
+            // chained balcony-free civic bays so windows never stretch horizontally.
+            int bayCount = storyVariant == 2 && localWidthX > 22f
+                ? Math.Max(2, (int)MathF.Round(localWidthX / 15.6f))
+                : 1;
+            Transform3D[] bayTransforms = new Transform3D[bayCount];
+            if (bayCount == 1)
+            {
+                float intactScaleY = storyVariant switch
+                {
+                    2 => Math.Clamp((spec.Profile.FloorsTotal * spec.Profile.FloorHeight) / 6.30f, 0.90f, 1.12f),
+                    9 => Math.Clamp((spec.Profile.FloorsTotal * spec.Profile.FloorHeight) / (9f * ReferenceFloorHeight), 0.92f, 1.08f),
+                    _ => floorScale.Y
+                };
+                bayTransforms[0] = new Transform3D(rotYaw.Scaled(new Vector3(floorScale.X, intactScaleY, floorScale.Z)), baseCenter);
+            }
+            else
+            {
+                float bayWidth = localWidthX / bayCount;
+                float bayScaleX = bayWidth / ReferenceWidth;
+                float bayScaleY = Math.Clamp((spec.Profile.FloorsTotal * spec.Profile.FloorHeight) / 6.30f, 0.90f, 1.12f);
+                Basis bayBasis = rotYaw.Scaled(new Vector3(bayScaleX, bayScaleY, floorScale.Z));
+                for (int b = 0; b < bayCount; b++)
+                {
+                    float offsetLocalX = -localWidthX * 0.5f + (b + 0.5f) * bayWidth;
+                    Vector3 worldOffset = rotYaw * new Vector3(offsetLocalX, 0f, 0f);
+                    Vector3 bayPos = baseCenter + worldOffset;
+                    bayPos.Y = geometry.HeightMap.GetHeight(bayPos.X, bayPos.Z);
+                    bayTransforms[b] = new Transform3D(bayBasis, bayPos);
+                }
+            }
+
+            int[] intactSlots = new int[bayCount];
+            Array.Fill(intactSlots, -1);
 
             SectionVisual sec = new()
             {
@@ -370,6 +448,10 @@ internal sealed class BuildingDestructionView : IDisposable
                 RubbleScale = rubbleScale,
                 IntactWorldTransform = intactTransform,
                 RubbleWorldTransform = rubbleTransform,
+                IntactBayTransforms = bayTransforms,
+                IntactSlots = intactSlots,
+                StoryVariant = storyVariant,
+                FacadeTint = GetSovietFacadeTint((uint)(spec.Id.Value / 4), storyVariant),
                 UseRubbleVariantB = (spec.Id.Value & 1) == 1,
                 CapMirrorSign = (spec.Id.Value & 1) == 0 ? 1f : -1f,
                 CollapseTiltSign = ((spec.Id.Value / 2) & 1) == 0 ? 1f : -1f,
@@ -383,8 +465,124 @@ internal sealed class BuildingDestructionView : IDisposable
             _idToSection[spec.Id] = idx;
             _observedMaxYOverrides[geomIdx] = bounds.MaxY;
 
-            AddToIntactBatch(idx, sec);
+            int cx = useSpatialChunking ? Mathf.FloorToInt(baseCenter.X / IntactChunkSize) : 0;
+            int cz = useSpatialChunking ? Mathf.FloorToInt(baseCenter.Z / IntactChunkSize) : 0;
+            (int StoryVariant, int Cx, int Cz) bKey = (storyVariant, cx, cz);
+            if (!bucketMembers.TryGetValue(bKey, out List<int>? members))
+            {
+                members = [];
+                bucketMembers[bKey] = members;
+            }
+            members.Add(idx);
             idx++;
+        }
+
+        List<((int StoryVariant, int Cx, int Cz) Key, List<int> Members)> orderedBuckets = new(bucketMembers.Count);
+        foreach (KeyValuePair<(int StoryVariant, int Cx, int Cz), List<int>> kv in bucketMembers)
+        {
+            orderedBuckets.Add((kv.Key, kv.Value));
+        }
+        orderedBuckets.Sort(static (a, b) =>
+        {
+            int cmp = a.Key.StoryVariant.CompareTo(b.Key.StoryVariant);
+            if (cmp != 0) return cmp;
+            cmp = a.Key.Cx.CompareTo(b.Key.Cx);
+            return cmp != 0 ? cmp : a.Key.Cz.CompareTo(b.Key.Cz);
+        });
+
+        _intactBuckets = new IntactBucket[orderedBuckets.Count];
+        for (int bIdx = 0; bIdx < orderedBuckets.Count; bIdx++)
+        {
+            ((int StoryVariant, int Cx, int Cz) bKey, List<int> members) = orderedBuckets[bIdx];
+            PanelkaStoryMeshSet meshSet = storyVariants[bKey.StoryVariant];
+            int totalBays = 0;
+            Vector3 cMin = new(float.MaxValue, float.MaxValue, float.MaxValue);
+            Vector3 cMax = new(float.MinValue, float.MinValue, float.MinValue);
+            for (int m = 0; m < members.Count; m++)
+            {
+                SectionVisual s = _sections[members[m]];
+                s.IntactBucketIndex = bIdx;
+                totalBays += s.IntactBayTransforms.Length;
+                cMin = new Vector3(MathF.Min(cMin.X, s.Bounds.MinX), MathF.Min(cMin.Y, s.Bounds.MinY), MathF.Min(cMin.Z, s.Bounds.MinZ));
+                cMax = new Vector3(MathF.Max(cMax.X, s.Bounds.MaxX), MathF.Max(cMax.Y, s.Bounds.MaxY), MathF.Max(cMax.Z, s.Bounds.MaxZ));
+            }
+
+            Aabb bucketAabb = new(
+                new Vector3(cMin.X - 16f, cMin.Y - 4f, cMin.Z - 16f),
+                new Vector3((cMax.X - cMin.X) + 32f, (cMax.Y - cMin.Y) + 18f, (cMax.Z - cMin.Z) + 32f));
+
+            int cap = Math.Max(1, totalBays);
+            IntactBucket bucket = new()
+            {
+                StoryVariant = bKey.StoryVariant,
+                SlotToSection = new int[cap],
+                SlotToBay = new int[cap],
+                VisibleInstances = 0
+            };
+
+            Mesh[] lodMeshes = [meshSet.Lod0, meshSet.Lod1, meshSet.Lod2];
+            for (int lod = 0; lod < 3; lod++)
+            {
+                MultiMesh mm = new()
+                {
+                    TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                    UseCustomData = true,
+                    InstanceCount = cap,
+                    VisibleInstanceCount = 0,
+                    Mesh = lodMeshes[lod]
+                };
+                GeometryInstance3D.ShadowCastingSetting shadowMode = lod == 2
+                    ? GeometryInstance3D.ShadowCastingSetting.Off
+                    : (lod == 0 && useSpatialChunking
+                        ? GeometryInstance3D.ShadowCastingSetting.Off
+                        : GeometryInstance3D.ShadowCastingSetting.On);
+
+                MultiMeshInstance3D mmi = new()
+                {
+                    Name = orderedBuckets.Count == 1
+                        ? $"PanelkaIntactBatch_LOD{lod}"
+                        : $"PanelkaIntact_{bKey.StoryVariant}F_{bKey.Cx}_{bKey.Cz}_LOD{lod}",
+                    Multimesh = mm,
+                    MaterialOverride = _panelkaPbrMaterial,
+                    CustomAabb = bucketAabb,
+                    CastShadow = shadowMode,
+                    Visible = lod == 0
+                };
+                _root.AddChild(mmi);
+                bucket.LodMultiMeshes[lod] = mm;
+                bucket.LodInstances[lod] = mmi;
+            }
+
+            if (useSpatialChunking)
+            {
+                MultiMesh shadowMm = new()
+                {
+                    TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                    UseCustomData = true,
+                    InstanceCount = cap,
+                    VisibleInstanceCount = 0,
+                    Mesh = meshSet.Lod1
+                };
+                MultiMeshInstance3D shadowMmi = new()
+                {
+                    Name = $"PanelkaIntactShadow_{bKey.StoryVariant}F_{bKey.Cx}_{bKey.Cz}",
+                    Multimesh = shadowMm,
+                    MaterialOverride = _panelkaPbrMaterial,
+                    CustomAabb = bucketAabb,
+                    CastShadow = GeometryInstance3D.ShadowCastingSetting.ShadowsOnly,
+                    Visible = true
+                };
+                _root.AddChild(shadowMmi);
+                bucket.Lod0ShadowMultiMesh = shadowMm;
+                bucket.Lod0ShadowInstance = shadowMmi;
+            }
+
+            _intactBuckets[bIdx] = bucket;
+        }
+
+        for (int s = 0; s < _sections.Length; s++)
+        {
+            AddToIntactBatch(s, _sections[s]);
         }
     }
 
@@ -425,10 +623,18 @@ internal sealed class BuildingDestructionView : IDisposable
             return;
 
         _activeLodLevel = targetLod;
-        bool hasIntact = _intactBatchedCount > 0;
-        for (int lod = 0; lod < 3; lod++)
+        for (int b = 0; b < _intactBuckets.Length; b++)
         {
-            _intactLodInstances[lod].Visible = hasIntact && lod == _activeLodLevel;
+            IntactBucket bucket = _intactBuckets[b];
+            bool hasVisible = bucket.VisibleInstances > 0;
+            for (int lod = 0; lod < 3; lod++)
+            {
+                bucket.LodInstances[lod].Visible = hasVisible && lod == _activeLodLevel;
+            }
+            if (bucket.Lod0ShadowInstance is not null)
+            {
+                bucket.Lod0ShadowInstance.Visible = hasVisible && _activeLodLevel == 0;
+            }
         }
     }
 
@@ -1097,51 +1303,96 @@ internal sealed class BuildingDestructionView : IDisposable
 
     private void AddToIntactBatch(int secIdx, SectionVisual sec)
     {
-        if (sec.Mode == VisualMode.IntactBatched && sec.BatchSlot >= 0)
+        if (sec.Mode == VisualMode.IntactBatched && sec.IntactSlots.Length > 0 && sec.IntactSlots[0] >= 0)
             return;
 
-        int slot = _intactBatchedCount++;
-        _intactSlotToSection[slot] = secIdx;
+        IntactBucket bucket = _intactBuckets[sec.IntactBucketIndex];
         sec.Mode = VisualMode.IntactBatched;
-        sec.BatchSlot = slot;
-        Color facadeTint = GetSovietFacadeTint((uint)(sec.Id.Value / 4));
+        sec.BatchSlot = 0;
+        _intactBatchedCount++;
+
+        for (int b = 0; b < sec.IntactBayTransforms.Length; b++)
+        {
+            int slot = bucket.VisibleInstances++;
+            bucket.SlotToSection[slot] = secIdx;
+            bucket.SlotToBay[slot] = b;
+            sec.IntactSlots[b] = slot;
+
+            Transform3D tr = sec.IntactBayTransforms[b];
+            for (int lod = 0; lod < 3; lod++)
+            {
+                bucket.LodMultiMeshes[lod].SetInstanceTransform(slot, tr);
+                bucket.LodMultiMeshes[lod].SetInstanceCustomData(slot, sec.FacadeTint);
+            }
+            if (bucket.Lod0ShadowMultiMesh is not null)
+            {
+                bucket.Lod0ShadowMultiMesh.SetInstanceTransform(slot, tr);
+                bucket.Lod0ShadowMultiMesh.SetInstanceCustomData(slot, sec.FacadeTint);
+            }
+        }
 
         for (int lod = 0; lod < 3; lod++)
         {
-            _intactLodMultiMeshes[lod].SetInstanceTransform(slot, sec.IntactWorldTransform);
-            _intactLodMultiMeshes[lod].SetInstanceCustomData(slot, facadeTint);
-            _intactLodMultiMeshes[lod].VisibleInstanceCount = _intactBatchedCount;
-            _intactLodInstances[lod].Visible = lod == _activeLodLevel;
+            bucket.LodMultiMeshes[lod].VisibleInstanceCount = bucket.VisibleInstances;
+            bucket.LodInstances[lod].Visible = bucket.VisibleInstances > 0 && lod == _activeLodLevel;
+        }
+        if (bucket.Lod0ShadowMultiMesh is not null && bucket.Lod0ShadowInstance is not null)
+        {
+            bucket.Lod0ShadowMultiMesh.VisibleInstanceCount = bucket.VisibleInstances;
+            bucket.Lod0ShadowInstance.Visible = bucket.VisibleInstances > 0 && _activeLodLevel == 0;
         }
     }
 
     private void RemoveFromIntactBatch(SectionVisual sec)
     {
-        if (sec.Mode != VisualMode.IntactBatched || sec.BatchSlot < 0)
+        if (sec.Mode != VisualMode.IntactBatched || sec.IntactSlots.Length == 0 || sec.IntactSlots[0] < 0)
             return;
 
-        int slot = sec.BatchSlot;
-        int lastSlot = --_intactBatchedCount;
-        if (slot != lastSlot)
+        IntactBucket bucket = _intactBuckets[sec.IntactBucketIndex];
+        _intactBatchedCount--;
+
+        for (int b = 0; b < sec.IntactSlots.Length; b++)
         {
-            int movedSecIdx = _intactSlotToSection[lastSlot];
-            SectionVisual movedSec = _sections[movedSecIdx];
-            _intactSlotToSection[slot] = movedSecIdx;
-            movedSec.BatchSlot = slot;
-            Color movedTint = GetSovietFacadeTint((uint)(movedSec.Id.Value / 4));
-            for (int lod = 0; lod < 3; lod++)
+            int slot = sec.IntactSlots[b];
+            if (slot < 0) continue;
+
+            int lastSlot = --bucket.VisibleInstances;
+            if (slot != lastSlot)
             {
-                _intactLodMultiMeshes[lod].SetInstanceTransform(slot, movedSec.IntactWorldTransform);
-                _intactLodMultiMeshes[lod].SetInstanceCustomData(slot, movedTint);
+                int movedSecIdx = bucket.SlotToSection[lastSlot];
+                int movedBay = bucket.SlotToBay[lastSlot];
+                SectionVisual movedSec = _sections[movedSecIdx];
+                bucket.SlotToSection[slot] = movedSecIdx;
+                bucket.SlotToBay[slot] = movedBay;
+                movedSec.IntactSlots[movedBay] = slot;
+
+                Transform3D movedTr = movedSec.IntactBayTransforms[movedBay];
+                for (int lod = 0; lod < 3; lod++)
+                {
+                    bucket.LodMultiMeshes[lod].SetInstanceTransform(slot, movedTr);
+                    bucket.LodMultiMeshes[lod].SetInstanceCustomData(slot, movedSec.FacadeTint);
+                }
+                if (bucket.Lod0ShadowMultiMesh is not null)
+                {
+                    bucket.Lod0ShadowMultiMesh.SetInstanceTransform(slot, movedTr);
+                    bucket.Lod0ShadowMultiMesh.SetInstanceCustomData(slot, movedSec.FacadeTint);
+                }
             }
+
+            sec.IntactSlots[b] = -1;
         }
 
         sec.BatchSlot = -1;
-        bool anyIntact = _intactBatchedCount > 0;
+        bool anyVisible = bucket.VisibleInstances > 0;
         for (int lod = 0; lod < 3; lod++)
         {
-            _intactLodMultiMeshes[lod].VisibleInstanceCount = _intactBatchedCount;
-            _intactLodInstances[lod].Visible = anyIntact && lod == _activeLodLevel;
+            bucket.LodMultiMeshes[lod].VisibleInstanceCount = bucket.VisibleInstances;
+            bucket.LodInstances[lod].Visible = anyVisible && lod == _activeLodLevel;
+        }
+        if (bucket.Lod0ShadowMultiMesh is not null && bucket.Lod0ShadowInstance is not null)
+        {
+            bucket.Lod0ShadowMultiMesh.VisibleInstanceCount = bucket.VisibleInstances;
+            bucket.Lod0ShadowInstance.Visible = anyVisible && _activeLodLevel == 0;
         }
     }
 

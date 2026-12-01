@@ -56,10 +56,50 @@ public static class UstyeGroundScenario
         return new HeightMap(HeightMapResolution, HeightMapResolution, HeightMapSpacing, 0.01f, heights);
     }
 
-    public static StaticGeometry CreateStaticGeometry(UstyePlanData? plan = null, HeightMap? map = null, bool includeVegetation = true)
+    /// <summary>
+    /// Deterministic entrance orientation for Ustye urban blocks shared between simulation
+    /// (UstyeGroundScenario) and offline map-preview rendering (UstyeMapView).
+    /// </summary>
+    public static float ComputeTownBlockYaw(Vector2 min, Vector2 size, uint blockOrdinal)
+    {
+        Vector2 center = min + size * 0.5f;
+        bool vertical = size.Y > size.X;
+        uint hash = (blockOrdinal * 2654435761u) ^ (uint)MathF.Abs(center.X + center.Y);
+        if (!vertical)
+        {
+            return (center.Y >= 2450f ^ ((hash & 1u) == 1u && MathF.Abs(center.Y - 2450f) > 120f))
+                ? MathF.PI
+                : 0f;
+        }
+
+        bool faceEast = center.X < 2200f || (center.X >= 2650f && center.X < 2960f);
+        if ((hash & 3u) == 0u) faceEast = !faceEast;
+        return faceEast ? MathF.PI * 0.5f : -MathF.PI * 0.5f;
+    }
+
+    public static DestructibleStructureBinding[] GetStructureBindings(StaticGeometry geometry)
+    {
+        ArgumentNullException.ThrowIfNull(geometry);
+        IReadOnlyList<DestructibleBuildingSpec> specs = geometry.DestructibleBuildings;
+        DestructibleStructureBinding[] bindings = new DestructibleStructureBinding[specs.Count];
+        for (int i = 0; i < specs.Count; i++)
+        {
+            bindings[i] = new DestructibleStructureBinding(specs[i].Id, specs[i].Profile);
+        }
+        return bindings;
+    }
+
+    public static StaticGeometry CreateStaticGeometry(
+        UstyePlanData? plan = null,
+        HeightMap? map = null,
+        bool includeVegetation = true,
+        UnitCatalog? catalog = null)
     {
         plan ??= UstyePlanData.Load();
         map ??= CreateHeightMap(plan);
+        catalog ??= ColdWarContent.LoadCatalog();
+        StructureDestructionProfile basePanelkaProfile = catalog.RequireBuildingProfile(UrbanDestructionPlaygroundScenario.PanelkaProfileId);
+        BuildingGarrisonProfile basePanelkaGarrison = catalog.RequireBuildingGarrisonProfile(UrbanDestructionPlaygroundScenario.PanelkaProfileId);
 
         // 1. Bridges from layout.json
         List<BridgeStructure> bridges = new(3);
@@ -86,27 +126,93 @@ public static class UstyeGroundScenario
                 thickness));
         }
 
-        // 2. Opaque structures (buildings, warehouses, water tower)
+        // 2. Opaque structures:
+        //    - Multi-story residential panel_blocks (3F/5F/9F) split into contiguous destructible and
+        //      garrisonable pod'ezd sections (247 sections) for section-by-section collapse and CQB.
+        //    - 2-story civic buildings (5 halls: DK, Univermag, School, Kindergarten, Clinic) register
+        //      as destructible and garrisonable halls (total 252 <= MaxDestructibleStructures 256).
+        //    - Garages, warehouses, log stacks, and water tower remain static opaque cover (18).
         List<OpaqueStructure> structures = [];
+        List<DestructibleBuildingSpec> destructibleSpecs = [];
         int structId = 101;
+        uint blockOrdinal = 0;
+
         foreach (UstyePlanData.Structure st in plan.Structures)
         {
             if (st.Kind is not ("panel_block" or "garage" or "warehouse" or "water_tower" or "log_stack"))
                 continue;
 
-            float minX = st.Min.X;
-            float minZ = st.Min.Y;
-            float maxX = minX + st.Size.X;
-            float maxZ = minZ + st.Size.Y;
+            if (st.Kind == "panel_block")
+            {
+                int floors = st.Height <= 8.5f ? 2
+                    : st.Height <= 12.5f ? 3
+                    : st.Height <= 20.0f ? 5
+                    : 9;
+                float yaw = ComputeTownBlockYaw(st.Min, st.Size, blockOrdinal++);
+                bool vertical = st.Size.Y > st.Size.X;
+                float length = vertical ? st.Size.Y : st.Size.X;
+                float depth = vertical ? st.Size.X : st.Size.Y;
 
-            float groundY = map.GetHeight((minX + maxX) * 0.5f, (minZ + maxZ) * 0.5f);
-            float topY = groundY + st.Height;
+                if (floors == 2)
+                {
+                    float minX = st.Min.X;
+                    float minZ = st.Min.Y;
+                    float maxX = minX + st.Size.X;
+                    float maxZ = minZ + st.Size.Y;
+                    float groundY = SampleLowestFootprintElevation(map, minX, minZ, maxX, maxZ);
+                    StructureDestructionProfile civicProfile = CreateStoryDestructionProfile(2, basePanelkaProfile);
+                    BuildingGarrisonProfile civicGarrison = CreateStoryGarrisonProfile(2, civicProfile.FloorHeight, length, depth, basePanelkaGarrison);
+                    StructureId sid = new(structId++);
+                    structures.Add(new OpaqueStructure(
+                        sid,
+                        minX, groundY, minZ,
+                        maxX, groundY + civicProfile.FloorsTotal * civicProfile.FloorHeight, maxZ,
+                        isGrounded: true));
+                    destructibleSpecs.Add(new DestructibleBuildingSpec(sid, civicProfile, yaw, civicGarrison));
+                }
+                else
+                {
+                    int sectionCount = Math.Max(1, (int)MathF.Round(length / 15.6f));
+                    float sectionLength = length / sectionCount;
+                    StructureDestructionProfile storyProfile = CreateStoryDestructionProfile(floors, basePanelkaProfile);
+                    BuildingGarrisonProfile storyGarrison = CreateStoryGarrisonProfile(floors, storyProfile.FloorHeight, sectionLength, depth, basePanelkaGarrison);
 
-            structures.Add(new OpaqueStructure(
-                new StructureId(structId++),
-                minX, 0f, minZ,
-                maxX, topY, maxZ,
-                isGrounded: true));
+                    for (int s = 0; s < sectionCount; s++)
+                    {
+                        float minX = vertical ? st.Min.X : st.Min.X + s * sectionLength;
+                        float maxX = vertical ? st.Min.X + st.Size.X : st.Min.X + (s + 1) * sectionLength;
+                        float minZ = vertical ? st.Min.Y + s * sectionLength : st.Min.Y;
+                        float maxZ = vertical ? st.Min.Y + (s + 1) * sectionLength : st.Min.Y + st.Size.Y;
+                        float groundY = SampleLowestFootprintElevation(map, minX, minZ, maxX, maxZ);
+                        StructureId sid = new(structId++);
+
+                        structures.Add(new OpaqueStructure(
+                            sid,
+                            minX, groundY, minZ,
+                            maxX, groundY + storyProfile.FloorsTotal * storyProfile.FloorHeight, maxZ,
+                            isGrounded: true));
+                        destructibleSpecs.Add(new DestructibleBuildingSpec(sid, storyProfile, yaw, storyGarrison));
+                    }
+                }
+
+                continue;
+            }
+
+            {
+                float minX = st.Min.X;
+                float minZ = st.Min.Y;
+                float maxX = minX + st.Size.X;
+                float maxZ = minZ + st.Size.Y;
+
+                float groundY = map.GetHeight((minX + maxX) * 0.5f, (minZ + maxZ) * 0.5f);
+                float topY = groundY + st.Height;
+
+                structures.Add(new OpaqueStructure(
+                    new StructureId(structId++),
+                    minX, 0f, minZ,
+                    maxX, topY, maxZ,
+                    isGrounded: true));
+            }
         }
 
         // 3. Water obstacles (river slices and bay slices)
@@ -251,7 +357,151 @@ public static class UstyeGroundScenario
             bridges.ToArray(),
             waterObstacles.ToArray(),
             vegetation.ToArray(),
-            clearings.ToArray());
+            clearings.ToArray(),
+            destructibleBuildings: destructibleSpecs.ToArray());
+    }
+
+    private static float SampleLowestFootprintElevation(HeightMap map, float minX, float minZ, float maxX, float maxZ)
+    {
+        float midX = (minX + maxX) * 0.5f;
+        float midZ = (minZ + maxZ) * 0.5f;
+        float lowest = map.GetHeight(midX, midZ);
+        lowest = MathF.Min(lowest, map.GetHeight(minX, minZ));
+        lowest = MathF.Min(lowest, map.GetHeight(maxX, minZ));
+        lowest = MathF.Min(lowest, map.GetHeight(minX, maxZ));
+        lowest = MathF.Min(lowest, map.GetHeight(maxX, maxZ));
+
+        int minCol = Math.Clamp((int)MathF.Ceiling(minX / map.CellSize), 0, map.Columns - 1);
+        int maxCol = Math.Clamp((int)MathF.Floor(maxX / map.CellSize), 0, map.Columns - 1);
+        int minRow = Math.Clamp((int)MathF.Ceiling(minZ / map.CellSize), 0, map.Rows - 1);
+        int maxRow = Math.Clamp((int)MathF.Floor(maxZ / map.CellSize), 0, map.Rows - 1);
+        for (int c = minCol; c <= maxCol; c++)
+        {
+            float x = c * map.CellSize;
+            if (x > minX && x < maxX)
+            {
+                lowest = MathF.Min(lowest, map.GetHeight(x, minZ));
+                lowest = MathF.Min(lowest, map.GetHeight(x, maxZ));
+            }
+        }
+        for (int r = minRow; r <= maxRow; r++)
+        {
+            float z = r * map.CellSize;
+            if (z > minZ && z < maxZ)
+            {
+                lowest = MathF.Min(lowest, map.GetHeight(minX, z));
+                lowest = MathF.Min(lowest, map.GetHeight(maxX, z));
+            }
+            for (int c = minCol; c <= maxCol; c++)
+            {
+                lowest = MathF.Min(lowest, map.GetHeight(c * map.CellSize, r * map.CellSize));
+            }
+        }
+        return lowest;
+    }
+
+    private static StructureDestructionProfile CreateStoryDestructionProfile(int floors, in StructureDestructionProfile base5F)
+    {
+        return floors switch
+        {
+            2 => new StructureDestructionProfile(
+                2, 3.15f, 1.35f, 380,
+                base5F.StructuralArmor, 14f, 9f, 160),
+            3 => new StructureDestructionProfile(
+                3, 2.75f, 1.40f, 420,
+                base5F.StructuralArmor, 15f, 11f, 180),
+            9 => new StructureDestructionProfile(
+                StructureDestructionProfile.MaxSupportedFloors, 3.09375f, 2.25f, 960,
+                base5F.StructuralArmor, 22f, 22f, 240),
+            _ => base5F
+        };
+    }
+
+    private static BuildingGarrisonProfile CreateStoryGarrisonProfile(
+        int floors,
+        float floorH,
+        float localW,
+        float localD,
+        BuildingGarrisonProfile basePanelka)
+    {
+        float hw = localW * 0.5f;
+        float hd = localD * 0.5f;
+        float sx = MathF.Max(hw * 0.55f, 2.5f);
+        float sz = MathF.Max(hd * 0.50f, 2.0f);
+
+        int[] portFloors = floors switch
+        {
+            2 => [0, 1],
+            3 => [0, 1, 2],
+            9 => [1, 3, 5, 6, 7],
+            _ => [1, 2, 3, 4]
+        };
+
+        List<BuildingFiringPort> ports = new(portFloors.Length * 6);
+        foreach (int f in portFloors)
+        {
+            float wy = f * floorH + (floors == 2 ? 1.55f : 1.42f);
+            ports.Add(new BuildingFiringPort(-sx, wy, hd, 0f, 1f));
+            ports.Add(new BuildingFiringPort(sx, wy, hd, 0f, 1f));
+            ports.Add(new BuildingFiringPort(-sx, wy, -hd, 0f, -1f));
+            ports.Add(new BuildingFiringPort(sx, wy, -hd, 0f, -1f));
+            ports.Add(new BuildingFiringPort(-hw, wy, 0f, -1f, 0f));
+            ports.Add(new BuildingFiringPort(hw, wy, 0f, 1f, 0f));
+        }
+
+        BuildingRoofPort[] roofPorts =
+        [
+            new(-sx, 1.15f, sz),
+            new(sx, 1.15f, sz),
+            new(-sx, 1.15f, -sz),
+            new(sx, 1.15f, -sz),
+        ];
+
+        int capacity = floors switch
+        {
+            2 => 14,
+            3 => 10,
+            9 => 16,
+            _ => basePanelka.Capacity
+        };
+        Vector3 entrance = floors == 2
+            ? new Vector3(0f, 0f, hd + 0.6f)
+            : new Vector3(-MathF.Min(1.8f, hw * 0.35f), 0f, hd + 0.5f);
+
+        return new BuildingGarrisonProfile(
+            capacity,
+            entrance,
+            basePanelka.CoverDamageMultiplier,
+            basePanelka.RubbleCoverDamageMultiplier,
+            basePanelka.RoofCoverDamageMultiplier,
+            basePanelka.ConcealmentSpotRange,
+            basePanelka.FiringRevealTicks,
+            ports.ToArray(),
+            roofPorts);
+    }
+
+    public static StructureId FindDestructibleStructureNear(StaticGeometry geometry, Vector2 point)
+    {
+        StructureId bestId = default;
+        float bestDistSq = float.MaxValue;
+        IReadOnlyList<DestructibleBuildingSpec> specs = geometry.DestructibleBuildings;
+        for (int i = 0; i < specs.Count; i++)
+        {
+            StructureId sid = specs[i].Id;
+            if (!geometry.TryGetStructureIndex(sid, out int idx)) continue;
+            OpaqueStructure b = geometry.Structures[idx];
+            float cx = (b.MinX + b.MaxX) * 0.5f;
+            float cz = (b.MinZ + b.MaxZ) * 0.5f;
+            float dx = cx - point.X;
+            float dz = cz - point.Y;
+            float dSq = dx * dx + dz * dz;
+            if (dSq < bestDistSq)
+            {
+                bestDistSq = dSq;
+                bestId = sid;
+            }
+        }
+        return bestId;
     }
 
     private static float SampleSplineXAtZ(IReadOnlyList<Vector2> spline, float z)
@@ -304,10 +554,11 @@ public static class UstyeGroundScenario
     public static MatchSetup CreateMatchSetup(StaticGeometry geometry, UnitCatalog? catalog = null)
     {
         catalog ??= ColdWarContent.LoadCatalog();
+        DestructibleStructureBinding[] bindings = GetStructureBindings(geometry);
         return new MatchSetup(
             MatchSetup.CurrentProtocolVersion,
             catalog.ContentHash,
-            MatchSetup.ComputeMapHash(geometry),
+            MatchSetup.ComputeMapHash(geometry, bindings),
             "UstyeGround",
             PlayerTeams: [1, 2],
             PlayerFactions: ["soviet", "us"]);
@@ -344,14 +595,23 @@ public static class UstyeGroundScenario
         UnitDefinition m113Def = catalog.RequireDefinition("m113a1");
         UnitDefinition m151Def = catalog.RequireDefinition("m151a2");
 
+        ushort sovietRifleIdx = catalog.RequireDefinitionIndex("soviet_rifleman");
+        ushort sovietRpgIdx = catalog.RequireDefinitionIndex("soviet_rpg");
+        ushort usRifleIdx = catalog.RequireDefinitionIndex("us_rifleman");
+        UnitDefinition sovietRifleDef = catalog.RequireDefinition("soviet_rifleman");
+        UnitDefinition sovietRpgDef = catalog.RequireDefinition("soviet_rpg");
+        UnitDefinition usRifleDef = catalog.RequireDefinition("us_rifleman");
+
+        List<(EntityId Unit, Vector2 BuildingAnchor)> initialGarrisons = [];
+
         int mode = Math.Clamp(setupIndex, 0, 3);
 
         switch (mode)
         {
-            case 0: // Setup 0: Group in front of central bridge (CROSS-C)
+            case 0: // Setup 0: Group in front of central bridge (CROSS-C) with bridgehead infantry garrisons
                 {
                     Vector2 bridgeCenter = new(2650f, 2450f);
-                    // Soviet (Side 1): West bank approaching CROSS-C
+                    // Soviet (Side 1): West bank armored vanguard (indices 0..5) approaching CROSS-C
                     SpawnUnit(world, catalog, 1, t62Idx, t62Def, new Vector2(2460f, 2446f), bridgeCenter);
                     SpawnUnit(world, catalog, 1, t62Idx, t62Def, new Vector2(2460f, 2454f), bridgeCenter);
                     SpawnUnit(world, catalog, 1, btr70Idx, btr70Def, new Vector2(2440f, 2446f), bridgeCenter);
@@ -359,13 +619,41 @@ public static class UstyeGroundScenario
                     SpawnUnit(world, catalog, 1, brdm2Idx, brdm2Def, new Vector2(2420f, 2446f), bridgeCenter);
                     SpawnUnit(world, catalog, 1, brdm2Idx, brdm2Def, new Vector2(2420f, 2454f), bridgeCenter);
 
-                    // US (Side 2): East bank defending/facing CROSS-C
+                    // Soviet (Side 1): Motorized rifle & RPG-7V assault team on the west bridgehead plaza
+                    // plus 2 riflemen already garrisoned in the 9-story West Bridgehead Tower (BLOCK-WEST-T1)
+                    SpawnUnit(world, catalog, 1, sovietRifleIdx, sovietRifleDef, new Vector2(2474f, 2436f), bridgeCenter);
+                    SpawnUnit(world, catalog, 1, sovietRpgIdx, sovietRpgDef, new Vector2(2480f, 2436f), bridgeCenter);
+                    SpawnUnit(world, catalog, 1, sovietRifleIdx, sovietRifleDef, new Vector2(2486f, 2436f), bridgeCenter);
+                    SpawnUnit(world, catalog, 1, sovietRifleIdx, sovietRifleDef, new Vector2(2478f, 2428f), bridgeCenter);
+
+                    Vector2 westTowerPos = new(2465f, 2394f);
+                    EntityId sovGar1 = SpawnUnit(world, catalog, 1, sovietRifleIdx, sovietRifleDef, westTowerPos, bridgeCenter);
+                    EntityId sovGar2 = SpawnUnit(world, catalog, 1, sovietRifleIdx, sovietRifleDef, westTowerPos, bridgeCenter);
+                    initialGarrisons.Add((sovGar1, westTowerPos));
+                    initialGarrisons.Add((sovGar2, westTowerPos));
+
+                    // US (Side 2): East bank armored force defending/facing CROSS-C
                     SpawnUnit(world, catalog, 2, m60Idx, m60Def, new Vector2(2840f, 2446f), bridgeCenter);
                     SpawnUnit(world, catalog, 2, m60Idx, m60Def, new Vector2(2840f, 2454f), bridgeCenter);
                     SpawnUnit(world, catalog, 2, m113Idx, m113Def, new Vector2(2860f, 2446f), bridgeCenter);
                     SpawnUnit(world, catalog, 2, m113Idx, m113Def, new Vector2(2860f, 2454f), bridgeCenter);
                     SpawnUnit(world, catalog, 2, m151Idx, m151Def, new Vector2(2880f, 2446f), bridgeCenter);
                     SpawnUnit(world, catalog, 2, m151Idx, m151Def, new Vector2(2880f, 2454f), bridgeCenter);
+
+                    // US (Side 2): Bridgehead infantry strongpoints entrenched in East 9-story towers
+                    // (BLOCK-EAST-T1 north of CROSS-C and BLOCK-EAST-T2 south of CROSS-C)
+                    Vector2 eastTowerNorthPos = new(2712f, 2383f);
+                    Vector2 eastTowerSouthPos = new(2723f, 2506f);
+                    for (int g = 0; g < 3; g++)
+                    {
+                        EntityId usN = SpawnUnit(world, catalog, 2, usRifleIdx, usRifleDef, eastTowerNorthPos, new Vector2(2460f, 2450f));
+                        world.SetFireStance(usN, FireStance.ReturnFire);
+                        initialGarrisons.Add((usN, eastTowerNorthPos));
+
+                        EntityId usS = SpawnUnit(world, catalog, 2, usRifleIdx, usRifleDef, eastTowerSouthPos, new Vector2(2460f, 2450f));
+                        world.SetFireStance(usS, FireStance.ReturnFire);
+                        initialGarrisons.Add((usS, eastTowerSouthPos));
+                    }
                     break;
                 }
 
@@ -434,13 +722,36 @@ public static class UstyeGroundScenario
                 }
         }
 
-        return new Simulation(world, rules, matchSeed);
+        Simulation simulation = new(world, rules, matchSeed);
+        if (simulation.BuildingDestruction is not null)
+        {
+            IReadOnlyList<DestructibleBuildingSpec> specs = geometry.DestructibleBuildings;
+            for (int i = 0; i < specs.Count; i++)
+            {
+                StructureDestructionProfile prof = specs[i].Profile;
+                simulation.BuildingDestruction.RegisterStructure(world, specs[i].Id, in prof);
+            }
+        }
+        if (simulation.Garrison is not null)
+        {
+            for (int i = 0; i < initialGarrisons.Count; i++)
+            {
+                (EntityId unitId, Vector2 anchor) = initialGarrisons[i];
+                StructureId targetId = FindDestructibleStructureNear(geometry, anchor);
+                if (targetId != default)
+                {
+                    simulation.Garrison.TryPlaceInitialGarrison(world, unitId, targetId, GarrisonSlotKind.Interior);
+                }
+            }
+        }
+
+        return simulation;
     }
 
-    private static void SpawnUnit(WorldState world, UnitCatalog catalog, int player, ushort defIdx, UnitDefinition def, Vector2 position, Vector2 enemyFacing)
+    private static EntityId SpawnUnit(WorldState world, UnitCatalog catalog, int player, ushort defIdx, UnitDefinition def, Vector2 position, Vector2 enemyFacing)
     {
         Vector2 dir = enemyFacing - position;
         float initialYaw = MathF.Atan2(-dir.X, -dir.Y);
-        world.CreateUnit(player, defIdx, position, def.SpeedRoad, def.MaxHealth, catalog.GetAmmoCapacity(def), initialYaw);
+        return world.CreateUnit(player, defIdx, position, def.SpeedRoad, def.MaxHealth, catalog.GetAmmoCapacity(def), initialYaw);
     }
 }
