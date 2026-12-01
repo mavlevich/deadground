@@ -270,9 +270,11 @@ public sealed class FramePacingTests
         Assert.Equal(2, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Msaa2x, 6880, 2880, 1.0f));
         Assert.Equal(4, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Msaa4x, 6880, 2880, 1.0f));
 
-        // Ambient occlusion (SSAO) Auto policy: ON below 4.5M output pixels (except Low), OFF on >= 4.5M UWQHD/HiDPI outputs
+        // Ambient occlusion (SSAO) Auto policy: ON below 4.0M output pixels (except Low), OFF on >= 4.0M WQXGA/Retina/UWQHD/HiDPI outputs
         Assert.True(DisplaySettings.ResolveSsaoEnabled(AmbientOcclusionPreset.Auto, EnvironmentQuality.High, true, 1920, 1080));
-        Assert.True(DisplaySettings.ResolveSsaoEnabled(AmbientOcclusionPreset.Auto, EnvironmentQuality.Medium, true, 2560, 1600));
+        Assert.True(DisplaySettings.ResolveSsaoEnabled(AmbientOcclusionPreset.Auto, EnvironmentQuality.High, true, 2560, 1440));
+        Assert.False(DisplaySettings.ResolveSsaoEnabled(AmbientOcclusionPreset.Auto, EnvironmentQuality.Medium, true, 2560, 1600));
+        Assert.False(DisplaySettings.ResolveSsaoEnabled(AmbientOcclusionPreset.Auto, EnvironmentQuality.High, true, 2560, 1600));
         Assert.False(DisplaySettings.ResolveSsaoEnabled(AmbientOcclusionPreset.Auto, EnvironmentQuality.Medium, true, 3440, 1440));
         Assert.False(DisplaySettings.ResolveSsaoEnabled(AmbientOcclusionPreset.Auto, EnvironmentQuality.High, true, 3360, 2100));
         Assert.False(DisplaySettings.ResolveSsaoEnabled(AmbientOcclusionPreset.Auto, EnvironmentQuality.High, true, 6880, 2880));
@@ -513,12 +515,13 @@ public sealed class FramePacingTests
         Assert.Equal(AntiAliasingPreset.Fxaa, DisplaySettings.ParseAntiAliasing("fxaa"));
         Assert.Equal(AntiAliasingPreset.Fxaa, DisplaySettings.ParseAntiAliasing("FXAA"));
 
-        // Bilinear scaling replaces FSR on large/HiDPI outputs (>= 4.5M pixels) and native 1.0
+        // Bilinear scaling replaces FSR on large/HiDPI outputs (>= 4.0M pixels, including 2560x1600 Retina) and native 1.0
         Assert.True(DisplaySettings.ResolveUseBilinearScaling(6880, 2880, 0.50f));
         Assert.True(DisplaySettings.ResolveUseBilinearScaling(3440, 1440, 0.86f));
         Assert.True(DisplaySettings.ResolveUseBilinearScaling(3360, 2100, 0.72f));
+        Assert.True(DisplaySettings.ResolveUseBilinearScaling(2560, 1600, 0.95f));
         Assert.True(DisplaySettings.ResolveUseBilinearScaling(1920, 1080, 1.0f));
-        Assert.False(DisplaySettings.ResolveUseBilinearScaling(2560, 1600, 0.95f));
+        Assert.False(DisplaySettings.ResolveUseBilinearScaling(2560, 1440, 0.85f));
         Assert.False(DisplaySettings.ResolveUseBilinearScaling(1920, 1080, 0.75f));
         Assert.False(DisplaySettings.ResolveUseBilinearScaling(1440, 900, 0.75f));
     }

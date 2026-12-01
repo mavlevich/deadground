@@ -108,6 +108,7 @@ void fragment() {
     private Camera3D _camera = null!;
     private Node3D _worldRoot = null!;
     private DisplaySettings _displaySettings = DisplaySettings.CreateDefault();
+    private BenchmarkRenderOverrides? _previousBenchmarkOverrides;
     private Viewport? _subscribedViewport;
     private Window? _subscribedWindow;
     private Label? _headerLabel;
@@ -155,10 +156,15 @@ void fragment() {
     public override void _Ready()
     {
         ParseArgs();
-        _displaySettings = SettingsPanel.LoadConfig();
+        string[] effectiveArgs = EffectiveArgs;
+        _displaySettings = DisplaySettings.ParseCommandLine(effectiveArgs, SettingsPanel.LoadConfig());
+        BenchmarkRenderOverrides cliOverrides = DisplaySettings.ParseBenchmarkOverrides(effectiveArgs);
+        _previousBenchmarkOverrides = SettingsPanel.ActiveBenchmarkOverrides;
+        SettingsPanel.ActiveBenchmarkOverrides = cliOverrides;
 
         _environmentView = new EnvironmentView();
         AddChild(_environmentView);
+        _environmentView.ApplyBenchmarkOverrides(cliOverrides);
 
         _camera = new Camera3D
         {
@@ -615,6 +621,8 @@ void fragment() {
 
     public override void _ExitTree()
     {
+        SettingsPanel.ActiveBenchmarkOverrides = _previousBenchmarkOverrides;
+        _previousBenchmarkOverrides = null;
         if (_subscribedViewport is not null && GodotObject.IsInstanceValid(_subscribedViewport))
         {
             _subscribedViewport.SizeChanged -= ApplyWindowRenderPolicy;
