@@ -30,7 +30,9 @@ internal static class CombatFeedbackRegressionTests
         CheckNonPenetratingRicochetFeedback(scene);
         CheckMachineGunBurstSoundPriority(scene);
         CheckMissFeedback(scene);
-        GD.Print("COMBAT_FEEDBACK_REGRESSIONS_OK 16/16 passed");
+        CheckCaliberDifferentiationAndEnvironmentSync(scene);
+        CheckDestructionArchetypeDifferentiation(scene);
+        GD.Print("COMBAT_FEEDBACK_REGRESSIONS_OK 18/18 passed");
         return true;
     }
 
@@ -1084,6 +1086,138 @@ internal static class CombatFeedbackRegressionTests
             Require(shotEffects.ActiveSmokePuffsCount >= 1, "Miss pending impact must trigger ground smoke or dust puff.");
             Require(shotEffects.ActiveSparksCount == 0, "Miss pending impact must not spawn vehicle sparks.");
             Require(shotEffects.ActiveImpactsCount == 0, "Miss pending impact must not spawn vehicle impact mesh.");
+        }
+        finally
+        {
+            parent.QueueFree();
+        }
+    }
+
+    private static void CheckCaliberDifferentiationAndEnvironmentSync(Node3D scene)
+    {
+        Node3D parent = new();
+        scene.AddChild(parent);
+        try
+        {
+            HeightMap map = HeightMap.CreatePrototype();
+            UnitViewSet unitViews = new(parent, map);
+            CombatEffects effects = new(map);
+            parent.AddChild(effects);
+
+            ushort rifleId = WeaponPresentation.MakeId(WeaponPresentationKind.RifleAk, 0);
+            ushort rpgId = WeaponPresentation.MakeId(WeaponPresentationKind.AntiTankRocket, 0);
+
+            // Rifle impact vs MG impact vs Cannon impact must scale strictly upward across calibers
+            effects.ProcessEvents([new CombatEventObservation(9101, 5, CombatEventKind.TookFire, rifleId,
+                new NumericsVector3(10, 1.5f, 10), new NumericsVector3(30, 1.5f, 10), default, HitResult.Penetrated)], unitViews);
+            float rifleImpactScale = effects.Impacts[0].InitialScale;
+            float rifleSmokeScale = effects.SmokePuffs[0].TargetScale;
+            Vector3 eastSprayForward = -effects.ImpactSparkBursts[0].Transform.Basis.Z.Normalized();
+            effects.Clear();
+
+            effects.ProcessEvents([new CombatEventObservation(9102, 5, CombatEventKind.TookFire, MgPresentationId,
+                new NumericsVector3(50, 1.5f, 10), new NumericsVector3(30, 1.5f, 10), default, HitResult.Penetrated)], unitViews);
+            float mgImpactScale = effects.Impacts[0].InitialScale;
+            float mgSmokeScale = effects.SmokePuffs[0].TargetScale;
+            Vector3 westSprayForward = -effects.ImpactSparkBursts[1].Transform.Basis.Z.Normalized();
+            effects.Clear();
+
+            effects.ProcessEvents([new CombatEventObservation(9103, 5, CombatEventKind.TookFire, CannonPresentationId,
+                new NumericsVector3(10, 2.0f, 10), new NumericsVector3(30, 1.8f, 10), default, HitResult.Penetrated)], unitViews);
+            float cannonImpactScale = effects.Impacts[0].InitialScale;
+            float cannonSmokeScale = effects.SmokePuffs[0].TargetScale;
+            Require(effects.ActiveExplosionsCount == 0,
+                "Non-lethal tank cannon penetration must never spawn a vehicle-kill explosion fireball.");
+            effects.Clear();
+
+            Require(rifleImpactScale < mgImpactScale && mgImpactScale < cannonImpactScale,
+                $"Impact scale must increase rifle < MG < cannon (got {rifleImpactScale:F2}, {mgImpactScale:F2}, {cannonImpactScale:F2}).");
+            Require(rifleSmokeScale < mgSmokeScale && mgSmokeScale < cannonSmokeScale,
+                $"Impact smoke scale must increase rifle < MG < cannon (got {rifleSmokeScale:F2}, {mgSmokeScale:F2}, {cannonSmokeScale:F2}).");
+            Require(eastSprayForward.X < -0.2f && westSprayForward.X > 0.2f,
+                $"Impact spark burst must orient back toward shooter direction (east={eastSprayForward}, west={westSprayForward}).");
+
+            // RPG launch must fire dedicated directional backblast emitter
+            effects.ProcessEvents([new CombatEventObservation(9104, 5, CombatEventKind.ShotFired, rpgId,
+                new NumericsVector3(10, 1.5f, 10), new NumericsVector3(60, 1.5f, 10), default, HitResult.Penetrated)], unitViews);
+            Require(effects.RpgBackblasts[0].Emitting, "RPG-7V launch must trigger dedicated directional backblast emitter.");
+            effects.Clear();
+
+            // Environment lighting sync must modulate particle sun/shadow palette across profiles
+            effects.ApplyEnvironment(EnvironmentProfile.Load("cool_clear_day"));
+            Vector3 daySun = ParticleEffects.ActiveSunColorLinear;
+            effects.ApplyEnvironment(EnvironmentProfile.Load("night_ops"));
+            Vector3 nightSun = ParticleEffects.ActiveSunColorLinear;
+            effects.ApplyEnvironment(EnvironmentProfile.Load("amber_sunset"));
+            Vector3 sunsetSun = ParticleEffects.ActiveSunColorLinear;
+            Require(daySun.Length() > nightSun.Length() * 1.5f,
+                $"Combat particle sun lighting must dim for night_ops (day={daySun}, night={nightSun}).");
+            Require(sunsetSun.X > sunsetSun.Z * 1.25f,
+                $"Combat particle sun lighting must warm for amber_sunset (sunset={sunsetSun}).");
+            effects.ApplyEnvironment(EnvironmentProfile.Load("cool_clear_day"));
+        }
+        finally
+        {
+            parent.QueueFree();
+        }
+    }
+
+    private static void CheckDestructionArchetypeDifferentiation(Node3D scene)
+    {
+        Node3D parent = new();
+        scene.AddChild(parent);
+        try
+        {
+            HeightMap map = HeightMap.CreatePrototype();
+            UnitViewSet unitViews = new(parent, map);
+            CombatEffects effects = new(map);
+            parent.AddChild(effects);
+
+            WreckId FindId(WreckDamageArchetype wanted)
+            {
+                for (uint id = 1u; id < 200u; id++)
+                {
+                    WreckId wid = new(id);
+                    if (WreckView.ResolveArchetype(wid) == wanted) return wid;
+                }
+                throw new InvalidOperationException($"Failed to find deterministic WreckId for {wanted}.");
+            }
+
+            float lastImpulse = 0f;
+            effects.OnBlastImpulse = (_, amp) => lastImpulse = amp;
+
+            // 1. Immobilized knockout: dry penetrating hit, low blast impulse, zero fireball and zero shockwave
+            effects.ProcessEvents([new CombatEventObservation(9201, 10, CombatEventKind.UnitDestroyed, 9999,
+                NumericsVector3.Zero, new NumericsVector3(30, 0, 30), FindId(WreckDamageArchetype.Immobilized))], unitViews);
+            float immobImpulse = lastImpulse;
+            Require(effects.ActiveExplosionsCount == 0, "Immobilized vehicle kill must not spawn an explosion fireball.");
+            Require(effects.ActiveImpactsCount >= 1 && effects.ActiveSparksCount >= 1,
+                "Immobilized vehicle kill must spawn dry penetration impact and sparks.");
+            Require(effects.ActiveShockwavesCount == 0, "Immobilized vehicle kill must not emit a heavy shockwave.");
+            effects.Clear();
+            lastImpulse = 0f;
+
+            // 2. InternalFire: medium compartment ignition
+            effects.ProcessEvents([new CombatEventObservation(9202, 10, CombatEventKind.UnitDestroyed, 9999,
+                NumericsVector3.Zero, new NumericsVector3(40, 0, 30), FindId(WreckDamageArchetype.InternalFire))], unitViews);
+            float fireScale = effects.Explosions[0].TargetScale;
+            float fireImpulse = lastImpulse;
+            Require(effects.ActiveExplosionsCount == 1, "InternalFire vehicle kill must spawn a medium ignition burst.");
+            effects.Clear();
+            lastImpulse = 0f;
+
+            // 3. CatastrophicCookOff: violent ammo detonation with shockwave and largest blast scale
+            effects.ProcessEvents([new CombatEventObservation(9203, 10, CombatEventKind.UnitDestroyed, 9999,
+                NumericsVector3.Zero, new NumericsVector3(50, 0, 30), FindId(WreckDamageArchetype.CatastrophicCookOff))], unitViews);
+            float cookOffScale = effects.Explosions[0].TargetScale;
+            float cookOffImpulse = lastImpulse;
+            Require(effects.ActiveShockwavesCount == 1, "Catastrophic cook-off kill must emit a shockwave.");
+            effects.Clear();
+
+            Require(fireScale < cookOffScale,
+                $"Destruction blast scale must scale InternalFire < CookOff (got {fireScale:F2}, {cookOffScale:F2}).");
+            Require(immobImpulse < fireImpulse && fireImpulse < cookOffImpulse,
+                $"Destruction camera impulse must scale Immobilized < InternalFire < CookOff (got {immobImpulse:F2}, {fireImpulse:F2}, {cookOffImpulse:F2}).");
         }
         finally
         {

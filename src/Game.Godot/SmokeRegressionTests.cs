@@ -65,6 +65,18 @@ internal static class SmokeRegressionTests
             Require(radAt1104 > radAt110 + 0.01f && densAt1104 > densAt110 + 0.0005f,
                 $"SmokeView must interpolate bloom smoothly across fractional renderTick (r={radAt110:F4}->{radAt1104:F4}, d={densAt110:F4}->{densAt1104:F4}).");
 
+            // Verify LOS-honest core alignment and optical-depth opacity drop when tau falls below 1.0.
+            SmokeCloudObservation denseStandalone = new(new SmokeCloudId(11), new NumericsVector2(100f, 100f), 0, 12f, 7f, 10, 2110, 40, 300, 0.25f);
+            SmokeCloudObservation fadingStandalone = new(new SmokeCloudId(12), new NumericsVector2(140f, 100f), 0, 12f, 7f, 10, 215, 40, 200, 0.25f);
+            int writtenHonesty = WireProtocol.WriteSnapshot(snapBuf, 2, 185, ReadOnlySpan<OwnUnitObservation>.Empty, smokeClouds: [denseStandalone, fadingStandalone]);
+            Require(replica.TryApply(snapBuf.AsSpan(0, writtenHonesty)), "Honesty smoke snapshot must apply.");
+            smokeView.Update(0.016f, replica, 185.0);
+
+            Require(smokeView.LastMaxCoreOffsetMeters > 0.1f && smokeView.LastMaxCoreOffsetMeters <= denseStandalone.Radius * 0.78f,
+                $"Dense smoke core puffs must stay aligned with authoritative LOS cylinder (maxOffset={smokeView.LastMaxCoreOffsetMeters:F2}m, R={denseStandalone.Radius:F2}m).");
+            Require(smokeView.LastFirstCloudCoreAlphaSum > smokeView.LastSecondCloudCoreAlphaSum * 1.8f,
+                $"Fading smoke below tau < 1.0 must appear markedly more translucent than dense LOS-blocking smoke (dense={smokeView.LastFirstCloudCoreAlphaSum:F2}, fading={smokeView.LastSecondCloudCoreAlphaSum:F2}).");
+
             smokeView.Clear();
             Require(smokeView.ActiveCloudCount == 0 && smokeView.ActivePuffCount == 0,
                 "SmokeView.Clear must hide all active puffs.");
