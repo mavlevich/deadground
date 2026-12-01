@@ -37,16 +37,57 @@ func _weathered(source: StandardMaterial3D, shader: Shader) -> ShaderMaterial:
     var material := ShaderMaterial.new()
     material.resource_name = source.resource_name
     material.shader = shader
-    material.set_shader_parameter("base_color", source.albedo_color)
-    material.set_shader_parameter("roughness_value", source.roughness)
-    material.set_shader_parameter("metallic_value", source.metallic)
     var material_name := source.resource_name
-    if material_name.ends_with("_Rubber") or material_name.ends_with("_TrackSteel"):
+    material.set_shader_parameter("base_color", source.albedo_color)
+
+    if material_name.ends_with("_TrackSteel"):
+        # Bare worn steel tracks catch Sky IBL on exposed lugs while mud stays matte.
+        material.set_shader_parameter("metallic_value", 0.78)
+        material.set_shader_parameter("roughness_value", 0.46)
+        material.set_shader_parameter("specular_value", 0.55)
+        material.set_shader_parameter("dirt_strength", 0.72)
+        material.set_shader_parameter("dust_strength", 0.14)
+        material.set_shader_parameter("edge_wear_strength", 0.0)
+    elif material_name.ends_with("_DarkSteel"):
+        # Bare gunmetal barrels, tow cables, exhausts, and steel fittings.
+        material.set_shader_parameter("metallic_value", 0.74)
+        material.set_shader_parameter("roughness_value", 0.42)
+        material.set_shader_parameter("specular_value", 0.55)
+        material.set_shader_parameter("dirt_strength", 0.36)
+        material.set_shader_parameter("dust_strength", 0.08)
+        material.set_shader_parameter("edge_wear_strength", 0.0)
+    elif material_name.ends_with("_Rubber"):
+        material.set_shader_parameter("metallic_value", 0.0)
+        material.set_shader_parameter("roughness_value", maxf(source.roughness, 0.90))
+        material.set_shader_parameter("specular_value", 0.22)
         material.set_shader_parameter("dirt_strength", 0.75)
         material.set_shader_parameter("dust_strength", 0.15)
+        material.set_shader_parameter("edge_wear_strength", 0.0)
     elif material_name.ends_with("_Canvas"):
+        material.set_shader_parameter("metallic_value", 0.0)
+        material.set_shader_parameter("roughness_value", maxf(source.roughness, 0.94))
+        material.set_shader_parameter("specular_value", 0.18)
         material.set_shader_parameter("mottle_strength", 0.12)
-        material.set_shader_parameter("dirt_strength", 0.5)
+        material.set_shader_parameter("dirt_strength", 0.50)
+        material.set_shader_parameter("edge_wear_strength", 0.0)
+    elif material_name.ends_with("_Wood") or material_name.ends_with("_Cavity") or material_name.ends_with("_Soot"):
+        material.set_shader_parameter("metallic_value", 0.0)
+        material.set_shader_parameter("roughness_value", maxf(source.roughness, 0.92))
+        material.set_shader_parameter("specular_value", 0.16)
+        material.set_shader_parameter("edge_wear_strength", 0.0)
+    elif material_name.ends_with("_TailRed") or material_name.ends_with("_Amber") or material_name.ends_with("_Lamp"):
+        material.set_shader_parameter("metallic_value", 0.0)
+        material.set_shader_parameter("roughness_value", clampf(source.roughness, 0.22, 0.36))
+        material.set_shader_parameter("specular_value", 0.60)
+        material.set_shader_parameter("dirt_strength", 0.12)
+        material.set_shader_parameter("edge_wear_strength", 0.0)
+    else:
+        # Painted military armor (4BO olive, MERDC, CARC) is strictly dielectric.
+        material.set_shader_parameter("metallic_value", 0.0)
+        material.set_shader_parameter("roughness_value", clampf(source.roughness, 0.72, 0.86))
+        material.set_shader_parameter("specular_value", 0.36)
+        material.set_shader_parameter("edge_wear_strength", 0.22)
+
     if material_name == "M60_Paint":
         # MERDC Winter Verdant over forest green, as on US tanks in Europe from 1975.
         material.set_shader_parameter("base_color", Color("3d4632"))

@@ -9,9 +9,11 @@
 // Only vehicle_weathering_motion.gdshader (VEHICLE_MOTION) runs this; static meshes use
 // vehicle_weathering.gdshader and carry no per-instance parameter.
 
+global uniform float weather_wetness;
+
 uniform vec4 base_color : source_color = vec4(0.32, 0.33, 0.24, 1.0);
 uniform float roughness_value : hint_range(0.0, 1.0) = 0.82;
-uniform float metallic_value : hint_range(0.0, 1.0) = 0.06;
+uniform float metallic_value : hint_range(0.0, 1.0) = 0.0;
 uniform vec4 dirt_color : source_color = vec4(0.30, 0.26, 0.20, 1.0);
 uniform vec4 dust_color : source_color = vec4(0.60, 0.56, 0.46, 1.0);
 uniform float dirt_strength : hint_range(0.0, 1.0) = 0.65;
@@ -19,7 +21,8 @@ uniform float dust_strength : hint_range(0.0, 1.0) = 0.12;
 uniform float mottle_strength : hint_range(0.0, 0.3) = 0.11;
 uniform float streak_strength : hint_range(0.0, 0.5) = 0.18;
 uniform float fade_strength : hint_range(0.0, 0.5) = 0.10;
-uniform float specular_value : hint_range(0.0, 1.0) = 0.3;
+uniform float specular_value : hint_range(0.0, 1.0) = 0.36;
+uniform float edge_wear_strength : hint_range(0.0, 0.5) = 0.18;
 uniform float noise_scale = 1.0;
 #ifdef VEHICLE_MOTION
 // Track travel of this side in model meters, set per mesh instance by the client.
@@ -53,15 +56,17 @@ float value_noise(vec3 x) {
 		f.z);
 }
 
-float fbm(vec3 p) {
-	float value = 0.0;
-	float amplitude = 0.5;
-	for (int i = 0; i < 4; i++) {
-		value += amplitude * value_noise(p);
-		p *= 2.03;
-		amplitude *= 0.5;
-	}
-	return value;
+float fbm2(vec3 p) {
+	return 0.6667 * value_noise(p) + 0.3333 * value_noise(p * 2.03);
+}
+
+float fbm3(vec3 p) {
+	float v = 0.5714 * value_noise(p);
+	p *= 2.03;
+	v += 0.2857 * value_noise(p);
+	p *= 2.03;
+	v += 0.1429 * value_noise(p);
+	return v;
 }
 
 // Rotates a (y, z) vector about the x axis; the angle is measured as atan2(y, z).
@@ -96,9 +101,9 @@ void fragment() {
 	if (camo_strength > 0.0) {
 		// Large hard-edged blotches with a slightly soft spray edge, plus thin black bands.
 		vec3 p = local_pos * camo_scale;
-		float n1 = fbm(p + vec3(7.1, 2.3, 0.0));
-		float n2 = fbm(p * 1.3 + vec3(1.9, 9.4, 4.2));
-		float n3 = fbm(p * 1.7 + vec3(4.4, 0.7, 8.8));
+		float n1 = fbm3(p + vec3(7.1, 2.3, 0.0));
+		float n2 = fbm2(p * 1.3 + vec3(1.9, 9.4, 4.2));
+		float n3 = fbm2(p * 1.7 + vec3(4.4, 0.7, 8.8));
 		// Roughly 45 % green, 45 % field drab, small sand and black patches, as in MERDC.
 		float a = smoothstep(0.465, 0.485, n1);
 		float b = smoothstep(0.665, 0.685, n2) * (1.0 - a);
@@ -108,29 +113,80 @@ void fragment() {
 		camo = mix(camo, camo_color_c.rgb, k);
 		paint = mix(paint, camo, camo_strength);
 	}
-	float mottle = fbm(local_pos * 1.7);
+	float mottle = fbm2(local_pos * 1.7);
 	vec3 color = paint * tint * (1.0 + (mottle - 0.5) * 2.0 * mottle_strength);
 
-	float grime = fbm(local_pos * 5.0 + vec3(3.1, 0.0, 1.7));
+	float grime = fbm2(local_pos * 5.0 + vec3(3.1, 0.0, 1.7));
 	float dirt = clamp(dirt_mask * (0.25 + 1.3 * grime), 0.0, 1.0) * dirt_strength;
 	color = mix(color, dirt_color.rgb * (0.55 + 0.45 * tint), dirt);
 
 	// Rain and grime streaks run down walls: noise stretched along the vertical axis.
 	float wall = 1.0 - smoothstep(0.35, 0.8, abs(world_normal.y));
 	// A broad mask keeps them in patches under hatches and edges instead of covering every wall.
-	float streak = fbm(vec3(local_pos.x * 7.0, local_pos.y * 0.6, local_pos.z * 7.0) + vec3(5.3));
-	float patches = smoothstep(0.42, 0.62, fbm(local_pos * 0.9 + vec3(21.0)));
-	streak = smoothstep(0.40, 0.72, streak) * patches * wall * streak_strength;
+	float streak_noise = value_noise(vec3(local_pos.x * 7.0, local_pos.y * 0.6, local_pos.z * 7.0) + vec3(5.3));
+	float patches = smoothstep(0.40, 0.64, mottle);
+	float streak = smoothstep(0.38, 0.74, streak_noise) * patches * wall * streak_strength;
 	color *= 1.0 - streak;
 
+	// Subtle diesel exhaust soot staining around rear engine deck louvers and exhaust ports (reuses grime & mottle).
+	float rear_zone = smoothstep(1.15, 2.45, local_pos.z) * smoothstep(0.55, 1.35, local_pos.y);
+	float exhaust_noise = smoothstep(0.34, 0.78, grime * 0.62 + mottle * 0.38);
+	float exhaust_soot = rear_zone * exhaust_noise * 0.24 * (1.0 - dirt * 0.5);
+	color *= 1.0 - exhaust_soot;
+
 	// Sun and weather fade the paint on top surfaces toward a dry, lighter olive.
-	float up = smoothstep(0.5, 0.95, world_normal.y);
+	vec3 wnorm = normalize(world_normal);
+	float up = smoothstep(0.5, 0.95, wnorm.y);
 	color = mix(color, color * vec3(1.10, 1.08, 1.0) + vec3(0.012), up * fade_strength * (0.6 + 0.8 * mottle));
-	float dust = up * smoothstep(0.35, 0.90, fbm(local_pos * 2.2 + vec3(11.0))) * dust_strength;
+	float dust = up * smoothstep(0.34, 0.88, mottle * 0.55 + grime * 0.45) * dust_strength;
 	color = mix(color, dust_color.rgb * tint, dust);
 
+	// Physically grounded PBR separation:
+	// Painted armor (4BO olive, MERDC, CARC) is strictly dielectric (metallic = 0.0).
+	// Bare steel tracks and gunmetal fittings catch Sky IBL specular where clean of mud.
+	float bare_metal = smoothstep(0.22, 0.34, metallic_value);
+	float clean_steel = (1.0 - dirt * 0.90) * (1.0 - dust * 0.72);
+	float base_metallic = mix(0.0, mix(0.72, 0.82, clamp((metallic_value - 0.30) * 1.6, 0.0, 1.0)), bare_metal);
+	// Subtle cast/rolled armor micro-roughness variation breaks up large curved glacis and turret surfaces.
+	float base_rough = mix(roughness_value + (mottle - 0.5) * 0.09, min(roughness_value, 0.46), bare_metal);
+
+	// Restrained edge wear on exposed painted armor bevels and hatches (reuses mottle & grime, zero extra fbm).
+	float edge_wear = 0.0;
+	if (edge_wear_strength > 0.001 && bare_metal < 0.5) {
+		float edge_curv = length(fwidth(wnorm));
+		float exposed_ao = smoothstep(0.58, 0.90, dot(tint, vec3(0.3333)));
+		float wear_patch = smoothstep(0.40, 0.74, mottle * 0.60 + grime * 0.40);
+		edge_wear = smoothstep(0.16, 0.48, edge_curv) * exposed_ao * wear_patch * edge_wear_strength * (1.0 - dirt * 0.85);
+		vec3 worn_steel = vec3(0.31, 0.32, 0.30) * (0.65 + 0.35 * tint);
+		color = mix(color, worn_steel, edge_wear * 0.65);
+	}
+
+	// Live weather rain wetness: organic rain-film breakup across cast/rolled armor (single extra noise tap).
+	float wet = clamp(weather_wetness, 0.0, 1.0);
+	float wet_sheen_mask = 0.0;
+	if (wet > 0.001) {
+		float wet_fine = value_noise(local_pos * 9.5 + vec3(2.1, 6.4, 8.7));
+		float rain_breakup = smoothstep(0.24, 0.78, mottle * 0.55 + wet_fine * 0.45);
+		float rain_sheet = smoothstep(0.28, 0.90, wnorm.y);
+		float wall_run = wall * smoothstep(0.34, 0.74, streak_noise);
+		float wet_film = clamp(rain_sheet * mix(0.42, 0.92, rain_breakup) + wall_run * 0.58 + 0.14, 0.0, 1.0) * wet;
+		wet_sheen_mask = wet_film;
+		// Darken dielectric paint, mud, dust, and rubber when soaked; keep bare steel reflectance crisp.
+		color *= mix(1.0, 0.73, wet * (1.0 - bare_metal * 0.45));
+		// Rain washes loose dry dust sheen into darker damp film.
+		dust *= (1.0 - wet * 0.65);
+		float wet_paint_rough = mix(0.56, 0.40, rain_breakup);
+		float wet_target_rough = mix(wet_paint_rough, 0.24, bare_metal);
+		base_rough = mix(base_rough, wet_target_rough, wet_film);
+	}
+
+	float final_rough = mix(base_rough, 0.96, max(dirt * (1.0 - wet * 0.40), dust));
+	final_rough = mix(final_rough, 0.38, edge_wear);
+	float final_spec = mix(specular_value * (1.0 - 0.55 * dirt), mix(0.46, 0.62, bare_metal), wet_sheen_mask * 0.78);
+	float final_metallic = clamp(base_metallic * clean_steel + edge_wear * 0.55, 0.0, 0.92);
+
 	ALBEDO = color;
-	ROUGHNESS = clamp(mix(roughness_value, 0.97, max(dirt, dust)), 0.0, 1.0);
-	SPECULAR = specular_value * (1.0 - 0.6 * dirt);
-	METALLIC = metallic_value * (1.0 - dirt);
+	ROUGHNESS = clamp(final_rough, 0.08, 1.0);
+	SPECULAR = clamp(final_spec, 0.05, 0.95);
+	METALLIC = final_metallic;
 }

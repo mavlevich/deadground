@@ -82,6 +82,7 @@ void fragment() {
     internal CanvasLayer RainLayer => _rainLayer;
     internal float ActiveRainOpacity => _activeRainOpacity;
     public float ActiveWetness => _activeProfile?.Weather?.Wetness ?? 0f;
+    public static float GlobalWeatherWetness { get; private set; }
 
     public EnvironmentView(RenderBudget? renderBudget = null)
     {
@@ -239,6 +240,8 @@ void fragment() {
         // Apply quality level adjustments
         _shadowTierApplied = false;
         SetQuality(quality);
+        GlobalWeatherWetness = ActiveWetness;
+        RenderingServer.GlobalShaderParameterSet("weather_wetness", ActiveWetness);
     }
 
     public static float CalculateRainZoomFade(float cameraSize)

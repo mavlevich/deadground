@@ -41,6 +41,35 @@ internal sealed class WreckViewSet(
     private static bool s_smokeZoomAllowed = true;
 
     private float _cameraSize;
+    private readonly ShaderMaterial _wreckMaterial = WreckView.CreateWreckPbrMaterial();
+    private FogOfWarView? _fogOfWar;
+
+    internal ShaderMaterial WreckMaterial => _wreckMaterial;
+
+    internal void AttachFogOfWar(FogOfWarView? fog, Vector2 mapSize)
+    {
+        if (_fogOfWar is not null)
+        {
+            _fogOfWar.EnabledChanged -= OnFogEnabledChanged;
+        }
+        _fogOfWar = fog;
+        if (fog is not null && fog.Texture is not null)
+        {
+            _wreckMaterial.SetShaderParameter("fog_texture", fog.Texture);
+            _wreckMaterial.SetShaderParameter("map_size", mapSize);
+            _wreckMaterial.SetShaderParameter("fog_enabled", fog.IsEnabled);
+            fog.EnabledChanged += OnFogEnabledChanged;
+        }
+        else
+        {
+            _wreckMaterial.SetShaderParameter("fog_enabled", false);
+        }
+    }
+
+    private void OnFogEnabledChanged(bool enabled)
+    {
+        _wreckMaterial.SetShaderParameter("fog_enabled", enabled);
+    }
 
     internal int ActiveEmitterCount
     {
@@ -88,10 +117,7 @@ internal sealed class WreckViewSet(
             {
                 string? unitId = unitIdProvider?.Invoke(wreck.Definition) ?? UnitViewSet.GetDefaultUnitId(wreck.Definition);
                 float? initialSize = _cameraSize > 0f ? _cameraSize : null;
-                view = new WreckView(unitId, factionProvider?.Invoke(), initialSize)
-                {
-                    Id = wreck.Id
-                };
+                view = new WreckView(unitId, factionProvider?.Invoke(), initialSize, _wreckMaterial, wreck.Id);
                 Views.Add(wreck.Id, view);
                 parent.AddChild(view.Root);
 
@@ -318,7 +344,7 @@ internal sealed class WreckViewSet(
         for (int i = 0; i < candidateCount; i++)
         {
             ref readonly SmokeCandidate cand = ref s_candidates[i];
-            bool wantsFire = cand.AgeSeconds < WreckView.FireDurationSeconds;
+            bool wantsFire = cand.View.WantsFire(cand.AgeSeconds);
             bool allowFire = false;
             bool allowSmoke = false;
 
@@ -442,5 +468,15 @@ internal sealed class WreckViewSet(
         _removed.Clear();
         _pendingCount = 0;
         s_smokeZoomAllowed = true;
+    }
+
+    internal void DetachFogOfWar()
+    {
+        if (_fogOfWar is not null)
+        {
+            _fogOfWar.EnabledChanged -= OnFogEnabledChanged;
+            _fogOfWar = null;
+        }
+        _wreckMaterial.SetShaderParameter("fog_enabled", false);
     }
 }
