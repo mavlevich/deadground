@@ -51,10 +51,11 @@ public static class UstyeRaidScenario
     {
         geometry ??= CreateStaticGeometry();
         catalog ??= ColdWarContent.LoadCatalog();
+        DestructibleStructureBinding[] bindings = UstyeGroundScenario.GetStructureBindings(geometry);
         return new MatchSetup(
             MatchSetup.CurrentProtocolVersion,
             catalog.ContentHash,
-            MatchSetup.ComputeMapHash(geometry),
+            MatchSetup.ComputeMapHash(geometry, bindings),
             ruleSetId,
             PlayerTeams: [1, 2],
             PlayerFactions: ["soviet", "us"]);
@@ -150,14 +151,26 @@ public static class UstyeRaidScenario
             navTuning);
 
         SmokeSystem smoke = new(geometry, new OpsSmokeCatalog(catalog));
+        BuildingDestructionSystem buildingDestruction = new(geometry, smoke);
+        GarrisonSystem garrison = new(geometry, def => perCatalog.TryGetProfile(def, out UnitPerceptionProfile p) && p.Classification == ContactClassification.Infantry);
+        garrison.SetNavigationSystem(nav);
+        for (int i = 0; i < geometry.DestructibleBuildings.Count; i++)
+        {
+            DestructibleBuildingSpec spec = geometry.DestructibleBuildings[i];
+            BuildingGarrisonProfile gProf = spec.GarrisonProfile ?? BuildingGarrisonProfile.CreateDefault();
+            garrison.RegisterBuilding(spec.Id, spec.YawRad, gProf);
+        }
 
         DetectionSystem det = new(
             geometry,
             perCatalog,
             detTuning ?? PrototypeScenario.CreateDetectionTuning(catalog),
-            smokeSystem: smoke);
+            smokeSystem: smoke,
+            buildingDestruction: buildingDestruction);
+        det.SetGarrisonSystem(garrison);
 
-        CombatSystem combat = new(geometry, comCatalog, perCatalog, det, nav);
+        CombatSystem combat = new(geometry, comCatalog, perCatalog, det, nav, buildingDestruction: buildingDestruction);
+        combat.SetGarrisonSystem(garrison);
 
         SimulationBotCommandSink botSink = new(null, 2);
 
@@ -176,8 +189,14 @@ public static class UstyeRaidScenario
             timeLimitTicks,
             world.Capacity);
 
-        OpsRules rules = new(nav, smoke, det, combat, mission);
+        OpsRules rules = new(nav, buildingDestruction, garrison, smoke, det, combat, mission);
         Simulation sim = new(world, rules, matchSeed);
+
+        for (int i = 0; i < geometry.DestructibleBuildings.Count; i++)
+        {
+            StructureDestructionProfile prof = geometry.DestructibleBuildings[i].Profile;
+            buildingDestruction.RegisterStructure(world, geometry.DestructibleBuildings[i].Id, in prof);
+        }
 
         // Wire simulation into bot command sink
         botSink.SetSimulation(sim);

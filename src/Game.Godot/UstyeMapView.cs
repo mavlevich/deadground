@@ -16,6 +16,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
 {
     private readonly UstyePlanData _plan;
     private readonly bool _includeScaleVehicles;
+    private readonly bool _skipDestructiblePanelBlocks;
     private readonly float _initialVehicleCameraSize;
     private FogOfWarView? _fogOverlay;
 
@@ -90,16 +91,22 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
     public void ResetForestDestruction() => _forestDestruction?.ResetAll();
 
     public UstyeMapView(UstyePlanData? plan = null, bool includeScaleVehicles = false, float initialVehicleCameraSize = 4500f)
-        : this(plan, includeScaleVehicles, null, initialVehicleCameraSize)
+        : this(plan, includeScaleVehicles, null, initialVehicleCameraSize, skipDestructiblePanelBlocks: false)
     {
     }
 
-    internal UstyeMapView(UstyePlanData? plan, bool includeScaleVehicles, FogOfWarView? fogOverlay, float initialVehicleCameraSize = 4500f)
+    internal UstyeMapView(
+        UstyePlanData? plan,
+        bool includeScaleVehicles,
+        FogOfWarView? fogOverlay,
+        float initialVehicleCameraSize = 4500f,
+        bool skipDestructiblePanelBlocks = false)
     {
         _plan = plan ?? UstyePlanData.Load();
         _includeScaleVehicles = includeScaleVehicles;
         _fogOverlay = fogOverlay;
         _initialVehicleCameraSize = initialVehicleCameraSize;
+        _skipDestructiblePanelBlocks = skipDestructiblePanelBlocks;
     }
 
     private const float UstyeWaterLevel = 2.0f;
@@ -1271,6 +1278,12 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
 
             if (structure.Kind == "panel_block")
             {
+                if (_skipDestructiblePanelBlocks)
+                {
+                    blockOrdinal++;
+                    continue;
+                }
+
                 if (hasPanelkaGlb)
                 {
                     // Replace plain box placeholder with 1-6 chained Soviet precast sections
@@ -1292,22 +1305,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                     float scaleY = Math.Clamp(structure.Height / (refH + 0.9f), 0.92f, 1.08f);
                     float scaleZ = depth / refD;
 
-                    // Vary entrance (+Z) orientation organically toward courtyards and nearby avenues
-                    uint hash = (blockOrdinal * 2654435761u) ^ (uint)MathF.Abs(center.X + center.Y);
-                    float yaw;
-                    if (!vertical)
-                    {
-                        yaw = (center.Y >= 2450f ^ ((hash & 1u) == 1u && MathF.Abs(center.Y - 2450f) > 120f))
-                            ? MathF.PI
-                            : 0f;
-                    }
-                    else
-                    {
-                        bool faceEast = center.X < 2200f || (center.X >= 2650f && center.X < 2960f);
-                        if ((hash & 3u) == 0u) faceEast = !faceEast;
-                        yaw = faceEast ? MathF.PI * 0.5f : -MathF.PI * 0.5f;
-                    }
-
+                    float yaw = UstyeGroundScenario.ComputeTownBlockYaw(structure.Min, structure.Size, blockOrdinal);
                     Basis rotScale = new Basis(Vector3.Up, yaw).Scaled(new Vector3(scaleX, scaleY, scaleZ));
                     Color blockTint = BuildingDestructionView.GetSovietFacadeTint(blockOrdinal++, floors);
 
@@ -1446,69 +1444,9 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             }
         }
 
-        if (hasPanelkaGlb && panelkaSections.Count > 0)
+        if ((hasPanelkaGlb && panelkaSections.Count > 0) || garageBays.Count > 0)
         {
             _panelkaMaterial = BuildingDestructionView.CreatePanelkaPbrMaterial();
-            _panelkaSectionCount = panelkaSections.Count;
-            _panelkaLodLevel = 0;
-
-            // Group panelka sections into 250 m spatial chunks per floor-count variant with tight
-            // AABBs so zoomed-in LOD0/LOD1 cameras frustum-cull off-screen districts and mix true
-            // 2-, 3-, 5-, and 9-story Soviet buildings with zero Y-stretch distortion.
-            const float PanelkaChunkSize = 250f;
-            Dictionary<(int Floors, int Cx, int Cz), List<(Transform3D Transform, Color Tint)>> chunks = new();
-            Dictionary<int, List<(Transform3D Transform, Color Tint)>> byFloors = new();
-            Vector3 townMin = new(float.MaxValue, float.MaxValue, float.MaxValue);
-            Vector3 townMax = new(float.MinValue, float.MinValue, float.MinValue);
-
-            foreach ((int Floors, Transform3D Transform, Color Tint) sec in panelkaSections)
-            {
-                Vector3 o = sec.Transform.Origin;
-                int cx = Mathf.FloorToInt(o.X / PanelkaChunkSize);
-                int cz = Mathf.FloorToInt(o.Z / PanelkaChunkSize);
-                (int Floors, int Cx, int Cz) key = (sec.Floors, cx, cz);
-                if (!chunks.TryGetValue(key, out List<(Transform3D Transform, Color Tint)>? list))
-                {
-                    list = [];
-                    chunks[key] = list;
-                }
-                list.Add((sec.Transform, sec.Tint));
-
-                if (!byFloors.TryGetValue(sec.Floors, out List<(Transform3D Transform, Color Tint)>? floorList))
-                {
-                    floorList = [];
-                    byFloors[sec.Floors] = floorList;
-                }
-                floorList.Add((sec.Transform, sec.Tint));
-
-                townMin = new Vector3(MathF.Min(townMin.X, o.X), MathF.Min(townMin.Y, o.Y), MathF.Min(townMin.Z, o.Z));
-                townMax = new Vector3(MathF.Max(townMax.X, o.X), MathF.Max(townMax.Y, o.Y), MathF.Max(townMax.Z, o.Z));
-            }
-
-            List<((int Floors, int Cx, int Cz) Key, List<(Transform3D Transform, Color Tint)> Items, Aabb Bounds)> orderedChunks = new(chunks.Count);
-            foreach (KeyValuePair<(int Floors, int Cx, int Cz), List<(Transform3D Transform, Color Tint)>> kv in chunks)
-            {
-                Vector3 cMin = new(float.MaxValue, float.MaxValue, float.MaxValue);
-                Vector3 cMax = new(float.MinValue, float.MinValue, float.MinValue);
-                foreach ((Transform3D Transform, Color Tint) item in kv.Value)
-                {
-                    Vector3 o = item.Transform.Origin;
-                    cMin = new Vector3(MathF.Min(cMin.X, o.X), MathF.Min(cMin.Y, o.Y), MathF.Min(cMin.Z, o.Z));
-                    cMax = new Vector3(MathF.Max(cMax.X, o.X), MathF.Max(cMax.Y, o.Y), MathF.Max(cMax.Z, o.Z));
-                }
-
-                float heightPad = kv.Key.Floors >= 8 ? 32f : 22f;
-                Vector3 padMin = new(cMin.X - 14f, cMin.Y - 2f, cMin.Z - 14f);
-                Vector3 padMax = new(cMax.X + 14f, cMax.Y + heightPad, cMax.Z + 14f);
-                orderedChunks.Add((kv.Key, kv.Value, new Aabb(padMin, padMax - padMin)));
-            }
-            orderedChunks.Sort(static (a, b) =>
-            {
-                int cmp = a.Key.Floors.CompareTo(b.Key.Floors);
-                if (cmp != 0) return cmp;
-                cmp = a.Key.Cx.CompareTo(b.Key.Cx);
-                return cmp != 0 ? cmp : a.Key.Cz.CompareTo(b.Key.Cz);
-            });
 
             static MultiMesh BuildSectionMultiMesh(Mesh? mesh, List<(Transform3D Transform, Color Tint)> items)
             {
@@ -1528,70 +1466,132 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                 return mm;
             }
 
-            for (int lod = 0; lod < 3; lod++)
+            if (hasPanelkaGlb && panelkaSections.Count > 0)
             {
-                Node3D lodRoot = new()
-                {
-                    Name = $"PanelkaBlocks_LOD{lod}",
-                    Visible = lod == 0
-                };
+                _panelkaSectionCount = panelkaSections.Count;
+                _panelkaLodLevel = 0;
 
-                if (lod == 2)
+                // Group panelka sections into 250 m spatial chunks per floor-count variant with tight
+                // AABBs so zoomed-in LOD0/LOD1 cameras frustum-cull off-screen districts and mix true
+                // 2-, 3-, 5-, and 9-story Soviet buildings with zero Y-stretch distortion.
+                const float PanelkaChunkSize = 250f;
+                Dictionary<(int Floors, int Cx, int Cz), List<(Transform3D Transform, Color Tint)>> chunks = new();
+                Dictionary<int, List<(Transform3D Transform, Color Tint)>> byFloors = new();
+                Vector3 townMin = new(float.MaxValue, float.MaxValue, float.MaxValue);
+                Vector3 townMax = new(float.MinValue, float.MinValue, float.MinValue);
+
+                foreach ((int Floors, Transform3D Transform, Color Tint) sec in panelkaSections)
                 {
-                    Vector3 padMin = new(townMin.X - 14f, townMin.Y - 2f, townMin.Z - 14f);
-                    Vector3 padMax = new(townMax.X + 14f, townMax.Y + 34f, townMax.Z + 14f);
-                    Aabb townBounds = new(padMin, padMax - padMin);
-                    foreach (KeyValuePair<int, List<(Transform3D Transform, Color Tint)>> kv in byFloors)
+                    Vector3 o = sec.Transform.Origin;
+                    int cx = Mathf.FloorToInt(o.X / PanelkaChunkSize);
+                    int cz = Mathf.FloorToInt(o.Z / PanelkaChunkSize);
+                    (int Floors, int Cx, int Cz) key = (sec.Floors, cx, cz);
+                    if (!chunks.TryGetValue(key, out List<(Transform3D Transform, Color Tint)>? list))
                     {
-                        MultiMeshInstance3D mmi = new()
-                        {
-                            Name = $"PanelkaChunk_{kv.Key}F_All",
-                            Multimesh = BuildSectionMultiMesh(storyVariants[kv.Key].Lod2, kv.Value),
-                            MaterialOverride = _panelkaMaterial,
-                            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-                            CustomAabb = townBounds
-                        };
-                        lodRoot.AddChild(mmi);
+                        list = [];
+                        chunks[key] = list;
                     }
-                }
-                else
-                {
-                    for (int c = 0; c < orderedChunks.Count; c++)
-                    {
-                        ((int Floors, int Cx, int Cz) key, List<(Transform3D Transform, Color Tint)> items, Aabb bounds) = orderedChunks[c];
-                        BuildingDestructionView.PanelkaStoryMeshSet set = storyVariants[key.Floors];
-                        Mesh visualMesh = lod == 0 ? set.Lod0 : set.Lod1;
-                        MultiMeshInstance3D visualChunk = new()
-                        {
-                            Name = $"PanelkaChunk_{key.Floors}F_{key.Cx}_{key.Cz}",
-                            Multimesh = BuildSectionMultiMesh(visualMesh, items),
-                            MaterialOverride = _panelkaMaterial,
-                            // At LOD0, delegate shadow casting to the lighter LOD1 silhouette mesh
-                            // so 4096-px directional shadow splits do not rasterize detailed window frames.
-                            CastShadow = lod == 0
-                                ? GeometryInstance3D.ShadowCastingSetting.Off
-                                : GeometryInstance3D.ShadowCastingSetting.On,
-                            CustomAabb = bounds
-                        };
-                        lodRoot.AddChild(visualChunk);
+                    list.Add((sec.Transform, sec.Tint));
 
-                        if (lod == 0)
+                    if (!byFloors.TryGetValue(sec.Floors, out List<(Transform3D Transform, Color Tint)>? floorList))
+                    {
+                        floorList = [];
+                        byFloors[sec.Floors] = floorList;
+                    }
+                    floorList.Add((sec.Transform, sec.Tint));
+
+                    townMin = new Vector3(MathF.Min(townMin.X, o.X), MathF.Min(townMin.Y, o.Y), MathF.Min(townMin.Z, o.Z));
+                    townMax = new Vector3(MathF.Max(townMax.X, o.X), MathF.Max(townMax.Y, o.Y), MathF.Max(townMax.Z, o.Z));
+                }
+
+                List<((int Floors, int Cx, int Cz) Key, List<(Transform3D Transform, Color Tint)> Items, Aabb Bounds)> orderedChunks = new(chunks.Count);
+                foreach (KeyValuePair<(int Floors, int Cx, int Cz), List<(Transform3D Transform, Color Tint)>> kv in chunks)
+                {
+                    Vector3 cMin = new(float.MaxValue, float.MaxValue, float.MaxValue);
+                    Vector3 cMax = new(float.MinValue, float.MinValue, float.MinValue);
+                    foreach ((Transform3D Transform, Color Tint) item in kv.Value)
+                    {
+                        Vector3 o = item.Transform.Origin;
+                        cMin = new Vector3(MathF.Min(cMin.X, o.X), MathF.Min(cMin.Y, o.Y), MathF.Min(cMin.Z, o.Z));
+                        cMax = new Vector3(MathF.Max(cMax.X, o.X), MathF.Max(cMax.Y, o.Y), MathF.Max(cMax.Z, o.Z));
+                    }
+
+                    float heightPad = kv.Key.Floors >= 8 ? 32f : 22f;
+                    Vector3 padMin = new(cMin.X - 14f, cMin.Y - 2f, cMin.Z - 14f);
+                    Vector3 padMax = new(cMax.X + 14f, cMax.Y + heightPad, cMax.Z + 14f);
+                    orderedChunks.Add((kv.Key, kv.Value, new Aabb(padMin, padMax - padMin)));
+                }
+                orderedChunks.Sort(static (a, b) =>
+                {
+                    int cmp = a.Key.Floors.CompareTo(b.Key.Floors);
+                    if (cmp != 0) return cmp;
+                    cmp = a.Key.Cx.CompareTo(b.Key.Cx);
+                    return cmp != 0 ? cmp : a.Key.Cz.CompareTo(b.Key.Cz);
+                });
+
+                for (int lod = 0; lod < 3; lod++)
+                {
+                    Node3D lodRoot = new()
+                    {
+                        Name = $"PanelkaBlocks_LOD{lod}",
+                        Visible = lod == 0
+                    };
+
+                    if (lod == 2)
+                    {
+                        Vector3 padMin = new(townMin.X - 14f, townMin.Y - 2f, townMin.Z - 14f);
+                        Vector3 padMax = new(townMax.X + 14f, townMax.Y + 34f, townMax.Z + 14f);
+                        Aabb townBounds = new(padMin, padMax - padMin);
+                        foreach (KeyValuePair<int, List<(Transform3D Transform, Color Tint)>> kv in byFloors)
                         {
-                            MultiMeshInstance3D shadowChunk = new()
+                            MultiMeshInstance3D mmi = new()
                             {
-                                Name = $"PanelkaShadow_{key.Floors}F_{key.Cx}_{key.Cz}",
-                                Multimesh = BuildSectionMultiMesh(set.Lod1, items),
+                                Name = $"PanelkaChunk_{kv.Key}F_All",
+                                Multimesh = BuildSectionMultiMesh(storyVariants[kv.Key].Lod2, kv.Value),
                                 MaterialOverride = _panelkaMaterial,
-                                CastShadow = GeometryInstance3D.ShadowCastingSetting.ShadowsOnly,
-                                CustomAabb = bounds
+                                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                                CustomAabb = townBounds
                             };
-                            lodRoot.AddChild(shadowChunk);
+                            lodRoot.AddChild(mmi);
                         }
                     }
-                }
+                    else
+                    {
+                        for (int c = 0; c < orderedChunks.Count; c++)
+                        {
+                            ((int Floors, int Cx, int Cz) key, List<(Transform3D Transform, Color Tint)> items, Aabb bounds) = orderedChunks[c];
+                            BuildingDestructionView.PanelkaStoryMeshSet set = storyVariants[key.Floors];
+                            Mesh visualMesh = lod == 0 ? set.Lod0 : set.Lod1;
+                            MultiMeshInstance3D visualChunk = new()
+                            {
+                                Name = $"PanelkaChunk_{key.Floors}F_{key.Cx}_{key.Cz}",
+                                Multimesh = BuildSectionMultiMesh(visualMesh, items),
+                                MaterialOverride = _panelkaMaterial,
+                                CastShadow = lod == 0
+                                    ? GeometryInstance3D.ShadowCastingSetting.Off
+                                    : GeometryInstance3D.ShadowCastingSetting.On,
+                                CustomAabb = bounds
+                            };
+                            lodRoot.AddChild(visualChunk);
 
-                _structuresRoot.AddChild(lodRoot);
-                _panelkaLodRoots[lod] = lodRoot;
+                            if (lod == 0)
+                            {
+                                MultiMeshInstance3D shadowChunk = new()
+                                {
+                                    Name = $"PanelkaShadow_{key.Floors}F_{key.Cx}_{key.Cz}",
+                                    Multimesh = BuildSectionMultiMesh(set.Lod1, items),
+                                    MaterialOverride = _panelkaMaterial,
+                                    CastShadow = GeometryInstance3D.ShadowCastingSetting.ShadowsOnly,
+                                    CustomAabb = bounds
+                                };
+                                lodRoot.AddChild(shadowChunk);
+                            }
+                        }
+                    }
+
+                    _structuresRoot.AddChild(lodRoot);
+                    _panelkaLodRoots[lod] = lodRoot;
+                }
             }
 
             if (garageBays.Count > 0)
