@@ -793,19 +793,25 @@ public static class UstyeMapPreviewRegressionTests
             Require(MathF.Abs(cappedScale - 0.862f) < 0.01f && cappedMsaa == 2,
                 $"UstyeMapPreview capped 32:9 Auto expected ~0.862 scale and 2x MSAA, got {cappedScale:F3} and {cappedMsaa}x.");
 
-            // Resizing to 5120x1440 (capped 3442x1440 = 4.96M >= 4.5M) via preview handler must maintain cap and disable Auto SSAO
+            // Resizing to 5120x1440 (capped 3442x1440 = 4.96M >= 4.0M) via preview handler must maintain cap and disable Auto SSAO
             preview.ApplyPreviewWindowPolicy();
             Require(root.ContentScaleAspect == Window.ContentScaleAspectEnum.Keep &&
                     root.GetVisibleRect().Size.X / root.GetVisibleRect().Size.Y <= ViewportAspectLayout.MaxAspectRatio + 0.02f,
                 "UstyeMapPreview ApplyPreviewWindowPolicy must cap 32:9 visible rect at 21:9.");
             Require(!envView.GodotEnvironment.SsaoEnabled,
-                "UstyeMapPreview ApplyPreviewWindowPolicy with Auto SSAO must disable SSAO on >= 4.5M outputs.");
+                "UstyeMapPreview ApplyPreviewWindowPolicy with Auto SSAO must disable SSAO on >= 4.0M outputs.");
 
-            // Resizing down to 1440x900 (1.30M < 4.5M) must re-enable Auto SSAO
+            // Resizing to 2560x1600 (4.10M >= 4.0M Retina laptop output) must also disable Auto SSAO
+            root.Size = new Vector2I(2560, 1600);
+            preview.ApplyPreviewWindowPolicy();
+            Require(!envView.GodotEnvironment.SsaoEnabled,
+                "UstyeMapPreview ApplyPreviewWindowPolicy with Auto SSAO must disable SSAO on 2560x1600 Retina outputs.");
+
+            // Resizing down to 1440x900 (1.30M < 4.0M) must re-enable Auto SSAO
             root.Size = new Vector2I(1440, 900);
             preview.ApplyPreviewWindowPolicy();
             Require(envView.GodotEnvironment.SsaoEnabled,
-                "UstyeMapPreview ApplyPreviewWindowPolicy with Auto SSAO must enable SSAO on < 4.5M outputs.");
+                "UstyeMapPreview ApplyPreviewWindowPolicy with Auto SSAO must enable SSAO on < 4.0M outputs.");
 
             // Saved AmbientOcclusion=Off must remain disabled even on 1440x900
             preview.ActiveDisplaySettings = autoSettings with { AmbientOcclusion = AmbientOcclusionPreset.Off };
@@ -822,7 +828,7 @@ public static class UstyeMapPreviewRegressionTests
             Require(!envView.GodotEnvironment.SsaoEnabled,
                 "UstyeMapPreview must honor CLI --ssao off override across ApplyPreviewWindowPolicy.");
 
-            // CLI --ssao half must keep SSAO enabled even on >= 4.5M outputs
+            // CLI --ssao half must keep SSAO enabled even on >= 4.0M outputs
             root.Size = new Vector2I(5120, 1440);
             BenchmarkRenderOverrides ssaoHalfCli = new(SsaoMode: "half");
             SettingsPanel.ActiveBenchmarkOverrides = ssaoHalfCli;

@@ -53,7 +53,7 @@ public sealed record DisplaySettings(
     public const float MinAutoRenderScale = 0.35f;
     public const float MinDiagnosticRenderScale = 0.25f;
     public const float MaxAutoRenderScale = 1.0f;
-    public const long LargeOutputBilinearCutoffPixels = 4_500_000L;
+    public const long LargeOutputBilinearCutoffPixels = 4_000_000L;
     public static readonly int[] ValidFpsLimits = [0, 30, 60, 120, 144, 165, 240];
     public static readonly (string Id, string Label)[] EnvironmentProfileCatalog =
     [
@@ -234,7 +234,7 @@ public sealed record DisplaySettings(
             return true;
         }
 
-        // Auto disables expensive screen-space SSAO on large/HiDPI outputs (>= 4.5M output pixels)
+        // Auto disables expensive screen-space SSAO on large/HiDPI outputs (>= 4.0M output pixels, including 2560x1600 Retina)
         long outputPixels = (long)Math.Max(0, windowWidth) * Math.Max(0, windowHeight);
         return outputPixels < LargeOutputBilinearCutoffPixels;
     }

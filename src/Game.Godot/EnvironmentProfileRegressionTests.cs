@@ -1208,14 +1208,20 @@ internal static class EnvironmentProfileRegressionTests
                 Require(!main.EnvironmentView.GodotEnvironment.SsaoEnabled,
                     "Window/DPI refresh after selecting Off must keep GodotEnvironment.SsaoEnabled disabled.");
 
-                // Auto SSAO policy disables screen-space SSAO on >= 4.5M outputs and re-enables on < 4.5M outputs
+                // Auto SSAO policy disables screen-space SSAO on >= 4.0M outputs (including 2560x1600 Retina) and re-enables on < 4.0M outputs
                 main.SettingsPanel.SelectAmbientOcclusionOptionForTest(0); // Auto
+                main.EnvironmentView.SetDisplayOutputAndSsao(AmbientOcclusionPreset.Auto, new Vector2I(2560, 1600));
+                Require(!main.EnvironmentView.GodotEnvironment.SsaoEnabled,
+                    "EnvironmentView Auto SSAO must disable screen-space SSAO on 2560x1600 (>= 4.0M) Retina outputs.");
                 main.EnvironmentView.SetDisplayOutputAndSsao(AmbientOcclusionPreset.Auto, new Vector2I(3360, 2100));
                 Require(!main.EnvironmentView.GodotEnvironment.SsaoEnabled,
-                    "EnvironmentView Auto SSAO must disable screen-space SSAO on >= 4.5M HiDPI outputs.");
+                    "EnvironmentView Auto SSAO must disable screen-space SSAO on >= 4.0M HiDPI outputs.");
+                main.EnvironmentView.SetDisplayOutputAndSsao(AmbientOcclusionPreset.Auto, new Vector2I(2560, 1440));
+                Require(main.EnvironmentView.GodotEnvironment.SsaoEnabled || main.SettingsPanel.CurrentSettings.Quality == EnvironmentQuality.Low,
+                    "EnvironmentView Auto SSAO must keep SSAO enabled on standard 2560x1440 (< 4.0M) outputs.");
                 main.EnvironmentView.SetDisplayOutputAndSsao(AmbientOcclusionPreset.Auto, new Vector2I(1440, 900));
                 Require(main.EnvironmentView.GodotEnvironment.SsaoEnabled || main.SettingsPanel.CurrentSettings.Quality == EnvironmentQuality.Low,
-                    "EnvironmentView Auto SSAO must re-enable SSAO on standard < 4.5M outputs.");
+                    "EnvironmentView Auto SSAO must re-enable SSAO on standard < 4.0M outputs.");
             }
         }
         finally
