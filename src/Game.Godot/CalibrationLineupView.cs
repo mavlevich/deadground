@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using DeadGround.Engine;
+using DeadGround.Engine.Net;
 using DeadGround.Sandbox;
 using Godot;
+using NumericsVector2 = System.Numerics.Vector2;
+using NumericsVector3 = System.Numerics.Vector3;
 
 namespace DeadGround.Client;
 
@@ -37,7 +40,9 @@ public sealed partial class CalibrationLineupView : Node3D
         new("support_fleet", "BTR-70, BRDM-2, BM-21 and Strela-10", new Vector3(13.5f, 6.8f, 23.5f), new Vector3(13.5f, 1.8f, 3.5f)),
         new("wreck_archetypes", "Wreck Archetypes (Immobilized / Fire / Cook-Off / Cold)", new Vector3(1.8f, 8.2f, 38.5f), new Vector3(1.8f, 2.0f, 15.5f)),
         new("rts_gameplay_150m", "Primary RTS Gameplay Distance (150 m, 55 deg)", new Vector3(6f, 123f, 92f), new Vector3(6f, 0f, 4f)),
-        new("low_horizon_20deg", "Low Horizon Silhouette Check (20 deg)", new Vector3(-26f, 6.8f, 26f), new Vector3(6f, 3.2f, -4f))
+        new("low_horizon_20deg", "Low Horizon Silhouette Check (20 deg)", new Vector3(-26f, 6.8f, 26f), new Vector3(6f, 3.2f, -4f)),
+        new("combat_vfx_calibers", "Combat VFX: Rifle / MG Ricochet / RPG HEAT / Tank Cannon", new Vector3(2.5f, 24.5f, 108f), new Vector3(2.5f, 2.0f, 60f)),
+        new("combat_vfx_kills_smoke", "Combat VFX: Destruction Archetypes & Honest LOS Smoke", new Vector3(13.5f, 27.5f, 104f), new Vector3(13.5f, 3.0f, 50f))
     ];
 
     private const string GroundShaderCode = """
@@ -107,6 +112,19 @@ void fragment() {
     private EnvironmentView _environmentView = null!;
     private Camera3D _camera = null!;
     private Node3D _worldRoot = null!;
+    private HeightMap? _rangeHeightMap;
+    private UnitViewSet? _rangeUnitViews;
+    private CombatEffects? _combatEffects;
+    private SmokeView? _smokeView;
+    private ClientReplica? _smokeReplica;
+    private uint _vfxEventId = 50_000u;
+    private float _vfxSalvoTimer;
+    private bool _vfxRangeActive;
+    private string? _combatVfxCaptureDir;
+    private bool _isCapturingCombatVfx;
+    private int _combatVfxStep;
+    private double _combatVfxStepTimer;
+    private bool _combatVfxStepTriggered;
     private DisplaySettings _displaySettings = DisplaySettings.CreateDefault();
     private BenchmarkRenderOverrides? _previousBenchmarkOverrides;
     private Viewport? _subscribedViewport;
@@ -185,6 +203,7 @@ void fragment() {
         BuildWoodlandBackdrop();
         BuildInfantryAndVehicles();
         BuildWreckArchetypes();
+        BuildCombatVfxRange();
         BuildHud();
 
         ApplyWeather(_weatherIndex);
@@ -198,6 +217,14 @@ void fragment() {
             DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
             Godot.Engine.MaxFps = 0;
             _lastFrameTimestamp = Stopwatch.GetTimestamp();
+        }
+        else if (!string.IsNullOrEmpty(_combatVfxCaptureDir))
+        {
+            _isCapturingCombatVfx = true;
+            _combatVfxStep = 0;
+            _combatVfxStepTriggered = false;
+            _combatVfxStepTimer = 0.0;
+            SetupCombatVfxCaptureStep(0);
         }
         else if (!string.IsNullOrEmpty(_captureOutputDir))
         {
@@ -226,6 +253,10 @@ void fragment() {
             else if (args[i] == "--calibration-capture" && i + 1 < args.Length)
             {
                 _captureOutputDir = args[i + 1];
+            }
+            else if (args[i] == "--combat-vfx-capture" && i + 1 < args.Length)
+            {
+                _combatVfxCaptureDir = args[i + 1];
             }
             else if (args[i] == "--screenshot" && i + 1 < args.Length)
             {
@@ -595,6 +626,192 @@ void fragment() {
         }
     }
 
+    private void BuildCombatVfxRange()
+    {
+        _rangeHeightMap = new HeightMap(65, 65, 4f, 0.01f, new ushort[65 * 65]);
+        _rangeUnitViews = new UnitViewSet(_worldRoot, _rangeHeightMap);
+        _combatEffects = new CombatEffects(_rangeHeightMap);
+        _worldRoot.AddChild(_combatEffects);
+        _smokeView = new SmokeView(_rangeHeightMap);
+        _worldRoot.AddChild(_smokeView);
+        _smokeReplica = new ClientReplica();
+
+        // Place authentic 1:1 Cold War infantry and vehicles on a 30 m Combat VFX Range (Z = 48..78)
+        // so RPG-7V sustainer ignition (>11.5 m), rifle/MG tracer bursts, ricochets, muzzle blast dust,
+        // and all 4 hit-vs-kill tiers read cleanly side by side.
+        (string Key, string Faction, string Class, Vector3 Pos, float YawDeg, string? Anim)[] rangeProps =
+        [
+            // Lane 1 (X = -15 / -12.5): Soviet AK-74 & US M16A1 firing at opposing rifleman
+            ("soviet_rifleman", "soviet", "infantry", new(-15.5f, 0f, 77.5f), 180f, "AimStanding"),
+            ("us_rifleman", "us", "infantry", new(-12.5f, 0f, 77.5f), 180f, "AimStanding"),
+            ("us_rifleman", "us", "infantry", new(-15.5f, 0f, 48.0f), 0f, "AimStanding"),
+
+            // Lane 2 (X = -5): BTR-70 14.5 mm KPVT firing at M60A1 (glancing ricochet)
+            ("btr70", "soviet", "apc", new(-5.0f, 0f, 78.0f), 0f, null),
+            ("m60a1", "us", "tank", new(-5.0f, 0f, 48.0f), 155f, null),
+
+            // Lane 3 (X = +5): Soviet RPG-7V firing across 30 m at M60A1 (backblast + sustainer contrail + HEAT RDX soot)
+            ("soviet_rpg", "soviet", "infantry", new(5.0f, 0f, 77.5f), 180f, "AimStanding"),
+            ("m60a1", "us", "tank", new(5.0f, 0f, 48.0f), 162f, null),
+
+            // Lane 4 (X = +15): T-62 115 mm cannon firing at M60A1 + adjacent ground miss earth plume
+            ("t62", "soviet", "tank", new(15.0f, 0f, 78.0f), 0f, null),
+            ("m60a1", "us", "tank", new(15.0f, 0f, 48.0f), 170f, null),
+
+            // Extra M60A1 target hull at X = -15 (Z = 48) for Preset 8 non-lethal vs 3 destruction archetypes directly on tank hulls
+            ("m60a1", "us", "tank", new(-15.0f, 0f, 52.5f), 160f, null),
+        ];
+
+        for (int i = 0; i < rangeProps.Length; i++)
+        {
+            var entry = rangeProps[i];
+            UnitView uv = new(entry.Key, entry.Faction, entry.Class, initialCameraSize: 20f);
+            _worldRoot.AddChild(uv.Root);
+            uv.UpdatePosition(entry.Pos);
+            uv.SetHullHeading(Mathf.DegToRad(entry.YawDeg));
+            if (entry.Anim is not null)
+            {
+                uv.PlayAnimation(entry.Anim);
+            }
+            HideShowcaseOverlays(uv);
+        }
+    }
+
+    private static WreckId FindArchetypeWreckId(WreckDamageArchetype wanted)
+    {
+        for (uint id = 1u; id < 200u; id++)
+        {
+            WreckId wid = new(id);
+            if (WreckView.ResolveArchetype(wid) == wanted)
+            {
+                return wid;
+            }
+        }
+        return new WreckId(1u);
+    }
+
+    private void TriggerCaliberSalvo()
+    {
+        if (_combatEffects is null || _rangeUnitViews is null) return;
+        ushort akId = WeaponPresentation.MakeId(WeaponPresentationKind.RifleAk, 0);
+        ushort m16Id = WeaponPresentation.MakeId(WeaponPresentationKind.Rifle, 0);
+        ushort mgId = WeaponPresentation.MakeId(WeaponPresentationKind.MachineGun, 0);
+        ushort rpgId = WeaponPresentation.MakeId(WeaponPresentationKind.AntiTankRocket, 0);
+        ushort cannonId = WeaponPresentation.MakeId(WeaponPresentationKind.Cannon, 0);
+
+        CombatEventObservation[] events =
+        [
+            // Lane 1 (X = -15.5 / -12.5): Small arms AK-74 (Soviet green-gold) & M16A1 (NATO red-amber) mid-flight bursts + tiny dry hits
+            new(++_vfxEventId, 100, CombatEventKind.ShotFired, akId,
+                new NumericsVector3(-15.5f, 1.18f, 76.6f), new NumericsVector3(-15.5f, 1.12f, 48.2f), default, HitResult.Penetrated),
+            new(++_vfxEventId, 100, CombatEventKind.ShotFired, m16Id,
+                new NumericsVector3(-12.5f, 1.18f, 76.6f), new NumericsVector3(-12.5f, 0.12f, 48.2f), default, HitResult.Miss),
+            new(++_vfxEventId, 100, CombatEventKind.TookFire, akId,
+                new NumericsVector3(-15.5f, 1.18f, 76.6f), new NumericsVector3(-15.5f, 1.15f, 48.4f), default, HitResult.Penetrated),
+
+            // Lane 2 (X = -5.0): Heavy MG 14.5 mm tracer burst + glancing armor ricochet sparks off M60A1 glacis
+            new(++_vfxEventId, 100, CombatEventKind.ShotFired, mgId,
+                new NumericsVector3(-5.0f, 2.05f, 74.8f), new NumericsVector3(-5.0f, 1.75f, 50.2f), default, HitResult.Deflected),
+            new(++_vfxEventId, 100, CombatEventKind.TookFire, mgId,
+                new NumericsVector3(-5.0f, 2.05f, 74.8f), new NumericsVector3(-5.0f, 1.75f, 50.2f), default, HitResult.Deflected),
+
+            // Lane 3 (X = +5.0): RPG-7V launch (30 m span: compact rear backblast + mid-air sustainer burn & contrail) + dark RDX HEAT hit
+            new(++_vfxEventId, 100, CombatEventKind.ShotFired, rpgId,
+                new NumericsVector3(5.0f, 1.28f, 76.6f), new NumericsVector3(5.0f, 1.75f, 50.2f), default, HitResult.Penetrated),
+            new(++_vfxEventId, 98, CombatEventKind.ShotFired, rpgId,
+                new NumericsVector3(5.0f, 1.28f, 76.6f), new NumericsVector3(5.0f, 1.75f, 50.2f), default, HitResult.Penetrated),
+            new(++_vfxEventId, 98, CombatEventKind.TookFire, rpgId,
+                new NumericsVector3(5.0f, 1.28f, 76.6f), new NumericsVector3(5.0f, 2.05f, 50.2f), default, HitResult.Penetrated),
+
+            // Lane 4 (X = +15.0): 115 mm tank cannon muzzle blast dust + barrel smoke + tracer + non-lethal hit + tall cohesive earth plume miss
+            new(++_vfxEventId, 100, CombatEventKind.ShotFired, cannonId,
+                new NumericsVector3(15.0f, 2.05f, 74.0f), new NumericsVector3(15.0f, 1.85f, 50.2f), default, HitResult.Penetrated),
+            new(++_vfxEventId, 98, CombatEventKind.TookFire, cannonId,
+                new NumericsVector3(21.0f, 2.05f, 74.0f), new NumericsVector3(21.5f, 0.05f, 50.0f), default, HitResult.Miss),
+        ];
+
+        _combatEffects.ProcessEvents(events, _rangeUnitViews, currentTick: 100);
+    }
+
+    private void TriggerKillsAndSmokeSalvo()
+    {
+        if (_combatEffects is null || _rangeUnitViews is null || _smokeView is null || _smokeReplica is null) return;
+        ushort cannonId = WeaponPresentation.MakeId(WeaponPresentationKind.Cannon, 0);
+
+        WreckId immobId = FindArchetypeWreckId(WreckDamageArchetype.Immobilized);
+        WreckId fireId = FindArchetypeWreckId(WreckDamageArchetype.InternalFire);
+        WreckId cookOffId = FindArchetypeWreckId(WreckDamageArchetype.CatastrophicCookOff);
+
+        CombatEventObservation[] events =
+        [
+            // Centered directly on the 4 M60A1 target hulls from left to right:
+            // Non-lethal cannon penetration (X = -15), Immobilized knockout (X = -5), InternalFire (X = +5), CatastrophicCookOff (X = +15)
+            new(++_vfxEventId, 100, CombatEventKind.TookFire, cannonId,
+                new NumericsVector3(-15f, 2.0f, 72f), new NumericsVector3(-15f, 1.85f, 54.0f), default, HitResult.Penetrated),
+            new(++_vfxEventId, 100, CombatEventKind.UnitDestroyed, 9999,
+                NumericsVector3.Zero, new NumericsVector3(-5f, 0.2f, 48.0f), immobId),
+            new(++_vfxEventId, 100, CombatEventKind.UnitDestroyed, 9999,
+                NumericsVector3.Zero, new NumericsVector3(5f, 0.2f, 48.0f), fireId),
+            new(++_vfxEventId, 100, CombatEventKind.UnitDestroyed, 9999,
+                NumericsVector3.Zero, new NumericsVector3(15f, 0.2f, 48.0f), cookOffId),
+        ];
+
+        _combatEffects.ProcessEvents(events, _rangeUnitViews, currentTick: 100);
+
+        // Right: Honest LOS tactical smoke comparison (Dense tau >= 1.0 opaque wall at X = +34 vs Fading tau < 1.0 opening screen at X = +53)
+        SmokeCloudObservation[] clouds =
+        [
+            new SmokeCloudObservation(new SmokeCloudId(901), new NumericsVector2(34f, 50f), 0, 9.5f, 6.5f, CreatedTick: 10, ExpiresTick: 2110, BloomTicks: 40, FadeTicks: 300, OpticalDensity: 0.25f),
+            new SmokeCloudObservation(new SmokeCloudId(902), new NumericsVector2(53f, 50f), 0, 9.5f, 6.5f, CreatedTick: 10, ExpiresTick: 215, BloomTicks: 40, FadeTicks: 200, OpticalDensity: 0.25f),
+        ];
+        byte[] buf = new byte[WireProtocol.MaxMessageSize];
+        int written = WireProtocol.WriteSnapshot(buf, 1, 185, ReadOnlySpan<OwnUnitObservation>.Empty, smokeClouds: clouds);
+        if (_smokeReplica.TryApply(buf.AsSpan(0, written)))
+        {
+            _smokeView.Update(0.016f, _smokeReplica, 185.0);
+        }
+    }
+
+    private void SetupCombatVfxCaptureStep(int step)
+    {
+        _combatEffects?.Clear();
+        _smokeView?.Clear();
+        _vfxRangeActive = true;
+        _combatVfxStepTriggered = false;
+        _combatVfxStepTimer = 0.22;
+
+        switch (step)
+        {
+            case 0:
+                ApplyWeather(0); // cool_clear_day
+                SelectPreset(6); // combat_vfx_calibers
+                break;
+            case 1:
+                ApplyWeather(0); // cool_clear_day
+                SelectPreset(7); // combat_vfx_kills_smoke
+                break;
+            case 2:
+                ApplyWeather(1); // storm_rain
+                SelectPreset(6); // combat_vfx_calibers
+                break;
+            case 3:
+                ApplyWeather(2); // amber_sunset
+                SelectPreset(6); // combat_vfx_calibers
+                break;
+            case 4:
+                ApplyWeather(2); // amber_sunset
+                SelectPreset(7); // combat_vfx_kills_smoke
+                break;
+            case 5:
+                ApplyWeather(0); // cool_clear_day
+                _camera.Fov = 43f;
+                _camera.Position = new Vector3(4f, 118f, 146f);
+                _camera.LookAt(new Vector3(4f, 0f, 54f), Vector3.Up);
+                _environmentView.UpdateHazeForCamera(150f, _camera.Position, pitchEstimate());
+                break;
+        }
+    }
+
     private void UpdateWreckShowcaseEffects()
     {
         for (int i = 0; i < _wreckViews.Count; i++)
@@ -687,6 +904,8 @@ void fragment() {
         {
             _wetSyncedMaterials[i].SetShaderParameter("wetness", wet);
         }
+        _combatEffects?.ApplyEnvironment(profile);
+        _smokeView?.ApplyEnvironment(profile);
 
         UpdateHudText();
     }
@@ -699,6 +918,18 @@ void fragment() {
         _camera.Position = preset.Position;
         _camera.LookAt(preset.Target, Vector3.Up);
         _environmentView.UpdateHazeForCamera(preset.Id == "rts_gameplay_150m" ? 150f : 120f, _camera.Position, pitchEstimate());
+        bool rangePreset = _presetIndex >= 6;
+        if (rangePreset && !_vfxRangeActive)
+        {
+            _vfxRangeActive = true;
+            _vfxSalvoTimer = 0.05f;
+        }
+        else if (!rangePreset && !_isCapturingCombatVfx && _vfxRangeActive)
+        {
+            _vfxRangeActive = false;
+            _combatEffects?.Clear();
+            _smokeView?.Clear();
+        }
         UpdateHudText();
     }
 
@@ -712,6 +943,77 @@ void fragment() {
     public override void _Process(double delta)
     {
         _showcaseClock += (float)delta;
+        _combatEffects?.Update(delta);
+        if (_vfxRangeActive && !_isCapturingCombatVfx)
+        {
+            if (_presetIndex == 7 && _smokeReplica is not null)
+            {
+                _smokeView?.Update((float)delta, _smokeReplica, 185.0);
+            }
+            _vfxSalvoTimer -= (float)delta;
+            if (_vfxSalvoTimer <= 0f)
+            {
+                _vfxSalvoTimer = 3.2f;
+                if (_presetIndex == 6) TriggerCaliberSalvo();
+                else if (_presetIndex == 7) TriggerKillsAndSmokeSalvo();
+            }
+        }
+
+        if (_isCapturingCombatVfx && !string.IsNullOrEmpty(_combatVfxCaptureDir))
+        {
+            if (_smokeReplica is not null && (_combatVfxStep == 1 || _combatVfxStep == 4 || _combatVfxStep == 5))
+            {
+                _smokeView?.Update((float)delta, _smokeReplica, 185.0);
+            }
+            _combatVfxStepTimer -= delta;
+            if (!_combatVfxStepTriggered && _combatVfxStepTimer <= 0.0)
+            {
+                _combatVfxStepTriggered = true;
+                if (_combatVfxStep is 0 or 2 or 3)
+                {
+                    TriggerCaliberSalvo();
+                    _combatVfxStepTimer = 0.085; // Mid-flight tracers, RPG sustainer contrail/backblast, cannon blast dust, ricochet sparks, RDX soot & earth plume
+                }
+                else if (_combatVfxStep is 1 or 4)
+                {
+                    TriggerKillsAndSmokeSalvo();
+                    _combatVfxStepTimer = 0.16; // Peak fireball / smoke / clod contrast above all 4 target M60A1 hulls
+                }
+                else
+                {
+                    TriggerCaliberSalvo();
+                    TriggerKillsAndSmokeSalvo();
+                    _combatVfxStepTimer = 0.12;
+                }
+                return;
+            }
+
+            if (_combatVfxStepTriggered && _combatVfxStepTimer <= 0.0)
+            {
+                string filename = _combatVfxStep switch
+                {
+                    0 => "00_calibers_cool_clear_day.png",
+                    1 => "01_kills_and_smoke_cool_clear_day.png",
+                    2 => "02_calibers_storm_rain.png",
+                    3 => "03_calibers_amber_sunset.png",
+                    4 => "04_kills_and_smoke_amber_sunset.png",
+                    _ => "05_rts_150m_combat_vfx_cool_clear_day.png"
+                };
+                SaveScreenshot($"{_combatVfxCaptureDir}/{filename}");
+                _combatVfxStep++;
+                if (_combatVfxStep < 6)
+                {
+                    SetupCombatVfxCaptureStep(_combatVfxStep);
+                }
+                else
+                {
+                    _isCapturingCombatVfx = false;
+                    GD.Print($"COMBAT_VFX_CAPTURES_OK 6 frames saved to {_combatVfxCaptureDir}");
+                    GetTree().Quit(0);
+                }
+            }
+            return;
+        }
 
         if (!_runBenchmark && !_isCapturing && string.IsNullOrEmpty(_singleScreenshotPath) && _fpsLabel is not null)
         {
@@ -835,7 +1137,7 @@ void fragment() {
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (_isCapturing || !string.IsNullOrEmpty(_singleScreenshotPath) || _runBenchmark)
+        if (_isCapturing || _isCapturingCombatVfx || !string.IsNullOrEmpty(_singleScreenshotPath) || _runBenchmark)
             return;
         if (@event is not InputEventKey keyEvent || !keyEvent.Pressed || keyEvent.Echo)
             return;
@@ -870,6 +1172,16 @@ void fragment() {
                 break;
             case Key.Key6:
                 SelectPreset(5);
+                break;
+            case Key.Key7:
+                SelectPreset(6);
+                break;
+            case Key.Key8:
+                SelectPreset(7);
+                break;
+            case Key.V:
+                if (_presetIndex == 7) TriggerKillsAndSmokeSalvo();
+                else TriggerCaliberSalvo();
                 break;
         }
     }
@@ -933,7 +1245,7 @@ void fragment() {
 
         Label hint = new()
         {
-            Text = "[1-6 / C] Camera Preset  |  [E] Cycle Weather  |  [F] Toggle Wreck Fire/Smoke",
+            Text = "[1-8 / C] Camera Preset (7-8 Combat VFX)  |  [E] Cycle Weather  |  [F] Wreck FX  |  [V] Fire Salvo",
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
         hint.AddThemeFontSizeOverride("font_size", 11);

@@ -9,8 +9,15 @@ internal static class ParticleEffects
 {
     internal const float VisibilityHalfExtent = 25f;
 
-    // Approximate world-space sun direction matching the daylight environment profile.
+    // Active sun lighting synced from EnvironmentProfile (defaults match cool_clear_day).
     private static readonly Vector3 DefaultSunDir = new Vector3(0.46f, 0.74f, 0.49f).Normalized();
+    private static Vector3 _activeSunDir = DefaultSunDir;
+    private static Vector3 _activeSunColor = new(1.06f, 1.00f, 0.91f);
+    private static Vector3 _activeShadowColor = new(0.28f, 0.32f, 0.39f);
+
+    internal static Vector3 ActiveSunDir => _activeSunDir;
+    internal static Vector3 ActiveSunColorLinear => _activeSunColor;
+    internal static Vector3 ActiveShadowColorLinear => _activeShadowColor;
 
     internal readonly struct CraterDecalTextures(Texture2D albedo, Texture2D normal, Texture2D orm)
     {
@@ -44,6 +51,7 @@ internal static class ParticleEffects
     private static ParticleProcessMaterial? _wreckCookOffSmokeProcess;
     private static ParticleProcessMaterial? _wreckLightSmokeProcess;
     private static ParticleProcessMaterial? _rocketBackblastProcess;
+    private static ParticleProcessMaterial? _rpgBackblastProcess;
     private static ParticleProcessMaterial? _rocketLaunchGroundBankProcess;
     private static ParticleProcessMaterial? _rocketContrailProcess;
     private static ParticleProcessMaterial? _rpgContrailProcess;
@@ -113,6 +121,70 @@ void fragment() {
         return mat;
     }
 
+    // Harmonizes shared unshaded smoke, dust, and ejecta particle shaders with the active EnvironmentProfile.
+    // Called only on profile load or weather switch (zero per-frame overhead).
+    internal static void ApplyEnvironment(EnvironmentProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+
+        Basis sunBasis = Basis.FromEuler(new Vector3(
+            Mathf.DegToRad(profile.Sun.Pitch),
+            Mathf.DegToRad(profile.Sun.Yaw),
+            0f));
+        Vector3 sunDir = sunBasis.Z.Normalized();
+        if (sunDir.Y < 0.14f)
+        {
+            sunDir = new Vector3(sunDir.X, 0.32f, sunDir.Z).Normalized();
+        }
+        _activeSunDir = sunDir;
+
+        Color sunSrgb = EnvironmentProfile.TryParseHexColor(profile.Sun.ColorHex, out Color parsedSun)
+            ? parsedSun
+            : new Color(1.0f, 0.96f, 0.89f);
+        Color ambientSrgb = EnvironmentProfile.TryParseHexColor(profile.Ambient.ColorHex, out Color parsedAmbient)
+            ? parsedAmbient
+            : new Color(0.55f, 0.62f, 0.72f);
+        Color skySrgb = EnvironmentProfile.TryParseHexColor(profile.Sky.SkyHorizonColorHex, out Color parsedSky)
+            ? parsedSky
+            : new Color(0.62f, 0.69f, 0.76f);
+
+        Color sunLin = sunSrgb.SrgbToLinear();
+        Color ambientLin = ambientSrgb.SrgbToLinear();
+        Color skyLin = skySrgb.SrgbToLinear();
+
+        float sunEnergy = Math.Clamp(profile.Sun.Energy, 0.08f, 1.55f);
+        float keyScale = Math.Clamp(0.24f + sunEnergy * 0.76f, 0.22f, 1.25f);
+        _activeSunColor = new Vector3(
+            Math.Clamp(sunLin.R * keyScale * 1.12f, 0.12f, 1.38f),
+            Math.Clamp(sunLin.G * keyScale * 1.10f, 0.13f, 1.32f),
+            Math.Clamp(sunLin.B * keyScale * 1.08f, 0.14f, 1.28f));
+
+        float ambEnergy = Math.Clamp(profile.Ambient.Energy, 0.12f, 1.20f);
+        float shadowScale = Math.Clamp(0.26f + ambEnergy * 0.56f, 0.12f, 0.86f);
+        Color shadowMix = ambientLin.Lerp(skyLin, 0.34f);
+        _activeShadowColor = new Vector3(
+            Math.Clamp(shadowMix.R * shadowScale, 0.05f, 0.52f),
+            Math.Clamp(shadowMix.G * shadowScale, 0.06f, 0.54f),
+            Math.Clamp(shadowMix.B * shadowScale, 0.08f, 0.58f));
+
+        if (_litCloudDrawPass?.Material is ShaderMaterial litCloudMat)
+        {
+            ApplyEnvironmentToLitSmokeMaterial(litCloudMat);
+        }
+        if (_ejectaJetDrawPass?.Material is ShaderMaterial ejectaMat)
+        {
+            ejectaMat.SetShaderParameter("sun_dir", _activeSunDir);
+        }
+    }
+
+    internal static void ApplyEnvironmentToLitSmokeMaterial(ShaderMaterial? mat)
+    {
+        if (mat is null) return;
+        mat.SetShaderParameter("sun_dir", _activeSunDir);
+        mat.SetShaderParameter("sun_color", _activeSunColor);
+        mat.SetShaderParameter("shadow_color", _activeShadowColor);
+    }
+
     // Shared sun-lit volumetric billboard material with soft depth-fade for standalone pooled smoke quads.
     internal static ShaderMaterial CreateLitSmokeQuadMaterial(Color baseTint, float maxAlpha = 0.80f)
     {
@@ -125,8 +197,8 @@ uniform sampler2D puff_atlas : filter_linear_mipmap;
 uniform sampler2D depth_tex : hint_depth_texture, filter_linear_mipmap;
 uniform vec3 sun_dir = vec3(0.46, 0.74, 0.49);
 uniform vec3 sun_color = vec3(1.06, 1.00, 0.91);
-uniform vec3 shadow_color = vec3(0.30, 0.34, 0.41);
-uniform vec4 tint = vec4(0.82, 0.80, 0.76, 0.72);
+uniform vec3 shadow_color = vec3(0.28, 0.32, 0.39);
+uniform vec4 tint = vec4(0.36, 0.34, 0.31, 0.72);
 varying float v_tile;
 void vertex() {
     mat4 mat_world = mat4(
@@ -175,7 +247,7 @@ void fragment() {
         };
         ShaderMaterial mat = new() { Shader = shader };
         mat.SetShaderParameter("puff_atlas", SculptedPuffAtlas);
-        mat.SetShaderParameter("sun_dir", DefaultSunDir);
+        ApplyEnvironmentToLitSmokeMaterial(mat);
         mat.SetShaderParameter("tint", new Color(baseTint.R, baseTint.G, baseTint.B, maxAlpha));
         return mat;
     }
@@ -205,13 +277,13 @@ void fragment() {
             TurbulenceNoiseScale = 3.2f,
             TurbulenceInfluenceMin = 0.06f,
             TurbulenceInfluenceMax = 0.16f,
-            ScaleMin = 2.6f,
-            ScaleMax = 5.6f,
-            ScaleCurve = Grow(0.28f),
+            ScaleMin = 2.8f,
+            ScaleMax = 5.8f,
+            ScaleCurve = CreatePlumeScaleCurve(),
             ColorInitialRamp = CreateDustVariationRamp(),
-            ColorRamp = Fade(new Color(0.66f, 0.59f, 0.47f, 0.72f)),
+            ColorRamp = Fade(new Color(0.66f, 0.59f, 0.47f, 0.86f)),
             EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Box,
-            EmissionBoxExtents = new Vector3(1.1f, 0.08f, 0.6f),
+            EmissionBoxExtents = new Vector3(1.4f, 0.10f, 0.8f),
         },
         DrawPass);
 
@@ -442,7 +514,7 @@ void fragment() {
     internal static GpuParticles3D CreateRocketBackblast() => CreateEmitter(
         "RocketBackblast",
         oneShot: true,
-        amount: 64,
+        amount: 48,
         lifetime: 8.5f,
         explosiveness: 0.92f,
         _rocketBackblastProcess ??= new ParticleProcessMaterial
@@ -473,6 +545,42 @@ void fragment() {
         },
         LitCloudDrawPass,
         visibilityHalfExtent: 75f);
+
+    // Compact, directional RPG-7V shoulder-fired venturi backblast cone (distinct from BM-21 Grad barrage).
+    internal static GpuParticles3D CreateRpgBackblastParticles() => CreateEmitter(
+        "RpgBackblast",
+        oneShot: true,
+        amount: 22,
+        lifetime: 2.6f,
+        explosiveness: 0.96f,
+        _rpgBackblastProcess ??= new ParticleProcessMaterial
+        {
+            Direction = new Vector3(0f, 0.08f, -1f),
+            Spread = 19f,
+            InitialVelocityMin = 7.5f,
+            InitialVelocityMax = 18.5f,
+            DampingMin = 5.4f,
+            DampingMax = 8.8f,
+            Gravity = new Vector3(0.24f, 0.52f, 0.14f),
+            AngleMin = -180f,
+            AngleMax = 180f,
+            AngularVelocityMin = -28f,
+            AngularVelocityMax = 28f,
+            TurbulenceEnabled = true,
+            TurbulenceNoiseStrength = 1.15f,
+            TurbulenceNoiseScale = 3.2f,
+            TurbulenceInfluenceMin = 0.06f,
+            TurbulenceInfluenceMax = 0.18f,
+            ScaleMin = 0.85f,
+            ScaleMax = 2.45f,
+            ScaleCurve = Grow(0.20f),
+            ColorInitialRamp = CreateDustVariationRamp(),
+            ColorRamp = CreateBackblastRamp(),
+            EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Sphere,
+            EmissionSphereRadius = 0.22f,
+        },
+        LitCloudDrawPass,
+        visibilityHalfExtent: 35f);
 
     // Dense ground-deflected dust & propellant bank blooming radially where the downward exhaust hits the dirt.
     internal static GpuParticles3D CreateRocketLaunchGroundBankParticles() => CreateEmitter(
@@ -518,7 +626,7 @@ void fragment() {
     internal static GpuParticles3D CreateRocketContrail() => CreateEmitter(
         "RocketContrail",
         oneShot: false,
-        amount: 420,
+        amount: 280,
         lifetime: 13.5f,
         explosiveness: 0.0f,
         _rocketContrailProcess ??= new ParticleProcessMaterial
@@ -555,7 +663,7 @@ void fragment() {
     internal static GpuParticles3D CreateRpgContrail() => CreateEmitter(
         "RpgContrail",
         oneShot: false,
-        amount: 320,
+        amount: 210,
         lifetime: 3.8f,
         explosiveness: 0.0f,
         _rpgContrailProcess ??= new ParticleProcessMaterial
@@ -611,12 +719,12 @@ void fragment() {
             TurbulenceNoiseScale = 3.4f,
             TurbulenceInfluenceMin = 0.06f,
             TurbulenceInfluenceMax = 0.20f,
-            ScaleMin = 1.45f,
-            ScaleMax = 3.10f,
-            ScaleCurve = Grow(0.32f),
+            ScaleMin = 1.95f,
+            ScaleMax = 4.10f,
+            ScaleCurve = CreatePlumeScaleCurve(),
             ColorRamp = CreateHeatSmokeRamp(),
             EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Sphere,
-            EmissionSphereRadius = 0.42f,
+            EmissionSphereRadius = 0.48f,
         },
         LitCloudDrawPass,
         visibilityHalfExtent: 45f);
@@ -625,25 +733,25 @@ void fragment() {
     internal static GpuParticles3D CreateHeatImpactSparks() => CreateEmitter(
         "HeatImpactSparks",
         oneShot: true,
-        amount: 46,
-        lifetime: 0.62f,
+        amount: 40,
+        lifetime: 0.56f,
         explosiveness: 0.98f,
         _heatImpactSparksProcess ??= new ParticleProcessMaterial
         {
             ParticleFlagAlignY = true,
-            Direction = new Vector3(0f, 0.28f, -1f),
-            Spread = 58f,
-            InitialVelocityMin = 16f,
-            InitialVelocityMax = 44f,
-            DampingMin = 0.65f,
-            DampingMax = 1.65f,
+            Direction = new Vector3(0f, 0.24f, -1f),
+            Spread = 38f,
+            InitialVelocityMin = 14f,
+            InitialVelocityMax = 36f,
+            DampingMin = 0.85f,
+            DampingMax = 1.95f,
             Gravity = new Vector3(0f, -24f, 0f),
-            ScaleMin = 0.55f,
-            ScaleMax = 1.30f,
-            ScaleCurve = Shrink(0.18f),
+            ScaleMin = 0.34f,
+            ScaleMax = 0.78f,
+            ScaleCurve = Shrink(0.16f),
             ColorRamp = CreateSparksRamp(),
             EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Sphere,
-            EmissionSphereRadius = 0.28f,
+            EmissionSphereRadius = 0.24f,
         },
         AdditiveSparkDrawPass,
         visibilityHalfExtent: 55f);
@@ -695,9 +803,9 @@ void fragment() {
             DampingMin = 0.5f,
             DampingMax = 1.4f,
             Gravity = new Vector3(0f, -24f, 0f),
-            ScaleMin = 0.55f,
-            ScaleMax = 1.25f,
-            ScaleCurve = Shrink(0.22f),
+            ScaleMin = 0.38f,
+            ScaleMax = 0.85f,
+            ScaleCurve = Shrink(0.20f),
             ColorRamp = CreateSparksRamp(),
             EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Sphere,
             EmissionSphereRadius = 0.5f,
@@ -705,30 +813,30 @@ void fragment() {
         AdditiveSparkDrawPass,
         visibilityHalfExtent: 60f);
 
-    // Parabolic asymmetric dark soil, turf, and dust fountain streaks erupting in a jagged crown and raining down.
+    // Cohesive vertical dark soil, turf, and dust fountain streaks erupting upward in a ragged geyser cone.
     internal static GpuParticles3D CreateArtilleryEjectaJetsParticles() => CreateEmitter(
         "ArtilleryEjectaJets",
         oneShot: true,
-        amount: 26,
-        lifetime: 1.45f,
+        amount: 22,
+        lifetime: 1.35f,
         explosiveness: 0.96f,
         _artilleryEjectaJetsProcess ??= new ParticleProcessMaterial
         {
             ParticleFlagAlignY = true,
             Direction = new Vector3(0f, 1f, 0f),
-            Spread = 44f,
-            InitialVelocityMin = 14f,
-            InitialVelocityMax = 36f,
-            DampingMin = 0.65f,
-            DampingMax = 1.85f,
-            Gravity = new Vector3(0f, -27f, 0f),
-            ScaleMin = 0.75f,
-            ScaleMax = 1.65f,
+            Spread = 20f,
+            InitialVelocityMin = 13f,
+            InitialVelocityMax = 29f,
+            DampingMin = 0.95f,
+            DampingMax = 2.15f,
+            Gravity = new Vector3(0f, -26f, 0f),
+            ScaleMin = 0.78f,
+            ScaleMax = 1.55f,
             ScaleCurve = CreateEjectaJetScaleCurve(),
             ColorInitialRamp = CreateClodVariationRamp(),
             ColorRamp = CreateEjectaJetRamp(),
             EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Sphere,
-            EmissionSphereRadius = 0.95f,
+            EmissionSphereRadius = 0.85f,
         },
         EjectaJetDrawPass,
         visibilityHalfExtent: 65f);
@@ -737,7 +845,7 @@ void fragment() {
     internal static GpuParticles3D CreateArtilleryDebrisParticles() => CreateEmitter(
         "ArtilleryDebris",
         oneShot: true,
-        amount: 115,
+        amount: 84,
         lifetime: 2.65f,
         explosiveness: 0.95f,
         _artilleryDebrisProcess ??= new ParticleProcessMaterial
@@ -768,7 +876,7 @@ void fragment() {
     internal static GpuParticles3D CreateArtilleryGroundDustRingParticles() => CreateEmitter(
         "ArtilleryGroundDustRing",
         oneShot: true,
-        amount: 54,
+        amount: 40,
         lifetime: 4.2f,
         explosiveness: 0.95f,
         _artilleryGroundDustRingProcess ??= new ParticleProcessMaterial
@@ -794,7 +902,7 @@ void fragment() {
             ScaleMax = 9.5f,
             ScaleCurve = Grow(0.20f),
             ColorInitialRamp = CreateDustVariationRamp(),
-            ColorRamp = Fade(new Color(0.62f, 0.56f, 0.45f, 0.66f)),
+            ColorRamp = Fade(new Color(0.24f, 0.20f, 0.14f, 0.66f)),
             EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Ring,
             EmissionRingRadius = 2.4f,
             EmissionRingInnerRadius = 1.2f,
@@ -808,7 +916,7 @@ void fragment() {
     internal static GpuParticles3D CreateArtilleryDirtPlumeParticles() => CreateEmitter(
         "ArtilleryDirtPlume",
         oneShot: true,
-        amount: 96,
+        amount: 68,
         lifetime: 9.5f,
         explosiveness: 0.92f,
         _artilleryDirtPlumeProcess ??= new ParticleProcessMaterial
@@ -840,29 +948,29 @@ void fragment() {
         LitCloudDrawPass,
         visibilityHalfExtent: 110f);
 
-    // Crisp velocity-stretched hot sparks for direct-fire armor hits and ricochets.
+    // Crisp velocity-stretched hot sparks for direct-fire armor hits and ricochets (-Z aligned for LookAt orientation).
     internal static GpuParticles3D CreateImpactSparksParticles() => CreateEmitter(
         "ImpactSparks",
         oneShot: true,
         amount: 24,
-        lifetime: 0.44f,
+        lifetime: 0.40f,
         explosiveness: 0.96f,
         _impactSparksProcess ??= new ParticleProcessMaterial
         {
             ParticleFlagAlignY = true,
-            Direction = new Vector3(0f, 0.7f, -0.7f),
-            Spread = 52f,
+            Direction = new Vector3(0f, 0.24f, -1f),
+            Spread = 34f,
             InitialVelocityMin = 8f,
-            InitialVelocityMax = 24f,
+            InitialVelocityMax = 22f,
             DampingMin = 1.2f,
-            DampingMax = 2.5f,
+            DampingMax = 2.6f,
             Gravity = new Vector3(0f, -20f, 0f),
-            ScaleMin = 0.42f,
-            ScaleMax = 0.92f,
-            ScaleCurve = Shrink(0.20f),
+            ScaleMin = 0.32f,
+            ScaleMax = 0.68f,
+            ScaleCurve = Shrink(0.18f),
             ColorRamp = CreateSparksRamp(),
             EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Sphere,
-            EmissionSphereRadius = 0.22f,
+            EmissionSphereRadius = 0.18f,
         },
         AdditiveSparkDrawPass,
         visibilityHalfExtent: 25f);
@@ -1032,11 +1140,11 @@ void fragment() {
         (1.00f, new Color(0.84f, 0.86f, 0.87f, 0.00f)));
 
     private static GradientTexture1D CreateAirburstFlakRamp() => MakeGradient(
-        (0.00f, new Color(0.88f, 0.82f, 0.74f, 0.88f)),
-        (0.14f, new Color(0.32f, 0.30f, 0.29f, 0.84f)),
-        (0.52f, new Color(0.24f, 0.24f, 0.25f, 0.62f)),
-        (0.82f, new Color(0.30f, 0.31f, 0.32f, 0.26f)),
-        (1.00f, new Color(0.36f, 0.37f, 0.38f, 0.00f)));
+        (0.00f, new Color(0.62f, 0.46f, 0.28f, 0.88f)),
+        (0.12f, new Color(0.030f, 0.029f, 0.029f, 0.86f)),
+        (0.52f, new Color(0.048f, 0.048f, 0.050f, 0.60f)),
+        (0.82f, new Color(0.078f, 0.080f, 0.084f, 0.24f)),
+        (1.00f, new Color(0.105f, 0.108f, 0.112f, 0.00f)));
 
     private static GpuParticles3D CreateEmitter(
         string name,
@@ -1078,7 +1186,7 @@ void fragment() {
             VertexColorIsSrgb = true,
             AlbedoTexture = CloudPuff,
             ProximityFadeEnabled = true,
-            ProximityFadeDistance = 1.8f,
+            ProximityFadeDistance = 0.55f,
         };
         return new QuadMesh { Size = Vector2.One, Material = material };
     }
@@ -1173,11 +1281,11 @@ void fragment() {
     float erode_cut = v_age * 0.58;
     float eroded = smoothstep(erode_cut, erode_cut + 0.42, density);
 
-    // Subsurface internal blast fire glow inside dense soot folds during first ~0.35s of detonation
-    float warmth = max(0.0, v_color.r - max(v_color.g, v_color.b) * 1.18);
-    float fire_fade = 1.0 - smoothstep(0.0, 0.16, v_age);
-    float crevice_glow = smoothstep(0.24, 0.82, tex.b) * warmth * fire_fade;
-    vec3 internal_fire = vec3(3.1, 0.92, 0.16) * crevice_glow * 1.85;
+    // Brief internal detonation flash inside dense soot folds only during initial ~0.18s ignition
+    float warmth = max(0.0, v_color.r - max(v_color.g, v_color.b) * 1.24);
+    float fire_fade = 1.0 - smoothstep(0.0, 0.042, v_age);
+    float crevice_glow = smoothstep(0.30, 0.84, tex.b) * warmth * fire_fade;
+    vec3 internal_fire = vec3(2.8, 0.82, 0.14) * crevice_glow * 0.95;
 
     ALBEDO = v_color.rgb * lit + internal_fire;
     ALPHA = clamp(eroded * v_color.a * soft_fade, 0.0, 0.92);
@@ -1186,7 +1294,7 @@ void fragment() {
         };
         ShaderMaterial material = new() { Shader = shader };
         material.SetShaderParameter("puff_atlas", SculptedPuffAtlas);
-        material.SetShaderParameter("sun_dir", DefaultSunDir);
+        ApplyEnvironmentToLitSmokeMaterial(material);
         return new QuadMesh { Size = Vector2.One, Material = material };
     }
 
@@ -1400,8 +1508,8 @@ void fragment() {
         };
         ShaderMaterial material = new() { Shader = shader };
         material.SetShaderParameter("puff_atlas", SculptedPuffAtlas);
-        material.SetShaderParameter("sun_dir", DefaultSunDir);
-        return new QuadMesh { Size = new Vector2(0.85f, 5.2f), Material = material };
+        material.SetShaderParameter("sun_dir", _activeSunDir);
+        return new QuadMesh { Size = new Vector2(1.15f, 3.15f), Material = material };
     }
 
     private static QuadMesh CreateAdditiveSparkDrawPass()
@@ -1446,7 +1554,7 @@ void fragment() {
 """
         };
         ShaderMaterial material = new() { Shader = shader };
-        return new QuadMesh { Size = new Vector2(0.18f, 1.65f), Material = material };
+        return new QuadMesh { Size = new Vector2(0.085f, 1.05f), Material = material };
     }
 
     private static Texture2D CreateSoftDot()
@@ -2037,13 +2145,13 @@ void fragment() {
     {
         Gradient gradient = new()
         {
-            Offsets = [0f, 0.22f, 0.68f, 1f],
+            Offsets = [0f, 0.24f, 0.68f, 1f],
             Colors =
             [
-                new Color(3.8f, 3.0f, 1.4f, 1.0f),
-                new Color(2.5f, 1.0f, 0.18f, 0.85f),
-                new Color(1.2f, 0.30f, 0.04f, 0.42f),
-                new Color(0.35f, 0.06f, 0.01f, 0f),
+                new Color(3.2f, 2.15f, 0.72f, 0.96f),
+                new Color(2.2f, 0.78f, 0.12f, 0.82f),
+                new Color(1.05f, 0.24f, 0.03f, 0.38f),
+                new Color(0.30f, 0.05f, 0.01f, 0f),
             ],
         };
         return new GradientTexture1D { Gradient = gradient };
@@ -2064,23 +2172,25 @@ void fragment() {
         return new GradientTexture1D { Gradient = gradient };
     }
 
+    // Linear-space propellant backblast ramp (hot orange flash -> pale warm grey exhaust/dust cloud).
     private static GradientTexture1D CreateBackblastRamp()
     {
         Gradient gradient = new()
         {
-            Offsets = [0f, 0.05f, 0.22f, 0.62f, 1f],
+            Offsets = [0f, 0.06f, 0.24f, 0.64f, 1f],
             Colors =
             [
-                new Color(1.0f, 0.74f, 0.42f, 0.88f),
-                new Color(0.86f, 0.83f, 0.77f, 0.82f),
-                new Color(0.76f, 0.74f, 0.69f, 0.66f),
-                new Color(0.68f, 0.67f, 0.63f, 0.30f),
-                new Color(0.64f, 0.63f, 0.61f, 0f),
+                new Color(1.05f, 0.52f, 0.16f, 0.88f),
+                new Color(0.38f, 0.35f, 0.30f, 0.82f),
+                new Color(0.32f, 0.30f, 0.27f, 0.64f),
+                new Color(0.28f, 0.27f, 0.25f, 0.28f),
+                new Color(0.25f, 0.25f, 0.24f, 0f),
             ],
         };
         return new GradientTexture1D { Gradient = gradient };
     }
 
+    // Linear-space ground-deflected dust bank under rocket backblast.
     private static GradientTexture1D CreateLaunchGroundBankRamp()
     {
         Gradient gradient = new()
@@ -2088,10 +2198,10 @@ void fragment() {
             Offsets = [0f, 0.14f, 0.56f, 1f],
             Colors =
             [
-                new Color(0.72f, 0.66f, 0.56f, 0.78f),
-                new Color(0.70f, 0.66f, 0.58f, 0.68f),
-                new Color(0.66f, 0.64f, 0.59f, 0.34f),
-                new Color(0.62f, 0.61f, 0.58f, 0f),
+                new Color(0.30f, 0.25f, 0.18f, 0.78f),
+                new Color(0.28f, 0.24f, 0.18f, 0.66f),
+                new Color(0.25f, 0.23f, 0.19f, 0.32f),
+                new Color(0.23f, 0.22f, 0.20f, 0f),
             ],
         };
         return new GradientTexture1D { Gradient = gradient };
@@ -2104,12 +2214,12 @@ void fragment() {
             Offsets = [0f, 0.04f, 0.24f, 0.62f, 0.88f, 1f],
             Colors =
             [
-                new Color(0.98f, 0.93f, 0.84f, 0.88f),
-                new Color(0.92f, 0.91f, 0.89f, 0.80f),
-                new Color(0.86f, 0.86f, 0.85f, 0.54f),
-                new Color(0.80f, 0.81f, 0.82f, 0.24f),
-                new Color(0.76f, 0.78f, 0.80f, 0.08f),
-                new Color(0.74f, 0.76f, 0.78f, 0f),
+                new Color(0.92f, 0.84f, 0.68f, 0.88f),
+                new Color(0.76f, 0.75f, 0.72f, 0.78f),
+                new Color(0.64f, 0.64f, 0.63f, 0.52f),
+                new Color(0.56f, 0.57f, 0.58f, 0.22f),
+                new Color(0.50f, 0.52f, 0.54f, 0.08f),
+                new Color(0.48f, 0.50f, 0.52f, 0f),
             ],
         };
         return new GradientTexture1D { Gradient = gradient };
@@ -2122,48 +2232,48 @@ void fragment() {
             Offsets = [0f, 0.06f, 0.28f, 0.66f, 1f],
             Colors =
             [
-                new Color(0.98f, 0.94f, 0.86f, 0.78f),
-                new Color(0.90f, 0.89f, 0.87f, 0.64f),
-                new Color(0.83f, 0.83f, 0.82f, 0.38f),
-                new Color(0.77f, 0.78f, 0.79f, 0.15f),
-                new Color(0.74f, 0.76f, 0.77f, 0f),
+                new Color(0.90f, 0.80f, 0.64f, 0.78f),
+                new Color(0.68f, 0.67f, 0.65f, 0.62f),
+                new Color(0.56f, 0.56f, 0.55f, 0.36f),
+                new Color(0.48f, 0.49f, 0.50f, 0.14f),
+                new Color(0.45f, 0.47f, 0.48f, 0f),
             ],
         };
         return new GradientTexture1D { Gradient = gradient };
     }
 
-    // Brief hot flash edge -> dense charcoal-black RDX soot -> dark gray battlefield smoke.
+    // Linear-space A-IX-1 RDX HEAT detonation: crisp incandescent ignition rim -> neutral charcoal-black soot puff.
     private static GradientTexture1D CreateHeatSmokeRamp()
     {
         Gradient gradient = new()
         {
-            Offsets = [0f, 0.05f, 0.22f, 0.62f, 1f],
+            Offsets = [0f, 0.025f, 0.24f, 0.64f, 1f],
             Colors =
             [
-                new Color(0.65f, 0.32f, 0.12f, 0.92f),
-                new Color(0.11f, 0.10f, 0.10f, 0.92f),
-                new Color(0.16f, 0.15f, 0.15f, 0.80f),
-                new Color(0.28f, 0.27f, 0.26f, 0.40f),
-                new Color(0.36f, 0.35f, 0.34f, 0f),
+                new Color(0.42f, 0.16f, 0.04f, 0.92f),
+                new Color(0.018f, 0.018f, 0.019f, 0.94f),
+                new Color(0.034f, 0.034f, 0.036f, 0.80f),
+                new Color(0.065f, 0.066f, 0.068f, 0.34f),
+                new Color(0.095f, 0.096f, 0.100f, 0f),
             ],
         };
         return new GradientTexture1D { Gradient = gradient };
     }
 
-    // Four-phase daytime 122mm HE plume: molten inner flash -> deep charcoal soot -> sunlit earth column -> battlefield haze.
+    // Linear-space 122mm HE / heavy earth plume: tight ignition core -> dark scorched ash-earth -> settling dust column.
     private static GradientTexture1D CreateArtilleryPlumeRamp()
     {
         Gradient gradient = new()
         {
-            Offsets = [0f, 0.045f, 0.18f, 0.48f, 0.80f, 1f],
+            Offsets = [0f, 0.022f, 0.18f, 0.48f, 0.82f, 1f],
             Colors =
             [
-                new Color(0.70f, 0.34f, 0.14f, 0.95f),
-                new Color(0.17f, 0.14f, 0.12f, 0.93f),
-                new Color(0.20f, 0.17f, 0.15f, 0.86f),
-                new Color(0.32f, 0.29f, 0.25f, 0.58f),
-                new Color(0.44f, 0.42f, 0.38f, 0.22f),
-                new Color(0.49f, 0.47f, 0.44f, 0f),
+                new Color(0.45f, 0.18f, 0.04f, 0.94f),
+                new Color(0.026f, 0.024f, 0.022f, 0.94f),
+                new Color(0.048f, 0.044f, 0.039f, 0.84f),
+                new Color(0.088f, 0.082f, 0.074f, 0.50f),
+                new Color(0.130f, 0.125f, 0.118f, 0.18f),
+                new Color(0.165f, 0.162f, 0.156f, 0f),
             ],
         };
         return new GradientTexture1D { Gradient = gradient };

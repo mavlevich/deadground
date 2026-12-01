@@ -863,6 +863,7 @@ public partial class Main : Node3D
                 _fogOfWar.SetTerrainWetness(profile.Weather?.Wetness ?? 0f);
             }
             _buildingDestructionView?.SetWetness(profile.Weather?.Wetness ?? 0f);
+            _combatEffects?.ApplyEnvironment(profile);
             _smokeView?.ApplyEnvironment(profile);
         };
 
@@ -1001,6 +1002,10 @@ public partial class Main : Node3D
         _ustyeMapView?.UpdateBuildingLods(_cameraRig.Size);
         _combatEffects = new CombatEffects(_map, _scenarioGeometry);
         _combatEffects.OnBlastImpulse = _cameraRig.AddBlastShake;
+        if (_environmentView?.ActiveProfile is not null)
+        {
+            _combatEffects.ApplyEnvironment(_environmentView.ActiveProfile);
+        }
         AddChild(_combatEffects);
         bool enableAudio = !_smokeTest && !string.Equals(DisplayServer.GetName(), "headless", StringComparison.OrdinalIgnoreCase);
         _helicopterAudio = new HelicopterAudioController(this, enabled: enableAudio);
@@ -5844,6 +5849,10 @@ public partial class Main : Node3D
         _combatEffects?.QueueFree();
         _combatEffects = new CombatEffects(_map, _scenarioGeometry);
         _combatEffects.OnBlastImpulse = _cameraRig.AddBlastShake;
+        if (_environmentView?.ActiveProfile is not null)
+        {
+            _combatEffects.ApplyEnvironment(_environmentView.ActiveProfile);
+        }
         AddChild(_combatEffects);
 
         _smokeView?.Clear();
@@ -6103,6 +6112,10 @@ public partial class Main : Node3D
         _combatEffects?.QueueFree();
         _combatEffects = new CombatEffects(_map, _scenarioGeometry);
         _combatEffects.OnBlastImpulse = _cameraRig.AddBlastShake;
+        if (_environmentView?.ActiveProfile is not null)
+        {
+            _combatEffects.ApplyEnvironment(_environmentView.ActiveProfile);
+        }
         AddChild(_combatEffects);
 
         _smokeView?.Clear();

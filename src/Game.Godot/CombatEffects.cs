@@ -24,6 +24,7 @@ internal partial class CombatEffects : Node3D
     public const int MaxBlastDust = 6;
     public const int MaxBarrelSmoke = 6;
     public const int MaxRocketBackblasts = 16;
+    public const int MaxRpgBackblasts = 8;
     public const int MaxArtilleryBursts = 16;
     public const int MaxImpactSparkBursts = 8;
     public const int MaxHeatImpacts = 12;
@@ -58,11 +59,18 @@ internal partial class CombatEffects : Node3D
     // Shot particles are skipped for events older than this; younger ones are fast-forwarded.
     public const float GunParticlesMaxEventAge = 0.2f;
 
+    private static readonly StringName TracerTintParam = "tracer_tint";
+    private static readonly Vector3 CannonTracerTint = new(1.08f, 0.98f, 0.84f);
+    private static readonly Vector3 MgTracerTint = new(1.06f, 0.80f, 0.46f);
+    private static readonly Vector3 SovietRifleTracerTint = new(0.66f, 1.06f, 0.50f);
+    private static readonly Vector3 NatoRifleTracerTint = new(1.12f, 0.56f, 0.34f);
+
     private readonly HeightMap _map;
     private readonly StaticGeometry? _geometry;
     private readonly GpuParticles3D[] _blastDust = new GpuParticles3D[MaxBlastDust];
     private readonly GpuParticles3D[] _barrelSmoke = new GpuParticles3D[MaxBarrelSmoke];
     private readonly GpuParticles3D[] _rocketBackblasts = new GpuParticles3D[MaxRocketBackblasts];
+    private readonly GpuParticles3D[] _rpgBackblasts = new GpuParticles3D[MaxRpgBackblasts];
     private readonly GpuParticles3D[] _rocketLaunchGroundBanks = new GpuParticles3D[MaxRocketBackblasts];
     private readonly GpuParticles3D[] _artilleryFireballs = new GpuParticles3D[MaxArtilleryBursts];
     private readonly GpuParticles3D[] _artillerySparks = new GpuParticles3D[MaxArtilleryBursts];
@@ -76,9 +84,12 @@ internal partial class CombatEffects : Node3D
     private readonly GpuParticles3D[] _airburstSmokePuffs = new GpuParticles3D[MaxAirbursts];
     private readonly GpuParticles3D[] _airburstShrapnelSparks = new GpuParticles3D[MaxAirbursts];
     private readonly TimedLight[] _flashLights = new TimedLight[MaxFlashLights];
+    private ShaderMaterial? _smokePuffMaterial;
+    private ShaderMaterial? _artilleryPlumeMaterial;
     private int _nextBlastDust;
     private int _nextBarrelSmoke;
     private int _nextRocketBackblast;
+    private int _nextRpgBackblast;
     private int _nextArtilleryBurst;
     private int _nextImpactSparkBurst;
     private int _nextHeatImpact;
@@ -88,6 +99,9 @@ internal partial class CombatEffects : Node3D
 
     internal GpuParticles3D[] BlastDust => _blastDust;
     internal GpuParticles3D[] BarrelSmoke => _barrelSmoke;
+    internal GpuParticles3D[] RpgBackblasts => _rpgBackblasts;
+    internal GpuParticles3D[] ImpactSparkBursts => _impactSparkBursts;
+    internal GpuParticles3D[] HeatImpactSmokes => _heatImpactSmokes;
     private readonly uint[] _recentEventIds = new uint[EventHistorySize];
     private int _recentEventIndex;
 
@@ -376,6 +390,11 @@ internal partial class CombatEffects : Node3D
             _rocketLaunchGroundBanks[i] = ParticleEffects.CreateRocketLaunchGroundBankParticles();
             AddChild(_rocketLaunchGroundBanks[i]);
         }
+        for (int i = 0; i < MaxRpgBackblasts; i++)
+        {
+            _rpgBackblasts[i] = ParticleEffects.CreateRpgBackblastParticles();
+            AddChild(_rpgBackblasts[i]);
+        }
         for (int i = 0; i < MaxArtilleryBursts; i++)
         {
             _artilleryFireballs[i] = ParticleEffects.CreateArtilleryFireballParticles();
@@ -433,6 +452,14 @@ internal partial class CombatEffects : Node3D
         _audioListener.Position = cameraFocus;
     }
 
+    public void ApplyEnvironment(EnvironmentProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ParticleEffects.ApplyEnvironment(profile);
+        ParticleEffects.ApplyEnvironmentToLitSmokeMaterial(_smokePuffMaterial);
+        ParticleEffects.ApplyEnvironmentToLitSmokeMaterial(_artilleryPlumeMaterial);
+    }
+
     private void InitFlashLights()
     {
         for (int i = 0; i < MaxFlashLights; i++)
@@ -459,6 +486,7 @@ internal partial class CombatEffects : Node3D
             Code = """
 shader_type spatial;
 render_mode unshaded, blend_add, cull_disabled, depth_draw_never, fog_disabled;
+instance uniform vec3 tracer_tint = vec3(1.0, 1.0, 1.0);
 varying vec3 v_local;
 void vertex() {
     v_local = VERTEX;
@@ -469,8 +497,10 @@ void fragment() {
     float along = clamp(0.5 - v_local.z, 0.0, 1.0);
     float tail = pow(along, 0.85);
     float core = pow(radial, 2.6) * pow(along, 0.40);
-    // Natural daylight tracer pyrotechnic glow: crisp warm-white core with pale amber-ochre sheath
-    vec3 col = mix(vec3(1.85, 0.92, 0.34), vec3(3.6, 3.25, 2.25), core);
+    // Natural daylight tracer pyrotechnic glow: crisp warm-white core with caliber/faction sheath tint
+    vec3 sheath = vec3(1.85, 0.92, 0.34) * tracer_tint;
+    vec3 tip = mix(vec3(3.6, 3.25, 2.25), vec3(3.4, 3.4, 2.6) * tracer_tint, 0.32);
+    vec3 col = mix(sheath, tip, core);
     ALBEDO = col;
     ALPHA = radial * tail * 0.88;
 }
@@ -551,8 +581,9 @@ void fragment() {
 
     private void InitSmokePuffs()
     {
-        ShaderMaterial smokeMat = ParticleEffects.CreateLitSmokeQuadMaterial(
-            new Color(0.84f, 0.82f, 0.78f),
+        // Linear-space warm cordite/dust grey for unshaded volumetric puff quads.
+        _smokePuffMaterial = ParticleEffects.CreateLitSmokeQuadMaterial(
+            new Color(0.36f, 0.34f, 0.31f),
             maxAlpha: 0.62f);
         QuadMesh smokeQuad = new() { Size = new Vector2(2.4f, 2.4f) };
         for (int i = 0; i < MaxSmokePuffs; i++)
@@ -560,7 +591,7 @@ void fragment() {
             MeshInstance3D mesh = new()
             {
                 Mesh = smokeQuad,
-                MaterialOverride = smokeMat,
+                MaterialOverride = _smokePuffMaterial,
                 Visible = false,
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
             };
@@ -738,16 +769,17 @@ void fragment() {
 
     private void InitArtilleryPlumes()
     {
-        ShaderMaterial plumeMat = ParticleEffects.CreateLitSmokeQuadMaterial(
-            new Color(0.26f, 0.23f, 0.19f),
-            maxAlpha: 0.78f);
+        // Linear-space dark earth/soot tint for unshaded volumetric artillery plumes.
+        _artilleryPlumeMaterial = ParticleEffects.CreateLitSmokeQuadMaterial(
+            new Color(0.068f, 0.056f, 0.044f),
+            maxAlpha: 0.80f);
         QuadMesh plumeQuad = new() { Size = new Vector2(3.2f, 3.4f) };
         for (int i = 0; i < MaxArtilleryPlumes; i++)
         {
             MeshInstance3D mesh = new()
             {
                 Mesh = plumeQuad,
-                MaterialOverride = plumeMat,
+                MaterialOverride = _artilleryPlumeMaterial,
                 Visible = false,
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
             };
@@ -1493,13 +1525,13 @@ void fragment() {
 
                 if (isRpg)
                 {
-                    Vector3 backblastPos = origin - shotDir * 1.15f;
-                    if (ageSeconds < MuzzleFlashLifetime * 1.6f)
+                    Vector3 backblastPos = origin - shotDir * 1.35f;
+                    if (ageSeconds < MuzzleFlashLifetime * 1.35f)
                     {
-                        // Compact booster pop at muzzle + pronounced rear venturi backblast flame cone
-                        SpawnMuzzleFlash(origin, shotDir, isMachineGun: true, isRifle: true, elapsedOffset: ageSeconds * 0.7f);
-                        SpawnMuzzleFlash(backblastPos, -shotDir, isMachineGun: false, isRifle: false, elapsedOffset: ageSeconds * 0.50f);
-                        SpawnFlashLight(backblastPos, energy: 4.8f, range: 16f, lifetime: 0.12f);
+                        // Tiny booster pop at tube nose + compact directional venturi backblast flare (never swallows the gunner)
+                        SpawnMuzzleFlash(origin, shotDir, isMachineGun: false, isRifle: true, elapsedOffset: ageSeconds * 0.75f);
+                        SpawnMuzzleFlash(backblastPos, -shotDir, isMachineGun: true, isRifle: false, elapsedOffset: ageSeconds * 0.65f);
+                        SpawnFlashLight(backblastPos, energy: 2.2f, range: 10f, lifetime: 0.08f);
                         if (ageSeconds < 0.12f)
                         {
                             OnBlastImpulse?.Invoke(origin, 0.12f);
@@ -1507,11 +1539,10 @@ void fragment() {
                     }
                     if (ageSeconds < SmokePuffLifetime)
                     {
-                        // Characteristic RPG-7V launch signature: brief front puff + 3-stage rearward backblast dust/smoke cone
-                        SpawnRocketTrailSmoke(origin + shotDir * 0.30f, initialScale: 0.30f, targetScale: 1.10f, lifetime: 1.2f, elapsedOffset: ageSeconds);
-                        SpawnRocketTrailSmoke(backblastPos, initialScale: 0.55f, targetScale: 1.95f, lifetime: 2.0f, elapsedOffset: ageSeconds);
-                        SpawnRocketTrailSmoke(backblastPos - shotDir * 1.35f, initialScale: 0.75f, targetScale: 2.55f, lifetime: 2.5f, elapsedOffset: ageSeconds);
-                        SpawnRocketTrailSmoke(backblastPos - shotDir * 2.75f, initialScale: 0.65f, targetScale: 2.90f, lifetime: 2.8f, elapsedOffset: ageSeconds);
+                        // Characteristic RPG-7V launch signature: brief front pop + directional rear venturi backblast cone
+                        SpawnRocketTrailSmoke(origin + shotDir * 0.30f, initialScale: 0.28f, targetScale: 0.95f, lifetime: 1.0f, elapsedOffset: ageSeconds);
+                        SpawnRpgBackblastParticles(backblastPos, -shotDir, ageSeconds);
+                        SpawnRocketTrailSmoke(backblastPos - shotDir * 0.65f, initialScale: 0.50f, targetScale: 1.75f, lifetime: 1.8f, elapsedOffset: ageSeconds);
                     }
                     if (ageSeconds < flightDuration)
                     {
@@ -1566,7 +1597,7 @@ void fragment() {
                     }
                     else if (isRifle)
                     {
-                        SpawnRifleTracerBurst(origin, target, flightDuration, isSovietRifle ? 0.095f : 0.075f, ageSeconds);
+                        SpawnRifleTracerBurst(origin, target, flightDuration, isSovietRifle ? 0.095f : 0.075f, ageSeconds, isSovietRifle);
                     }
                     else
                     {
@@ -1589,7 +1620,7 @@ void fragment() {
                         }
                         else
                         {
-                            TriggerImpactFeedback(target, hitElapsed);
+                            TriggerImpactFeedback(target, shotDir, hitElapsed, isMachineGun: isMg, isRifle: isRifle);
                         }
                     }
                 }
@@ -1626,19 +1657,63 @@ void fragment() {
                 // Infantry units leave no vehicle wreck and produce no vehicle explosion, burning hull, or crater
                 if (!IsInfantryVictim(ev, unitViews))
                 {
-                    if (ageSeconds < ExplosionLifetime)
+                    WreckDamageArchetype archetype = WreckView.ResolveArchetype(ev.WreckId);
+                    Vector3 hullBurstPos = target + new Vector3(0f, 1.55f, 0f);
+                    switch (archetype)
                     {
-                        SpawnExplosion(target, ageSeconds);
-                        SpawnArtilleryBurstParticles(target, ageSeconds, scale: 0.72f);
-                        SpawnFlashLight(target + new Vector3(0f, 2.2f, 0f), energy: 7.5f, range: 32f, lifetime: 0.35f);
-                        if (ageSeconds < 0.15f)
-                        {
-                            OnBlastImpulse?.Invoke(target, 0.72f);
-                        }
-                    }
+                        case WreckDamageArchetype.Immobilized:
+                            // Mobility/engine knockout: dry penetrating flash, directional sparks, and dark smoke at upper hull/deck (no fireball).
+                            if (ageSeconds < ImpactLifetime * 1.25f)
+                            {
+                                SpawnImpact(hullBurstPos, ageSeconds, scaleMultiplier: 0.92f);
+                                SpawnSparks(hullBurstPos, ageSeconds, scaleMultiplier: 1.05f);
+                                SpawnHeatImpactSparks(hullBurstPos, Vector3.Up, ageSeconds);
+                                SpawnHeatImpactSmoke(hullBurstPos, ageSeconds);
+                                SpawnSmokePuff(hullBurstPos, isImpactSmoke: true, ageSeconds, scaleMultiplier: 0.90f, lifetimeMultiplier: 1.25f);
+                                SpawnFlashLight(hullBurstPos + new Vector3(0f, 0.5f, 0f), energy: 3.4f, range: 14f, lifetime: 0.12f);
+                                if (ageSeconds < 0.15f)
+                                {
+                                    OnBlastImpulse?.Invoke(target, 0.24f);
+                                }
+                            }
+                            SpawnResidue(target, ageSeconds, scaleMultiplier: 0.48f);
+                            SpawnArtilleryCrater(target, ageSeconds, baseDiameter: 3.0f);
+                            break;
 
-                    SpawnResidue(target, ageSeconds, scaleMultiplier: 0.72f);
-                    SpawnArtilleryCrater(target, ageSeconds, baseDiameter: 5.6f);
+                        case WreckDamageArchetype.CatastrophicCookOff:
+                            // Secondary ammunition cook-off: violent tall detonation erupting from turret ring + shockwave & heavy debris.
+                            if (ageSeconds < ExplosionLifetime * 1.15f)
+                            {
+                                SpawnExplosion(hullBurstPos + new Vector3(0f, 0.15f, 0f), ageSeconds, scaleMultiplier: 1.18f, lifetimeMultiplier: 1.15f);
+                                SpawnArtilleryBurstParticles(hullBurstPos, ageSeconds, scale: 0.96f);
+                                SpawnShockwave(target, ageSeconds);
+                                SpawnFlashLight(hullBurstPos + new Vector3(0f, 1.4f, 0f), energy: 10.5f, range: 42f, lifetime: 0.40f);
+                                if (ageSeconds < 0.15f)
+                                {
+                                    OnBlastImpulse?.Invoke(target, 0.92f);
+                                }
+                            }
+                            SpawnResidue(target, ageSeconds, scaleMultiplier: 0.96f);
+                            SpawnArtilleryCrater(target, ageSeconds, baseDiameter: 6.8f);
+                            break;
+
+                        case WreckDamageArchetype.InternalFire:
+                        default:
+                            // Compartment fire ignition: medium blast erupting out of hull deck into burning hatch flames and oily black smoke.
+                            if (ageSeconds < ExplosionLifetime)
+                            {
+                                SpawnExplosion(hullBurstPos - new Vector3(0f, 0.10f, 0f), ageSeconds, scaleMultiplier: 0.72f, lifetimeMultiplier: 0.85f);
+                                SpawnArtilleryBurstParticles(hullBurstPos - new Vector3(0f, 0.15f, 0f), ageSeconds, scale: 0.58f);
+                                SpawnFlashLight(hullBurstPos + new Vector3(0f, 0.8f, 0f), energy: 6.5f, range: 26f, lifetime: 0.28f);
+                                if (ageSeconds < 0.15f)
+                                {
+                                    OnBlastImpulse?.Invoke(target, 0.55f);
+                                }
+                            }
+                            SpawnResidue(target, ageSeconds, scaleMultiplier: 0.70f);
+                            SpawnArtilleryCrater(target, ageSeconds, baseDiameter: 4.8f);
+                            break;
+                    }
 
                     if (ageSeconds < 0.20f)
                     {
@@ -1667,7 +1742,7 @@ void fragment() {
                     }
                     else
                     {
-                        TriggerImpactFeedback(target, ageSeconds);
+                        TriggerImpactFeedback(target, shotDir, ageSeconds, isMachineGun: isMg, isRifle: isRifle);
                     }
                 }
             }
@@ -1995,7 +2070,7 @@ void fragment() {
         SpawnSparks(position, elapsedOffset);
         SpawnFlashLight(position + new Vector3(0f, 1.0f, 0f), energy: 8.8f, range: 26f, lifetime: 0.13f);
 
-        if (elapsedOffset < 0.14f)
+        if (elapsedOffset < 0.24f)
         {
             Vector3 sprayDir = incomingDir.LengthSquared() > 1e-4f ? -incomingDir.Normalized() : Vector3.Up;
             SpawnHeatImpactSmoke(position, elapsedOffset);
@@ -2050,29 +2125,71 @@ void fragment() {
     {
         int idx = _nextHeatImpact;
         GpuParticles3D sparks = _heatImpactSparks[idx];
-        sparks.Position = position + new Vector3(0f, 0.25f, 0f);
+        Vector3 spawnPos = position + new Vector3(0f, 0.25f, 0f);
+        Basis orient = Basis.Identity;
         if (sprayDir.LengthSquared() > 1e-4f)
         {
             Vector3 d = sprayDir.Normalized();
             Vector3 up = MathF.Abs(d.Y) > 0.96f ? Vector3.Right : Vector3.Up;
-            sparks.LookAt(sparks.Position + d, up);
+            orient = Basis.LookingAt(d, up);
         }
+        sparks.Transform = new Transform3D(orient, spawnPos);
         sparks.Preprocess = ageSeconds;
         sparks.Restart();
     }
 
-    private void TriggerImpactFeedback(Vector3 position, float elapsedOffset = 0f)
+    private void TriggerImpactFeedback(
+        Vector3 position,
+        Vector3 incomingDir,
+        float elapsedOffset = 0f,
+        bool isMachineGun = false,
+        bool isRifle = false)
     {
         if (elapsedOffset >= SmokePuffLifetime)
         {
             return;
         }
 
-        SpawnImpact(position, elapsedOffset);
-        SpawnSparks(position, elapsedOffset);
-        SpawnImpactSparkBurst(position, Vector3.Up, elapsedOffset);
-        SpawnFlashLight(position + new Vector3(0f, 0.8f, 0f), energy: 4.5f, range: 18f, lifetime: 0.14f);
-        SpawnSmokePuff(position, isImpactSmoke: true, elapsedOffset);
+        Vector3 sprayDir = incomingDir.LengthSquared() > 1e-4f
+            ? (-incomingDir.Normalized() + Vector3.Up * 0.35f).Normalized()
+            : Vector3.Up;
+
+        if (isRifle)
+        {
+            // Small arms hit: crisp tiny flash/spark and minimal dry dust puff (no explosion light or large cloud).
+            SpawnImpact(position, elapsedOffset, scaleMultiplier: 0.28f);
+            SpawnSparks(position, elapsedOffset, scaleMultiplier: 0.34f);
+            if (elapsedOffset < 0.08f)
+            {
+                SpawnImpactSparkBurst(position, sprayDir, elapsedOffset, scale: 0.42f, amountRatio: 0.25f);
+            }
+            SpawnSmokePuff(position, isImpactSmoke: true, elapsedOffset, scaleMultiplier: 0.32f, lifetimeMultiplier: 0.58f);
+        }
+        else if (isMachineGun)
+        {
+            // Heavy MG hit (12.7-14.5 mm): snappy metallic spark cone, modest local flash, compact dust puff.
+            SpawnImpact(position, elapsedOffset, scaleMultiplier: 0.56f);
+            SpawnSparks(position, elapsedOffset, scaleMultiplier: 0.64f);
+            if (elapsedOffset < 0.08f)
+            {
+                SpawnImpactSparkBurst(position, sprayDir, elapsedOffset, scale: 0.68f, amountRatio: 0.55f);
+            }
+            SpawnFlashLight(position + new Vector3(0f, 0.55f, 0f), energy: 1.8f, range: 9f, lifetime: 0.08f);
+            SpawnSmokePuff(position, isImpactSmoke: true, elapsedOffset, scaleMultiplier: 0.54f, lifetimeMultiplier: 0.75f);
+        }
+        else
+        {
+            // Tank cannon non-lethal armor hit: unmistakable bright strike and spall cone without a vehicle-kill fireball.
+            SpawnImpact(position, elapsedOffset, scaleMultiplier: 1.0f);
+            SpawnSparks(position, elapsedOffset, scaleMultiplier: 1.0f);
+            if (elapsedOffset < 0.10f)
+            {
+                SpawnImpactSparkBurst(position, sprayDir, elapsedOffset, scale: 1.0f, amountRatio: 1.0f);
+            }
+            SpawnFlashLight(position + new Vector3(0f, 0.8f, 0f), energy: 4.8f, range: 18f, lifetime: 0.14f);
+            SpawnSmokePuff(position, isImpactSmoke: true, elapsedOffset, scaleMultiplier: 0.92f, lifetimeMultiplier: 1.0f);
+        }
+
         if (elapsedOffset < 0.1f)
         {
             PlaySound(_tookFireAudio, position, SoundPriority.TookFire);
@@ -2090,16 +2207,18 @@ void fragment() {
             return;
         }
 
-        SpawnSmokePuff(position, isImpactSmoke: true, elapsedOffset);
-        if (elapsedOffset < 0.12f)
+        float puffScale = isRifle ? 0.30f : (isMachineGun ? 0.52f : 1.0f);
+        float puffLife = isRifle ? 0.55f : (isMachineGun ? 0.75f : 1.0f);
+        SpawnSmokePuff(position, isImpactSmoke: true, elapsedOffset, scaleMultiplier: puffScale, lifetimeMultiplier: puffLife);
+        if (elapsedOffset < 0.22f)
         {
             if (isRifle)
             {
-                // Small crisp dirt puff for rifle misses
+                // Small crisp dry dirt puff for rifle misses
                 GpuParticles3D dust = _blastDust[_nextBlastDust];
                 _nextBlastDust = (_nextBlastDust + 1) % MaxBlastDust;
-                dust.Transform = new Transform3D(Basis.Identity, position + new Vector3(0f, 0.25f, 0f));
-                dust.AmountRatio = 0.18f;
+                dust.Transform = new Transform3D(Basis.Identity, position + new Vector3(0f, 0.20f, 0f));
+                dust.AmountRatio = 0.14f;
                 dust.Preprocess = elapsedOffset;
                 dust.Restart();
             }
@@ -2118,21 +2237,36 @@ void fragment() {
                 GpuParticles3D dust = _blastDust[_nextBlastDust];
                 _nextBlastDust = (_nextBlastDust + 1) % MaxBlastDust;
                 dust.Transform = new Transform3D(Basis.Identity, position + new Vector3(0f, 0.35f, 0f));
-                dust.AmountRatio = 0.36f;
+                dust.AmountRatio = 0.34f;
                 dust.Preprocess = elapsedOffset;
                 dust.Restart();
             }
             else
             {
-                // High-energy cannon shell ground miss: dramatic soil geyser, debris clods, and impact flash
+                // High-energy tank cannon ground miss: tall dry earth ejecta plume, clods, dust skirt, and scorch mark
                 int burstIdx = _nextArtilleryBurst;
                 _nextArtilleryBurst = (_nextArtilleryBurst + 1) % MaxArtilleryBursts;
+                Vector3 groundPos = position + new Vector3(0f, 0.25f, 0f);
+
+                GpuParticles3D ejecta = _artilleryEjectaJets[burstIdx];
+                ejecta.Position = groundPos;
+                ejecta.Scale = Vector3.One * 0.62f;
+                ejecta.Preprocess = elapsedOffset;
+                ejecta.Restart();
+
                 GpuParticles3D debris = _artilleryDebris[burstIdx];
-                debris.Position = position + new Vector3(0f, 0.25f, 0f);
+                debris.Position = groundPos;
                 debris.Scale = Vector3.One * 0.72f;
-                debris.AmountRatio = 0.55f;
+                debris.AmountRatio = 0.62f;
                 debris.Preprocess = elapsedOffset;
                 debris.Restart();
+
+                GpuParticles3D dirt = _artilleryDirtPlumes[burstIdx];
+                dirt.Position = groundPos;
+                dirt.Scale = Vector3.One * 0.62f;
+                dirt.AmountRatio = 0.65f;
+                dirt.Preprocess = elapsedOffset;
+                dirt.Restart();
 
                 GpuParticles3D dust = _blastDust[_nextBlastDust];
                 _nextBlastDust = (_nextBlastDust + 1) % MaxBlastDust;
@@ -2142,6 +2276,7 @@ void fragment() {
                 dust.Restart();
 
                 SpawnFlashLight(position + new Vector3(0f, 0.9f, 0f), energy: 4.5f, range: 18f, lifetime: 0.14f);
+                SpawnResidue(position, elapsedOffset, scaleMultiplier: 0.36f);
             }
         }
         if (elapsedOffset < 0.1f)
@@ -2157,22 +2292,29 @@ void fragment() {
             return;
         }
 
-        SpawnSparks(position, elapsedOffset);
-        if (elapsedOffset < 0.08f)
-        {
-            SpawnImpactSparkBurst(position, Vector3.Up, elapsedOffset);
-        }
-
-        // Reflect bounce off hit surface: keep most forward momentum, add upward bounce and random lateral deflection
+        // Reflect glancingly upward, laterally, and slightly back off the struck armor face so sparks
+        // and the deflected tracer skim outward into open air instead of clipping into the target hull.
         Vector3 flatIncoming = new Vector3(incomingDir.X, 0f, incomingDir.Z);
         Vector3 lateral = flatIncoming.LengthSquared() > 0.0001f
             ? new Vector3(-flatIncoming.Z, 0f, flatIncoming.X).Normalized()
             : Vector3.Right;
 
-        float lateralOffset = (float)(_presentationRng.NextDouble() * 2.0 - 1.0) * 0.45f;
-        Vector3 bounceDir = (incomingDir * 0.65f + Vector3.Up * 0.45f + lateral * lateralOffset).Normalized();
-        Vector3 ricochetTarget = position + bounceDir * (isMachineGun ? 10.0f : 16.0f);
-        SpawnTracer(position, ricochetTarget, 0.12f, isMachineGun: isMachineGun, elapsedOffset: elapsedOffset);
+        float lateralSign = _presentationRng.NextDouble() < 0.5 ? -1f : 1f;
+        float lateralMag = 0.48f + (float)_presentationRng.NextDouble() * 0.28f;
+        Vector3 bounceDir = (-incomingDir * 0.22f + Vector3.Up * 0.72f + lateral * (lateralSign * lateralMag)).Normalized();
+        Vector3 ricochetTarget = position + bounceDir * (isMachineGun ? 11.0f : 17.0f);
+
+        SpawnSparks(position, elapsedOffset, scaleMultiplier: isMachineGun ? 0.64f : 1.05f);
+        if (elapsedOffset < 0.08f)
+        {
+            SpawnImpactSparkBurst(
+                position,
+                bounceDir,
+                elapsedOffset,
+                scale: isMachineGun ? 0.62f : 1.0f,
+                amountRatio: isMachineGun ? 0.65f : 1.0f);
+        }
+        SpawnTracer(position, ricochetTarget, 0.14f, isMachineGun: isMachineGun, elapsedOffset: elapsedOffset);
     }
 
     private bool HasSeenEvent(uint id)
@@ -2218,22 +2360,28 @@ void fragment() {
         tm.Mesh.Visible = true;
     }
 
-    private void SpawnSmokePuff(Vector3 position, bool isImpactSmoke = false, float elapsedOffset = 0f)
+    private void SpawnSmokePuff(
+        Vector3 position,
+        bool isImpactSmoke = false,
+        float elapsedOffset = 0f,
+        float scaleMultiplier = 1.0f,
+        float lifetimeMultiplier = 1.0f)
     {
-        float remainingLifetime = SmokePuffLifetime - elapsedOffset;
+        float maxLife = SmokePuffLifetime * lifetimeMultiplier;
+        float remainingLifetime = maxLife - elapsedOffset;
         if (remainingLifetime <= 0f) return;
 
         int idx = AcquireMeshSlot(_smokePuffs, MaxSmokePuffs);
         ref TimedMesh tm = ref _smokePuffs[idx];
         tm.Active = true;
         tm.Lifetime = remainingLifetime;
-        tm.MaxLifetime = SmokePuffLifetime;
-        tm.Velocity = isImpactSmoke ? new Vector3(0, 1.2f, 0) : new Vector3(0, 0.7f, 0);
+        tm.MaxLifetime = maxLife;
+        tm.Velocity = isImpactSmoke ? new Vector3(0, 1.2f * scaleMultiplier, 0) : new Vector3(0, 0.7f * scaleMultiplier, 0);
         tm.ScaleDown = false;
         tm.ScaleUp = true;
         tm.FadeAlpha = true;
-        tm.InitialScale = isImpactSmoke ? 0.65f : 0.55f;
-        tm.TargetScale = isImpactSmoke ? 2.2f : 1.7f;
+        tm.InitialScale = (isImpactSmoke ? 0.65f : 0.55f) * scaleMultiplier;
+        tm.TargetScale = (isImpactSmoke ? 2.2f : 1.7f) * scaleMultiplier;
         tm.InitialScaleVector = Vector3.Zero;
         tm.Mesh.Position = position + tm.Velocity * elapsedOffset;
         tm.Mesh.Scale = Vector3.One * tm.InitialScale;
@@ -2304,7 +2452,13 @@ void fragment() {
         }
     }
 
-    private void SpawnRifleTracerBurst(Vector3 origin, Vector3 target, float flightDuration, float roundSpacingSeconds, float elapsedOffset)
+    private void SpawnRifleTracerBurst(
+        Vector3 origin,
+        Vector3 target,
+        float flightDuration,
+        float roundSpacingSeconds,
+        float elapsedOffset,
+        bool isSovietRifle = false)
     {
         // Tight 3-round infantry rifle burst synchronized with the procedural AK-74 / M16A1 audio cadence.
         const int burstRounds = 3;
@@ -2338,11 +2492,20 @@ void fragment() {
                 isMachineGun: false,
                 isRifle: true,
                 elapsedOffset: roundElapsed,
-                delay: pendingDelay);
+                delay: pendingDelay,
+                isSovietRifle: isSovietRifle);
         }
     }
 
-    private void SpawnTracer(Vector3 origin, Vector3 target, float flightDuration, bool isMachineGun = false, bool isRifle = false, float elapsedOffset = 0f, float delay = 0f)
+    private void SpawnTracer(
+        Vector3 origin,
+        Vector3 target,
+        float flightDuration,
+        bool isMachineGun = false,
+        bool isRifle = false,
+        float elapsedOffset = 0f,
+        float delay = 0f,
+        bool isSovietRifle = false)
     {
         float distance = origin.DistanceTo(target);
         if (distance < 0.1f) return;
@@ -2360,6 +2523,11 @@ void fragment() {
         tracer.DelayRemaining = delay;
         tracer.Thickness = isRifle ? TracerThickness * 0.35f : (isMachineGun ? TracerThickness * 0.48f : TracerThickness);
         tracer.StreakLength = isRifle ? Mathf.Min(0.9f, distance * 0.8f) : (isMachineGun ? Mathf.Min(2.4f, distance * 0.8f) : Mathf.Min(TracerLength, distance * 0.8f));
+
+        Vector3 tint = isRifle
+            ? (isSovietRifle ? SovietRifleTracerTint : NatoRifleTracerTint)
+            : (isMachineGun ? MgTracerTint : CannonTracerTint);
+        tracer.Mesh.SetInstanceShaderParameter(TracerTintParam, tint);
 
         if (delay > 0f)
         {
@@ -2404,7 +2572,7 @@ void fragment() {
         }
     }
 
-    private void SpawnSparks(Vector3 position, float elapsedOffset = 0f)
+    private void SpawnSparks(Vector3 position, float elapsedOffset = 0f, float scaleMultiplier = 1.0f)
     {
         float remainingLifetime = SparksLifetime - elapsedOffset;
         if (remainingLifetime <= 0f) return;
@@ -2414,19 +2582,19 @@ void fragment() {
         tm.Active = true;
         tm.Lifetime = remainingLifetime;
         tm.MaxLifetime = SparksLifetime;
-        tm.Velocity = new Vector3(0, 2.0f, 0);
+        tm.Velocity = new Vector3(0, 2.0f * scaleMultiplier, 0);
         tm.ScaleDown = true;
         tm.ScaleUp = false;
         tm.FadeAlpha = false;
-        tm.InitialScale = 1.0f;
+        tm.InitialScale = scaleMultiplier;
         tm.InitialScaleVector = Vector3.Zero;
         tm.Mesh.Position = position + tm.Velocity * elapsedOffset;
-        tm.Mesh.Scale = Vector3.One;
+        tm.Mesh.Scale = Vector3.One * scaleMultiplier;
         tm.Mesh.Transparency = 0f;
         tm.Mesh.Visible = true;
     }
 
-    private void SpawnImpact(Vector3 position, float elapsedOffset = 0f)
+    private void SpawnImpact(Vector3 position, float elapsedOffset = 0f, float scaleMultiplier = 1.0f)
     {
         float remainingLifetime = ImpactLifetime - elapsedOffset;
         if (remainingLifetime <= 0f) return;
@@ -2440,10 +2608,10 @@ void fragment() {
         tm.ScaleDown = true;
         tm.ScaleUp = false;
         tm.FadeAlpha = false;
-        tm.InitialScale = 1.0f;
+        tm.InitialScale = scaleMultiplier;
         tm.InitialScaleVector = Vector3.Zero;
         tm.Mesh.Position = position;
-        tm.Mesh.Scale = Vector3.One * 1.0f;
+        tm.Mesh.Scale = Vector3.One * scaleMultiplier;
         tm.Mesh.Transparency = 0f;
         tm.Mesh.Visible = true;
     }
@@ -2706,11 +2874,41 @@ void fragment() {
         dirt.Restart();
     }
 
-    private void SpawnImpactSparkBurst(Vector3 position, Vector3 normalDir, float ageSeconds)
+    private void SpawnRpgBackblastParticles(Vector3 backblastPos, Vector3 exhaustDir, float ageSeconds)
+    {
+        int idx = _nextRpgBackblast;
+        _nextRpgBackblast = (_nextRpgBackblast + 1) % MaxRpgBackblasts;
+        GpuParticles3D blast = _rpgBackblasts[idx];
+        Basis orient = Basis.Identity;
+        if (exhaustDir.LengthSquared() > 1e-4f)
+        {
+            Vector3 d = exhaustDir.Normalized();
+            Vector3 up = MathF.Abs(d.Y) > 0.96f ? Vector3.Right : Vector3.Up;
+            orient = Basis.LookingAt(d, up);
+        }
+        blast.Transform = new Transform3D(orient, backblastPos);
+        blast.Preprocess = ageSeconds;
+        blast.Restart();
+    }
+
+    private void SpawnImpactSparkBurst(
+        Vector3 position,
+        Vector3 normalDir,
+        float ageSeconds,
+        float scale = 1.0f,
+        float amountRatio = 1.0f)
     {
         GpuParticles3D burst = _impactSparkBursts[_nextImpactSparkBurst];
         _nextImpactSparkBurst = (_nextImpactSparkBurst + 1) % MaxImpactSparkBursts;
-        burst.Position = position;
+        Basis orient = Basis.Identity;
+        if (normalDir.LengthSquared() > 1e-4f)
+        {
+            Vector3 d = normalDir.Normalized();
+            Vector3 up = MathF.Abs(d.Y) > 0.96f ? Vector3.Right : Vector3.Up;
+            orient = Basis.LookingAt(d, up);
+        }
+        burst.Transform = new Transform3D(orient.Scaled(Vector3.One * scale), position);
+        burst.AmountRatio = Math.Clamp(amountRatio, 0.1f, 1.0f);
         burst.Preprocess = ageSeconds;
         burst.Restart();
     }
@@ -3139,32 +3337,22 @@ void fragment() {
             _artilleryCraters[i].Node.Visible = false;
             _artilleryCraters[i].Node.Modulate = Colors.White;
         }
-        foreach (GpuParticles3D dust in _blastDust)
-            dust.Emitting = false;
-        foreach (GpuParticles3D smoke in _barrelSmoke)
-            smoke.Emitting = false;
-        foreach (GpuParticles3D blast in _rocketBackblasts)
-            blast.Emitting = false;
-        foreach (GpuParticles3D bank in _rocketLaunchGroundBanks)
-            bank.Emitting = false;
-        foreach (GpuParticles3D fireball in _artilleryFireballs)
-            fireball.Emitting = false;
-        foreach (GpuParticles3D sparks in _artillerySparks)
-            sparks.Emitting = false;
-        foreach (GpuParticles3D debris in _artilleryDebris)
-            debris.Emitting = false;
-        foreach (GpuParticles3D ejectaJets in _artilleryEjectaJets)
-            ejectaJets.Emitting = false;
-        foreach (GpuParticles3D groundRing in _artilleryGroundDustRings)
-            groundRing.Emitting = false;
-        foreach (GpuParticles3D dirt in _artilleryDirtPlumes)
-            dirt.Emitting = false;
-        foreach (GpuParticles3D impSparks in _impactSparkBursts)
-            impSparks.Emitting = false;
-        foreach (GpuParticles3D puff in _airburstSmokePuffs)
-            puff.Emitting = false;
-        foreach (GpuParticles3D shrap in _airburstShrapnelSparks)
-            shrap.Emitting = false;
+        StopAndResetParticles(_blastDust);
+        StopAndResetParticles(_barrelSmoke);
+        StopAndResetParticles(_rocketBackblasts);
+        StopAndResetParticles(_rpgBackblasts);
+        StopAndResetParticles(_rocketLaunchGroundBanks);
+        StopAndResetParticles(_artilleryFireballs);
+        StopAndResetParticles(_artillerySparks);
+        StopAndResetParticles(_artilleryDebris);
+        StopAndResetParticles(_artilleryEjectaJets);
+        StopAndResetParticles(_artilleryGroundDustRings);
+        StopAndResetParticles(_artilleryDirtPlumes);
+        StopAndResetParticles(_impactSparkBursts);
+        StopAndResetParticles(_heatImpactSmokes);
+        StopAndResetParticles(_heatImpactSparks);
+        StopAndResetParticles(_airburstSmokePuffs);
+        StopAndResetParticles(_airburstShrapnelSparks);
 
         for (int i = 0; i < MaxGuidedMissiles; i++)
         {
@@ -3210,6 +3398,17 @@ void fragment() {
         _droppedAudioVoicesCount = 0;
         _peakEffectsCount = CalculateActiveEffectsCount();
         _totalAudioRequests = 0;
+    }
+
+    private static void StopAndResetParticles(GpuParticles3D[] pool)
+    {
+        for (int i = 0; i < pool.Length; i++)
+        {
+            GpuParticles3D p = pool[i];
+            p.Preprocess = 0f;
+            p.Restart();
+            p.Emitting = false;
+        }
     }
 
     private static void ResetPool(TimedMesh[] pool)
@@ -3325,7 +3524,7 @@ void fragment() {
                 }
                 else
                 {
-                    TriggerImpactFeedback(pi.Target, overshoot);
+                    TriggerImpactFeedback(pi.Target, pi.IncomingDirection, overshoot, isMachineGun: pi.IsMachineGun, isRifle: pi.IsRifle);
                 }
             }
         }

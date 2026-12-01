@@ -177,18 +177,18 @@ void fragment() {
         ALBEDO = veil_col * COLOR.rgb;
         ALPHA = clamp(COLOR.a * veil_mask * veil_soft, 0.0, 0.42);
     } else {
-        float radial_core = smoothstep(0.98, 0.10, r);
-        float edge_zone = smoothstep(0.32, 0.96, r);
-        float fluid_cut = mix(0.76, 0.16, edge_zone) + macro_billow * 0.54 + (silky_wisp - 0.48) * 0.48 * edge_zone;
+        float radial_core = smoothstep(0.96, 0.12, r);
+        float edge_zone = smoothstep(0.28, 0.94, r);
+        float fluid_cut = mix(0.72, 0.10, edge_zone) + macro_billow * 0.62 + (silky_wisp - 0.48) * 0.56 * edge_zone;
         float cloud_mask = smoothstep(v_rot_erode.z, v_rot_erode.w, radial_core * fluid_cut);
         if (cloud_mask <= 0.005) {
             discard;
         }
 
-        vec2 slope_local = (s1.ba * 2.0 - 1.0) * 0.85 + (s2.ba * 2.0 - 1.0) * 0.22;
+        vec2 slope_local = (s1.ba * 2.0 - 1.0) * 0.92 + (s2.ba * 2.0 - 1.0) * 0.28;
         vec2 slope_screen = vec2(slope_local.x * cs + slope_local.y * sn, -slope_local.x * sn + slope_local.y * cs);
 
-        vec2 dome = p * 0.68 + slope_screen * 0.56;
+        vec2 dome = p * 0.68 + slope_screen * 0.64;
         float dome_len_sq = dot(dome, dome);
         if (dome_len_sq > 0.88) {
             dome *= inversesqrt(dome_len_sq) * 0.938;
@@ -199,21 +199,21 @@ void fragment() {
             v_cam_right * dome.x +
             v_cam_up * dome.y +
             v_cam_back * dome_z +
-            vec3(0.0, 0.24, 0.0));
+            vec3(0.0, 0.22, 0.0));
 
         float ndotl = dot(world_n, v_sun_dir);
-        float sun_wrap = smoothstep(-0.48, 0.82, ndotl);
-        float broad_fold = smoothstep(0.18, 0.85, macro_billow);
+        float sun_wrap = smoothstep(-0.36, 0.82, ndotl);
+        float broad_fold = smoothstep(0.16, 0.84, macro_billow);
 
-        float vertical_grad = mix(p.y * 0.20, 0.05, v_top_down);
-        float height_ao = clamp(0.28 + layer * 0.46 + vertical_grad + (broad_fold - 0.46) * 0.30, 0.12, 1.0);
+        float vertical_grad = mix(p.y * 0.26, 0.05, v_top_down);
+        float height_ao = clamp(0.16 + layer * 0.50 + vertical_grad + (broad_fold - 0.44) * 0.42, 0.08, 1.0);
 
         vec3 shadow_col = mix(ground_shadow_color, ambient_shadow_color, height_ao);
-        vec3 lit_col = mix(shadow_col, sun_lit_color, sun_wrap * (0.28 + 0.72 * height_ao));
+        vec3 lit_col = mix(shadow_col, sun_lit_color, sun_wrap * (0.20 + 0.80 * height_ao));
 
-        float edge_thin = (1.0 - cloud_mask) * (0.45 + 0.55 * edge_zone);
-        vec3 edge_air = mix(haze_tint_color, sun_lit_color, sun_wrap);
-        ALBEDO = mix(lit_col, edge_air, edge_thin * 0.32) * COLOR.rgb;
+        float edge_thin = (1.0 - cloud_mask) * (0.40 + 0.60 * edge_zone);
+        vec3 edge_air = mix(haze_tint_color, sun_lit_color, sun_wrap * 0.75);
+        ALBEDO = mix(lit_col, edge_air, edge_thin * 0.26) * COLOR.rgb;
 
         float scene_depth_raw = texture(depth_texture, SCREEN_UV).r;
         vec3 scene_ndc = vec3(SCREEN_UV * 2.0 - 1.0, scene_depth_raw);
@@ -242,6 +242,9 @@ void fragment() {
     public int ActiveCloudCount { get; private set; }
     public int ActivePuffCount => _multiMesh.VisibleInstanceCount;
     internal MultiMeshInstance3D MultiMeshInstance => _instance;
+    internal float LastMaxCoreOffsetMeters { get; private set; }
+    internal float LastFirstCloudCoreAlphaSum { get; private set; }
+    internal float LastSecondCloudCoreAlphaSum { get; private set; }
 
     public SmokeView(HeightMap map, StaticGeometry? geometry = null)
     {
@@ -321,28 +324,31 @@ void fragment() {
             ? parsedHaze
             : new Color(0.55f, 0.61f, 0.65f);
 
-        Color dieselAlbedo = new(0.73f, 0.73f, 0.69f);
-        float energyBoost = Mathf.Clamp(0.86f + profile.Sun.Energy * 0.15f, 0.90f, 1.12f);
+        Color dieselAlbedo = new(0.68f, 0.67f, 0.63f);
+        float sunLum = sunColor.R * 0.299f + sunColor.G * 0.587f + sunColor.B * 0.114f;
+        // Restrain extreme sunset hue saturation so dense diesel smoke stays warm-grey rather than pink/peach.
+        Color temperedSun = new Color(sunLum, sunLum, sunLum).Lerp(sunColor, 0.58f);
+        float energyBoost = Mathf.Clamp(0.84f + profile.Sun.Energy * 0.15f, 0.88f, 1.08f);
         float lowLightScale = profile.Sun.Energy < 0.65f
             ? Mathf.Clamp(profile.Sun.Energy / 0.65f, 0.28f, 1.0f)
             : 1.0f;
 
         Color sunLit = new Color(
-            Mathf.Clamp(dieselAlbedo.R * sunColor.R * energyBoost * lowLightScale, 0.16f * lowLightScale + (lowLightScale >= 0.999f ? 0.44f : 0f), 0.82f),
-            Mathf.Clamp(dieselAlbedo.G * sunColor.G * energyBoost * lowLightScale, 0.16f * lowLightScale + (lowLightScale >= 0.999f ? 0.44f : 0f), 0.80f),
-            Mathf.Clamp(dieselAlbedo.B * sunColor.B * energyBoost * lowLightScale, 0.16f * lowLightScale + (lowLightScale >= 0.999f ? 0.42f : 0f), 0.76f))
-            .Lerp(skyHorizon, 0.08f);
+            Mathf.Clamp(dieselAlbedo.R * temperedSun.R * energyBoost * lowLightScale, 0.16f * lowLightScale + (lowLightScale >= 0.999f ? 0.40f : 0f), 0.78f),
+            Mathf.Clamp(dieselAlbedo.G * temperedSun.G * energyBoost * lowLightScale, 0.16f * lowLightScale + (lowLightScale >= 0.999f ? 0.39f : 0f), 0.76f),
+            Mathf.Clamp(dieselAlbedo.B * temperedSun.B * energyBoost * lowLightScale, 0.16f * lowLightScale + (lowLightScale >= 0.999f ? 0.37f : 0f), 0.72f))
+            .Lerp(skyHorizon, 0.05f);
 
-        Color midShadow = new Color(0.43f, 0.47f, 0.49f)
-            .Lerp(ambientColor, 0.32f)
-            .Lerp(skyHorizon, 0.14f);
+        Color midShadow = new Color(0.34f, 0.37f, 0.39f)
+            .Lerp(ambientColor * 0.85f, 0.30f)
+            .Lerp(skyHorizon * 0.75f, 0.10f);
 
-        Color groundShadow = new Color(0.30f, 0.33f, 0.33f)
-            .Lerp(groundHorizon * 0.72f, 0.28f)
-            .Lerp(ambientColor * 0.70f, 0.18f);
+        Color groundShadow = new Color(0.20f, 0.22f, 0.23f)
+            .Lerp(groundHorizon * 0.60f, 0.26f)
+            .Lerp(ambientColor * 0.56f, 0.16f);
 
-        Color castShadow = new Color(0.08f, 0.11f, 0.10f)
-            .Lerp(ambientColor * 0.22f, 0.25f);
+        Color castShadow = new Color(0.06f, 0.08f, 0.08f)
+            .Lerp(ambientColor * 0.20f, 0.22f);
 
         _material.SetShaderParameter(SunDirParam, _sunDir);
         _material.SetShaderParameter(SunLitColorParam, sunLit);
@@ -394,6 +400,9 @@ void fragment() {
         double smoothTick = renderTick > 0.0 ? renderTick : replica.LatestTick;
         int activeClouds = 0;
         int puffIndex = 0;
+        float maxCoreOffset = 0f;
+        float firstCloudCoreAlpha = 0f;
+        float secondCloudCoreAlpha = 0f;
 
         float shadowDirX = -_sunDir.X;
         float shadowDirZ = -_sunDir.Z;
@@ -447,14 +456,16 @@ void fragment() {
                         hasPrev = true;
                         prevX = prev.Position.X;
                         prevZ = prev.Position.Y;
-                        prevDensityRatio = Math.Clamp(pDens / MathF.Max(0.01f, prev.OpticalDensity), 0f, 1f);
+                        float prevRawDens = Math.Clamp(pDens / MathF.Max(0.01f, prev.OpticalDensity), 0f, 1f);
+                        float prevLosFactor = SmoothStep(0.35f, 1.15f, 2f * pRad * pDens);
+                        prevDensityRatio = Math.Clamp(prevRawDens * (0.28f + 0.72f * prevLosFactor), 0f, 1f);
                         float prevRadRatio = Math.Clamp(pRad / MathF.Max(0.1f, prev.Radius), 0f, 1f);
                         float prevFresh = Math.Clamp(1.0f - pAge / 4.5f, 0f, 1f);
-                        prevRadius = pRad * (1.0f + 0.22f * prevFresh * (1.0f - prevRadRatio));
+                        prevRadius = pRad * (1.0f + 0.14f * prevFresh * (1.0f - prevRadRatio));
                         prevHeight = prev.Height * (0.56f + 0.44f * prevRadRatio);
                         prevFadeProgress = pRem < 15.0f ? 1.0f - pRem / 15.0f : 0f;
-                        prevErosionBase = Math.Clamp(MathF.Pow(prevDensityRatio, 0.70f), 0f, 1f);
-                        prevBreeze = MathF.Min(pAge * 0.18f, pRad * 0.24f) + prevFadeProgress * 3.0f;
+                        prevErosionBase = Math.Clamp(MathF.Pow(prevDensityRatio, 0.72f), 0f, 1f);
+                        prevBreeze = MathF.Min(pAge * 0.16f, pRad * 0.20f) + prevFadeProgress * 2.6f;
                         segPerpX = -sdz / sLen;
                         segPerpZ = sdx / sLen;
                     }
@@ -465,11 +476,19 @@ void fragment() {
             float radiusRatio = Math.Clamp(effectiveRadius / MathF.Max(0.1f, cloud.Radius), 0f, 1f);
             float fadeProgress = remainingSec < 15.0f ? 1.0f - remainingSec / 15.0f : 0f;
 
-            float breeze = MathF.Min(ageSec * 0.18f, effectiveRadius * 0.24f) + fadeProgress * 3.0f;
+            // Match simulation LOS blocking threshold (SmokeLos blocks when optical depth tau = 2 * R * density >= 1.0):
+            // keep the opaque core dense while tau >= 1.0 and turn rapidly translucent once LOS opens below tau < 1.0.
+            float opticalDepth = 2f * effectiveRadius * effectiveDensity;
+            float losBlockingFactor = SmoothStep(0.35f, 1.15f, opticalDepth);
+            float visualDensity = Math.Clamp(densityRatio * (0.28f + 0.72f * losBlockingFactor), 0f, 1f);
+
+            // Keep core puffs tightly centered on the authoritative LOS cylinder while outer wisps feather downwind.
+            float coreBreeze = MathF.Min(ageSec * 0.07f, effectiveRadius * 0.08f) + fadeProgress * 0.9f;
+            float breeze = MathF.Min(ageSec * 0.16f, effectiveRadius * 0.20f) + fadeProgress * 2.6f;
             float freshExhaust = Math.Clamp(1.0f - ageSec / 4.5f, 0f, 1f);
-            float visualRadius = effectiveRadius * (1.0f + 0.22f * freshExhaust * (1.0f - radiusRatio));
+            float visualRadius = effectiveRadius * (1.0f + 0.14f * freshExhaust * (1.0f - radiusRatio));
             float coreHeight = cloud.Height * (0.56f + 0.44f * radiusRatio);
-            float erosionBase = Math.Clamp(MathF.Pow(densityRatio, 0.70f), 0f, 1f);
+            float erosionBase = Math.Clamp(MathF.Pow(visualDensity, 0.72f), 0f, 1f);
 
             uint cloudHash = HashU32(cloud.Id.Value * 747796405u + 2891336453u);
 
@@ -493,7 +512,7 @@ void fragment() {
                     float anchorZ = hasPrev ? prevZ + (cloud.Position.Y - prevZ) * tSeg : cloud.Position.Y;
                     float localRad = hasPrev ? prevRadius + (visualRadius - prevRadius) * tSeg : visualRadius;
                     float localH = hasPrev ? prevHeight + (coreHeight - prevHeight) * tSeg : coreHeight;
-                    float localDens = hasPrev ? prevDensityRatio + (densityRatio - prevDensityRatio) * tSeg : densityRatio;
+                    float localDens = hasPrev ? prevDensityRatio + (visualDensity - prevDensityRatio) * tSeg : visualDensity;
                     float localFade = hasPrev ? prevFadeProgress + (fadeProgress - prevFadeProgress) * tSeg : fadeProgress;
                     float localErode = hasPrev ? prevErosionBase + (erosionBase - prevErosionBase) * tSeg : erosionBase;
                     float localBreeze = hasPrev ? prevBreeze + (breeze - prevBreeze) * tSeg : breeze;
@@ -528,7 +547,7 @@ void fragment() {
                     float anchorZ = hasPrev ? prevZ + (cloud.Position.Y - prevZ) * tSeg : cloud.Position.Y;
                     float localRad = hasPrev ? prevRadius + (visualRadius - prevRadius) * tSeg : visualRadius;
                     float localH = hasPrev ? prevHeight + (coreHeight - prevHeight) * tSeg : coreHeight;
-                    float localDens = hasPrev ? prevDensityRatio + (densityRatio - prevDensityRatio) * tSeg : densityRatio;
+                    float localDens = hasPrev ? prevDensityRatio + (visualDensity - prevDensityRatio) * tSeg : visualDensity;
                     float localFade = hasPrev ? prevFadeProgress + (fadeProgress - prevFadeProgress) * tSeg : fadeProgress;
                     float localErode = hasPrev ? prevErosionBase + (erosionBase - prevErosionBase) * tSeg : erosionBase;
                     float localBreeze = hasPrev ? prevBreeze + (breeze - prevBreeze) * tSeg : breeze;
@@ -583,49 +602,50 @@ void fragment() {
                         float anchorZ = prevZ + (cloud.Position.Y - prevZ) * tSeg;
                         float localRad = prevRadius + (visualRadius - prevRadius) * tSeg;
                         puffCoreH = prevHeight + (coreHeight - prevHeight) * tSeg;
-                        puffDens = prevDensityRatio + (densityRatio - prevDensityRatio) * tSeg;
+                        puffDens = prevDensityRatio + (visualDensity - prevDensityRatio) * tSeg;
                         puffFade = prevFadeProgress + (fadeProgress - prevFadeProgress) * tSeg;
                         puffErodeBase = prevErosionBase + (erosionBase - prevErosionBase) * tSeg;
                         float localBreeze = prevBreeze + (breeze - prevBreeze) * tSeg;
 
                         float sideSign = (denseIdx & 1) == 0 ? 1f : -1f;
-                        float sideDist = localRad * (0.08f + 0.34f * r1) * sideSign;
-                        float swirl = MathF.Sin(ageSec * (0.14f + 0.08f * r4) + r0 * MathF.Tau) * (localRad * 0.06f);
-                        posX = anchorX + segPerpX * (sideDist + swirl) + WindDirX * (localBreeze * (0.48f + 0.34f * r2));
-                        posZ = anchorZ + segPerpZ * (sideDist + swirl) + WindDirZ * (localBreeze * (0.48f + 0.34f * r2));
+                        float sideDist = localRad * (0.06f + 0.30f * r1) * sideSign;
+                        float swirl = MathF.Sin(ageSec * (0.14f + 0.08f * r4) + r0 * MathF.Tau) * (localRad * 0.05f);
+                        float segCoreBreeze = MathF.Min(localBreeze * 0.42f, localRad * 0.10f);
+                        posX = anchorX + segPerpX * (sideDist + swirl) + WindDirX * (segCoreBreeze * (0.45f + 0.35f * r2));
+                        posZ = anchorZ + segPerpZ * (sideDist + swirl) + WindDirZ * (segCoreBreeze * (0.45f + 0.35f * r2));
 
                         bool isLower = (denseIdx % 3) == 0;
-                        puffWidth = localRad * (isLower ? (1.26f + 0.22f * r2) : (1.04f + 0.26f * r2));
-                        puffHeight = puffCoreH * (isLower ? (1.14f + 0.20f * r3) : (1.24f + 0.24f * r3));
-                        heightFrac = isLower ? (0.34f + 0.12f * r3) : (0.48f + 0.22f * r3);
+                        puffWidth = localRad * (isLower ? (1.16f + 0.18f * r2) : (0.98f + 0.22f * r2));
+                        puffHeight = puffCoreH * (isLower ? (1.10f + 0.18f * r3) : (1.18f + 0.22f * r3));
+                        heightFrac = isLower ? (0.34f + 0.12f * r3) : (0.48f + 0.20f * r3);
                         layerNorm = isLower ? (0.20f + 0.14f * r2) : (0.46f + 0.24f * r2);
-                        alphaWeight = isLower ? 0.72f : 0.65f;
+                        alphaWeight = isLower ? 0.74f : 0.66f;
                         erosionOffset = isLower ? 0.08f : 0.02f;
                         valueTint = isLower ? (0.93f + 0.06f * r4) : (0.97f + 0.07f * r4);
                     }
                     else
                     {
-                        // Standalone/origin cloud: wind-elongated organic billowing blanket (never a sphere)
+                        // Standalone/origin cloud: organic billowing blanket closely matching the LOS-blocking cylinder
                         float angle = (denseIdx * (MathF.Tau / CoreLayerCount)) + (r0 - 0.5f) * 0.90f + (cloudHash & 0x3FFu) * 0.0061f;
-                        float radialFrac = denseIdx == 0 ? 0.10f * r1 : 0.24f + 0.36f * r1;
+                        float radialFrac = denseIdx == 0 ? 0.08f * r1 : 0.22f + 0.34f * r1;
                         float slowSwirl = ageSec * (0.016f + 0.012f * r4) * (r0 < 0.5f ? 1f : -1f);
                         float rawX = MathF.Cos(angle + slowSwirl) * (visualRadius * radialFrac);
                         float rawZ = MathF.Sin(angle + slowSwirl) * (visualRadius * radialFrac);
 
                         float projWind = rawX * WindDirX + rawZ * WindDirZ;
-                        float stretch = projWind > 0f ? 0.34f : -0.10f;
-                        posX = cloud.Position.X + rawX + WindDirX * (projWind * stretch + breeze * (0.45f + 0.35f * r2));
-                        posZ = cloud.Position.Y + rawZ + WindDirZ * (projWind * stretch + breeze * (0.45f + 0.35f * r2));
+                        float stretch = projWind > 0f ? 0.10f : -0.04f;
+                        posX = cloud.Position.X + rawX + WindDirX * (projWind * stretch + coreBreeze * (0.42f + 0.30f * r2));
+                        posZ = cloud.Position.Y + rawZ + WindDirZ * (projWind * stretch + coreBreeze * (0.42f + 0.30f * r2));
 
                         bool isLower = denseIdx < 3;
-                        puffWidth = visualRadius * (isLower ? (1.24f + 0.24f * r2) : (1.00f + 0.28f * r2));
-                        puffHeight = coreHeight * (isLower ? (1.14f + 0.20f * r3) : (1.24f + 0.24f * r3));
-                        heightFrac = isLower ? (0.34f + 0.12f * r3) : (0.48f + 0.22f * r3);
+                        puffWidth = visualRadius * (isLower ? (1.16f + 0.18f * r2) : (0.96f + 0.22f * r2));
+                        puffHeight = coreHeight * (isLower ? (1.10f + 0.18f * r3) : (1.18f + 0.22f * r3));
+                        heightFrac = isLower ? (0.34f + 0.12f * r3) : (0.48f + 0.20f * r3);
                         layerNorm = isLower ? (0.20f + 0.14f * r2) : (0.46f + 0.24f * r2);
                         alphaWeight = isLower ? 0.74f : 0.66f;
                         erosionOffset = isLower ? 0.08f : 0.02f;
                         valueTint = isLower ? (0.93f + 0.06f * r4) : (0.97f + 0.07f * r4);
-                        puffDens = densityRatio;
+                        puffDens = visualDensity;
                         puffFade = fadeProgress;
                         puffErodeBase = erosionBase;
                         puffCoreH = coreHeight;
@@ -667,6 +687,19 @@ void fragment() {
                 float baseTint = valueTint - freshExhaust * 0.04f;
                 float puffAlpha = Math.Clamp(alphaWeight * (0.24f + 0.76f * puffDens) * (1.0f - puffFade * 0.35f), 0f, 0.84f);
                 float puffErosion = Math.Clamp(puffErodeBase + erosionOffset - puffFade * 0.24f, 0f, 1f);
+
+                if (denseIdx < CoreLayerCount)
+                {
+                    if (!hasPrev)
+                    {
+                        float offX = posX - cloud.Position.X;
+                        float offZ = posZ - cloud.Position.Y;
+                        float offDist = MathF.Sqrt(offX * offX + offZ * offZ);
+                        if (offDist > maxCoreOffset) maxCoreOffset = offDist;
+                    }
+                    if (activeClouds == 1) firstCloudCoreAlpha += puffAlpha;
+                    else if (activeClouds == 2) secondCloudCoreAlpha += puffAlpha;
+                }
 
                 _multiMesh.SetInstanceTransform(
                     puffIndex,
@@ -729,6 +762,9 @@ void fragment() {
         }
 
         ActiveCloudCount = activeClouds;
+        LastMaxCoreOffsetMeters = maxCoreOffset;
+        LastFirstCloudCoreAlphaSum = firstCloudCoreAlpha;
+        LastSecondCloudCoreAlphaSum = secondCloudCoreAlpha;
         _multiMesh.VisibleInstanceCount = puffIndex;
     }
 
@@ -1027,6 +1063,12 @@ void fragment() {
         float top = a + (b - a) * tx;
         float bottom = c + (d - c) * tx;
         return top + (bottom - top) * ty;
+    }
+
+    private static float SmoothStep(float edge0, float edge1, float x)
+    {
+        float t = Math.Clamp((x - edge0) / MathF.Max(1e-5f, edge1 - edge0), 0f, 1f);
+        return t * t * (3f - 2f * t);
     }
 
     private static uint HashU32(uint x)
