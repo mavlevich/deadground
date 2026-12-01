@@ -177,7 +177,20 @@ internal static class FactionVehicleRegressionTests
                             Require(shader is not null, $"{path} paint is not on the weathering shader.");
                             float camoStrength = shader!.GetShaderParameter("camo_strength").AsSingle();
                             Require(camo ? camoStrength == 1f : camoStrength == 0f, $"{path} has the wrong camouflage setting.");
+                            float paintMetallic = shader.GetShaderParameter("metallic_value").AsSingle();
+                            Require(Mathf.IsEqualApprox(paintMetallic, 0f, 0.001f),
+                                $"{path} painted armor must be strictly dielectric (metallic_value=0), got {paintMetallic:F3}.");
                             foundPaint = true;
+                        }
+                        if (material.ResourceName.EndsWith("_TrackSteel", StringComparison.Ordinal) ||
+                            material.ResourceName.EndsWith("_DarkSteel", StringComparison.Ordinal))
+                        {
+                            ShaderMaterial? shader = material as ShaderMaterial;
+                            Require(shader is not null, $"{path} bare steel material {material.ResourceName} must use weathering shader.");
+                            float steelMetallic = shader!.GetShaderParameter("metallic_value").AsSingle();
+                            float steelRough = shader.GetShaderParameter("roughness_value").AsSingle();
+                            Require(steelMetallic >= 0.70f && steelRough <= 0.50f,
+                                $"{path} {material.ResourceName} must use Sky-IBL bare steel PBR (metallic>=0.70, rough<=0.50), got m={steelMetallic:F2}, r={steelRough:F2}.");
                         }
                         if (material.ResourceName.EndsWith("_Markings", StringComparison.Ordinal))
                         {

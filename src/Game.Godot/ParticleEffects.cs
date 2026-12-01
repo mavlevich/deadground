@@ -39,7 +39,10 @@ internal static class ParticleEffects
     private static ParticleProcessMaterial? _blastDustProcess;
     private static ParticleProcessMaterial? _barrelSmokeProcess;
     private static ParticleProcessMaterial? _wreckFireProcess;
+    private static ParticleProcessMaterial? _wreckCookOffFireProcess;
     private static ParticleProcessMaterial? _wreckSmokeProcess;
+    private static ParticleProcessMaterial? _wreckCookOffSmokeProcess;
+    private static ParticleProcessMaterial? _wreckLightSmokeProcess;
     private static ParticleProcessMaterial? _rocketBackblastProcess;
     private static ParticleProcessMaterial? _rocketLaunchGroundBankProcess;
     private static ParticleProcessMaterial? _rocketContrailProcess;
@@ -59,11 +62,13 @@ internal static class ParticleEffects
     private static ParticleProcessMaterial? _airburstShrapnelProcess;
 
     private static CurveTexture? _movementDustSize;
-    private static CurveTexture? _wreckFireSize;
+    private static CurveTexture? _wreckFlameTaperSize;
     private static CurveTexture? _wreckSmokeSize;
     private static GradientTexture1D? _movementDustColor;
     private static GradientTexture1D? _wreckFireColor;
+    private static GradientTexture1D? _wreckCookOffFireColor;
     private static GradientTexture1D? _wreckSmokeColor;
+    private static GradientTexture1D? _wreckLightSmokeColor;
 
     internal static Texture2D SoftDot => _softDot ??= CreateSoftDot();
     internal static Texture2D CloudPuff => _cloudPuff ??= CreateCloudPuffTexture();
@@ -271,67 +276,165 @@ void fragment() {
         },
         DrawPass);
 
-    // Short lingering flame rising from engine deck or turret ring after vehicle destruction.
+    // Cohesive lingering diesel/compartment flame rising from engine deck or turret hatches.
     internal static GpuParticles3D CreateWreckFire() => CreateEmitter(
         "WreckFire",
         oneShot: false,
-        amount: 16,
+        amount: 18,
         lifetime: 0.50f,
         explosiveness: 0.0f,
         _wreckFireProcess ??= new ParticleProcessMaterial
         {
-            Direction = new Vector3(0f, 1f, 0f),
-            Spread = 20f,
-            InitialVelocityMin = 0.8f,
-            InitialVelocityMax = 1.8f,
-            DampingMin = 0.5f,
-            DampingMax = 1.0f,
-            Gravity = new Vector3(0f, 0.6f, 0f),
+            Direction = new Vector3(0.10f, 1f, 0.05f),
+            Spread = 16f,
+            InitialVelocityMin = 1.4f,
+            InitialVelocityMax = 2.6f,
+            DampingMin = 1.4f,
+            DampingMax = 2.4f,
+            Gravity = new Vector3(0.22f, 0.30f, 0.10f),
             AngleMin = -180f,
             AngleMax = 180f,
-            AngularVelocityMin = -35f,
-            AngularVelocityMax = 35f,
-            ScaleMin = 0.55f,
-            ScaleMax = 1.10f,
-            ScaleCurve = _wreckFireSize ??= Shrink(0.65f),
+            AngularVelocityMin = -48f,
+            AngularVelocityMax = 48f,
+            ScaleMin = 0.90f,
+            ScaleMax = 1.56f,
+            ScaleCurve = _wreckFlameTaperSize ??= CreateFlameTaperCurve(),
             ColorRamp = _wreckFireColor ??= CreateFireRamp(),
             EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Box,
-            EmissionBoxExtents = new Vector3(0.45f, 0.15f, 0.65f),
+            EmissionBoxExtents = new Vector3(0.38f, 0.08f, 0.52f),
         },
         AdditiveFireDrawPass);
 
-    // Heavy oily black-grey turbulent smoke column rising from a destroyed armored vehicle.
+    // Tight, roaring ammo cook-off torch jetting continuously out of a breached turret ring (zero detached bubbles).
+    internal static GpuParticles3D CreateWreckCookOffFire() => CreateEmitter(
+        "WreckCookOffFire",
+        oneShot: false,
+        amount: 26,
+        lifetime: 0.58f,
+        explosiveness: 0.0f,
+        _wreckCookOffFireProcess ??= new ParticleProcessMaterial
+        {
+            Direction = new Vector3(0.12f, 1f, 0.06f),
+            Spread = 12f,
+            InitialVelocityMin = 2.4f,
+            InitialVelocityMax = 4.2f,
+            DampingMin = 1.6f,
+            DampingMax = 2.6f,
+            Gravity = new Vector3(0.30f, 0.42f, 0.14f),
+            AngleMin = -180f,
+            AngleMax = 180f,
+            AngularVelocityMin = -62f,
+            AngularVelocityMax = 62f,
+            ScaleMin = 1.15f,
+            ScaleMax = 2.02f,
+            ScaleCurve = _wreckFlameTaperSize ??= CreateFlameTaperCurve(),
+            ColorRamp = _wreckCookOffFireColor ??= CreateExplosionFireRamp(),
+            EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Box,
+            EmissionBoxExtents = new Vector3(0.42f, 0.09f, 0.42f),
+        },
+        AdditiveFireDrawPass);
+
+    // Lighter dark-grey diesel smoke rising from an immobilized, knocked-out engine deck.
+    internal static GpuParticles3D CreateWreckLightSmoke() => CreateEmitter(
+        "WreckLightSmoke",
+        oneShot: false,
+        amount: 16,
+        lifetime: 3.6f,
+        explosiveness: 0.0f,
+        _wreckLightSmokeProcess ??= new ParticleProcessMaterial
+        {
+            Direction = new Vector3(0.14f, 1f, 0.07f),
+            Spread = 15f,
+            InitialVelocityMin = 0.9f,
+            InitialVelocityMax = 1.8f,
+            DampingMin = 0.34f,
+            DampingMax = 0.65f,
+            Gravity = new Vector3(0.48f, 0.38f, 0.20f),
+            AngleMin = -180f,
+            AngleMax = 180f,
+            AngularVelocityMin = -14f,
+            AngularVelocityMax = 14f,
+            TurbulenceEnabled = true,
+            TurbulenceNoiseStrength = 0.85f,
+            TurbulenceNoiseScale = 3.2f,
+            TurbulenceInfluenceMin = 0.06f,
+            TurbulenceInfluenceMax = 0.16f,
+            ScaleMin = 1.05f,
+            ScaleMax = 2.85f,
+            ScaleCurve = _wreckSmokeSize ??= Grow(0.28f),
+            ColorRamp = _wreckLightSmokeColor ??= CreateLightEngineSmokeRamp(),
+            EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Box,
+            EmissionBoxExtents = new Vector3(0.42f, 0.10f, 0.50f),
+        },
+        LitCloudDrawPass);
+
+    // Heavy oily carbon-black turbulent smoke column rising from a burning armored vehicle.
     internal static GpuParticles3D CreateWreckSmoke() => CreateEmitter(
         "WreckSmoke",
         oneShot: false,
-        amount: 40,
-        lifetime: 4.2f,
+        amount: 32,
+        lifetime: 4.8f,
         explosiveness: 0.0f,
         _wreckSmokeProcess ??= new ParticleProcessMaterial
         {
-            Direction = new Vector3(0.12f, 1f, 0.06f),
-            Spread = 16f,
-            InitialVelocityMin = 1.0f,
-            InitialVelocityMax = 2.4f,
-            DampingMin = 0.30f,
-            DampingMax = 0.60f,
-            Gravity = new Vector3(0.42f, 0.45f, 0.18f),
+            Direction = new Vector3(0.16f, 1f, 0.08f),
+            Spread = 14f,
+            InitialVelocityMin = 1.4f,
+            InitialVelocityMax = 2.9f,
+            DampingMin = 0.28f,
+            DampingMax = 0.55f,
+            Gravity = new Vector3(0.62f, 0.52f, 0.24f),
             AngleMin = -180f,
             AngleMax = 180f,
             AngularVelocityMin = -16f,
             AngularVelocityMax = 16f,
             TurbulenceEnabled = true,
             TurbulenceNoiseStrength = 1.25f,
-            TurbulenceNoiseScale = 3.8f,
+            TurbulenceNoiseScale = 3.6f,
             TurbulenceInfluenceMin = 0.08f,
             TurbulenceInfluenceMax = 0.22f,
-            ScaleMin = 1.3f,
-            ScaleMax = 4.4f,
-            ScaleCurve = _wreckSmokeSize ??= Grow(0.26f),
+            ScaleMin = 1.65f,
+            ScaleMax = 5.2f,
+            ScaleCurve = _wreckSmokeSize ??= Grow(0.28f),
             ColorInitialRamp = CreateSootVariationRamp(),
             ColorRamp = _wreckSmokeColor ??= CreateSmokeRamp(),
             EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Box,
-            EmissionBoxExtents = new Vector3(0.6f, 0.15f, 0.8f),
+            EmissionBoxExtents = new Vector3(0.52f, 0.14f, 0.68f),
+        },
+        LitCloudDrawPass);
+
+    // Towering dense black petroleum smoke pillar marking a catastrophic ammunition cook-off.
+    internal static GpuParticles3D CreateWreckCookOffSmoke() => CreateEmitter(
+        "WreckCookOffSmoke",
+        oneShot: false,
+        amount: 36,
+        lifetime: 5.5f,
+        explosiveness: 0.0f,
+        _wreckCookOffSmokeProcess ??= new ParticleProcessMaterial
+        {
+            Direction = new Vector3(0.16f, 1f, 0.08f),
+            Spread = 13f,
+            InitialVelocityMin = 1.8f,
+            InitialVelocityMax = 3.5f,
+            DampingMin = 0.26f,
+            DampingMax = 0.52f,
+            Gravity = new Vector3(0.68f, 0.62f, 0.26f),
+            AngleMin = -180f,
+            AngleMax = 180f,
+            AngularVelocityMin = -18f,
+            AngularVelocityMax = 18f,
+            TurbulenceEnabled = true,
+            TurbulenceNoiseStrength = 1.35f,
+            TurbulenceNoiseScale = 3.4f,
+            TurbulenceInfluenceMin = 0.08f,
+            TurbulenceInfluenceMax = 0.24f,
+            ScaleMin = 1.95f,
+            ScaleMax = 6.2f,
+            ScaleCurve = _wreckSmokeSize ??= Grow(0.28f),
+            ColorInitialRamp = CreateSootVariationRamp(),
+            ColorRamp = _wreckSmokeColor ??= CreateSmokeRamp(),
+            EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Sphere,
+            EmissionSphereRadius = 0.52f,
         },
         LitCloudDrawPass);
 
@@ -2066,17 +2169,47 @@ void fragment() {
         return new GradientTexture1D { Gradient = gradient };
     }
 
+    // Tapered flame profile: dense bright core at base tapering cleanly to a sharp tip with zero floating round blobs.
+    private static CurveTexture CreateFlameTaperCurve()
+    {
+        Curve curve = new();
+        curve.AddPoint(new Vector2(0f, 0.88f));
+        curve.AddPoint(new Vector2(0.22f, 1.08f));
+        curve.AddPoint(new Vector2(0.58f, 0.62f));
+        curve.AddPoint(new Vector2(0.85f, 0.22f));
+        curve.AddPoint(new Vector2(1f, 0.04f));
+        return new CurveTexture { Curve = curve };
+    }
+
+    // Linear-space oily carbon-black smoke ramp (unshaded LitCloudDrawPass outputs linear to sRGB framebuffer).
     private static GradientTexture1D CreateSmokeRamp()
     {
         Gradient gradient = new()
         {
-            Offsets = [0f, 0.22f, 0.68f, 1f],
+            Offsets = [0f, 0.24f, 0.68f, 1f],
             Colors =
             [
-                new Color(0.11f, 0.11f, 0.11f, 0.84f),
-                new Color(0.18f, 0.18f, 0.18f, 0.66f),
-                new Color(0.28f, 0.28f, 0.28f, 0.32f),
-                new Color(0.36f, 0.36f, 0.36f, 0f),
+                new Color(0.014f, 0.013f, 0.013f, 0.94f),
+                new Color(0.022f, 0.021f, 0.021f, 0.86f),
+                new Color(0.044f, 0.043f, 0.042f, 0.48f),
+                new Color(0.070f, 0.070f, 0.074f, 0f),
+            ],
+        };
+        return new GradientTexture1D { Gradient = gradient };
+    }
+
+    // Medium-dark grey diesel exhaust/engine smoke for immobilized knocked-out vehicles (clearly lighter than oil fire).
+    private static GradientTexture1D CreateLightEngineSmokeRamp()
+    {
+        Gradient gradient = new()
+        {
+            Offsets = [0f, 0.28f, 0.72f, 1f],
+            Colors =
+            [
+                new Color(0.058f, 0.058f, 0.056f, 0.70f),
+                new Color(0.095f, 0.096f, 0.094f, 0.48f),
+                new Color(0.135f, 0.138f, 0.135f, 0.22f),
+                new Color(0.17f, 0.17f, 0.17f, 0f),
             ],
         };
         return new GradientTexture1D { Gradient = gradient };

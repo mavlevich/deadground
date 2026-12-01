@@ -20,6 +20,24 @@ internal static class VehicleWreckRegressionTests
         CheckBridgeAndGroundWrecksAtSamePosition(scene);
         CheckCombinedEmitterLimitCountingFireAndSmoke(scene);
         CheckDeduplicationAcrossSharedSets(scene);
+        CheckWreckDamageArchetypesAndPbrMaterial(scene);
+        CheckCalibrationLineupAndGlobalWetness(scene);
+    }
+
+    internal static bool RunCalibrationLineupSmoke(Node3D scene)
+    {
+        try
+        {
+            CheckWreckDamageArchetypesAndPbrMaterial(scene);
+            CheckCalibrationLineupAndGlobalWetness(scene);
+            GD.Print("CALIBRATION_LINEUP_SMOKE_OK");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            GD.PushError(ex.ToString());
+            return false;
+        }
     }
 
     private static void CheckWreckVisuals(Node3D scene)
@@ -257,6 +275,7 @@ internal static class VehicleWreckRegressionTests
             set.ProcessEvents(events, serverTick: 100);
 
             WreckView view = set.Views[new WreckId(1)];
+            view.SetArchetypeOverride(WreckDamageArchetype.InternalFire);
             Require(view.DestructionTick == 100, "Wreck view must record destruction tick from observed event.");
 
             // Age 2 seconds (tick 100 + 2s): fresh kill phase -> fire and smoke active
@@ -459,6 +478,8 @@ internal static class VehicleWreckRegressionTests
 
             WreckView bridgeView = set.Views[new WreckId(101)];
             WreckView groundView = set.Views[new WreckId(102)];
+            bridgeView.SetArchetypeOverride(WreckDamageArchetype.InternalFire);
+            set.UpdateEffects(0.1, cameraFocus: new Vector3(50f, 10f, 50f), cameraSize: 50f, serverTick: 140);
 
             Require(bridgeView.DestructionTick == 100, "Bridge wreck 101 must match destruction event by WreckId.");
             Require(bridgeView.IsBurning, "Bridge wreck 101 must be burning.");
@@ -498,10 +519,12 @@ internal static class VehicleWreckRegressionTests
             replica.TryApply(bytes.AsSpan(0, size));
             set.Sync(replica);
 
-            // All 10 wrecks destroyed at tick 100; at tick 140 (age 2.0s), each wants fire AND smoke (2 emitters)
+            // All 10 wrecks destroyed at tick 100; at tick 140 (age 2.0s), each burning wreck wants fire AND smoke (2 emitters)
             for (int i = 0; i < totalWrecks; i++)
             {
-                set.Views[new WreckId((uint)(201 + i))].DestructionTick = 100;
+                WreckView w = set.Views[new WreckId((uint)(201 + i))];
+                w.SetArchetypeOverride(WreckDamageArchetype.InternalFire);
+                w.DestructionTick = 100;
             }
 
             set.UpdateEffects(0.1, cameraFocus: new Vector3(30f, 0f, 50f), cameraSize: 50f, serverTick: 140);
@@ -568,6 +591,9 @@ internal static class VehicleWreckRegressionTests
             sovietSet.ProcessEvents([ev], serverTick: 100);
             usSet.ProcessEvents([ev], serverTick: 100);
 
+            sovietSet.Views[new WreckId(301)].SetArchetypeOverride(WreckDamageArchetype.InternalFire);
+            usSet.Views[new WreckId(301)].SetArchetypeOverride(WreckDamageArchetype.InternalFire);
+
             // Update scene effects with both sets together
             WreckViewSet.UpdateSceneEffects([sovietSet, usSet], 0.1, new Vector3(60f, 0f, 60f), 50f, serverTick: 140, maxActiveEmitters: 16);
 
@@ -587,11 +613,164 @@ internal static class VehicleWreckRegressionTests
         }
     }
 
+    private static void CheckWreckDamageArchetypesAndPbrMaterial(Node3D scene)
+    {
+        // 1. Deterministic archetype distribution across 200 wreck IDs covers all 3 archetypes cleanly.
+        int immobCount = 0;
+        int fireCount = 0;
+        int cookOffCount = 0;
+        for (uint id = 1; id <= 200; id++)
+        {
+            WreckDamageArchetype a = WreckView.ResolveArchetype(new WreckId(id));
+            Require(a == WreckView.ResolveArchetype(new WreckId(id)), "Archetype resolution must be deterministic.");
+            switch (a)
+            {
+                case WreckDamageArchetype.Immobilized: immobCount++; break;
+                case WreckDamageArchetype.InternalFire: fireCount++; break;
+                case WreckDamageArchetype.CatastrophicCookOff: cookOffCount++; break;
+            }
+        }
+        Require(immobCount >= 40 && fireCount >= 60 && cookOffCount >= 20,
+            $"Expected realistic mix of all 3 wreck archetypes across 200 IDs, got immob={immobCount}, fire={fireCount}, cookoff={cookOffCount}.");
+
+        // 2. Compare Immobilized vs InternalFire vs CatastrophicCookOff visuals, turret blow-off, fire/smoke & embers.
+        Node3D parent = new();
+        scene.AddChild(parent);
+        try
+        {
+            WreckView immob = new("t62", "soviet", initialCameraSize: 20f, wreckId: new WreckId(11), archetypeOverride: WreckDamageArchetype.Immobilized);
+            WreckView fire = new("t62", "soviet", initialCameraSize: 20f, wreckId: new WreckId(22), archetypeOverride: WreckDamageArchetype.InternalFire);
+            WreckView cookOff = new("m60a1", "us", initialCameraSize: 20f, wreckId: new WreckId(33), archetypeOverride: WreckDamageArchetype.CatastrophicCookOff);
+            parent.AddChild(immob.Root);
+            parent.AddChild(fire.Root);
+            parent.AddChild(cookOff.Root);
+
+            immob.DestructionTick = 100;
+            fire.DestructionTick = 100;
+            cookOff.DestructionTick = 100;
+
+            Require(immob.CharAmount < fire.CharAmount && fire.CharAmount < cookOff.CharAmount,
+                $"Char amount must escalate across archetypes (immob={immob.CharAmount:F2}, fire={fire.CharAmount:F2}, cookoff={cookOff.CharAmount:F2}).");
+
+            // At age 2s: Immobilized smokes without open fire or ember glow; Fire and Cook-Off burn + glow.
+            immob.UpdateEffects(2.0f, allowEffects: true);
+            fire.UpdateEffects(2.0f, allowEffects: true);
+            cookOff.UpdateEffects(2.0f, allowEffects: true);
+
+            Require(!immob.IsBurning && immob.IsSmoking && immob.AppliedEmberIntensity <= 0.001f,
+                "Immobilized wreck must smoke without open hull fire or glowing embers.");
+            Require(fire.IsBurning && fire.IsSmoking && fire.AppliedEmberIntensity > 0.5f,
+                "InternalFire wreck must burn, smoke, and emit glowing embers when fresh.");
+            Require(cookOff.IsBurning && cookOff.IsSmoking && cookOff.AppliedEmberIntensity > fire.AppliedEmberIntensity,
+                "CatastrophicCookOff wreck must burn, smoke, and glow hotter than InternalFire.");
+
+            // CatastrophicCookOff must cant its turret noticeably off level.
+            Node3D? cookOffTurret = cookOff.Model.FindChild("TurretYaw", recursive: true, owned: false) as Node3D;
+            Require(cookOffTurret is not null && (MathF.Abs(cookOffTurret!.Rotation.X) > 0.15f || MathF.Abs(cookOffTurret.Rotation.Z) > 0.15f),
+                "CatastrophicCookOff must cant the turret off the turret ring.");
+
+            // At age 35s: embers must have cooled completely to 0.
+            fire.UpdateEffects(35.0f, allowEffects: true);
+            cookOff.UpdateEffects(35.0f, allowEffects: true);
+            Require(fire.AppliedEmberIntensity <= 0.001f && cookOff.AppliedEmberIntensity <= 0.001f,
+                "Wreck embers must cool down to 0 before smoke ends.");
+
+            // Zero steady-state allocations during UpdateEffects & ember cooling ticks.
+            for (int w = 0; w < 4; w++)
+            {
+                fire.UpdateEffects(4.0f + w * 0.05f, allowEffects: true);
+            }
+            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 60; f++)
+            {
+                immob.UpdateEffects(6.0f + f * 0.03f, allowEffects: true);
+                fire.UpdateEffects(10.0f + f * 0.03f, allowEffects: true);
+                cookOff.UpdateEffects(10.0f + f * 0.03f, allowEffects: true);
+            }
+            long allocAfter = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+            Require(allocAfter == 0,
+                $"WreckView.UpdateEffects steady-state update must allocate 0 bytes, got {allocAfter} B.");
+
+            // Fog of War attachment on WreckViewSet propagates cleanly to VehicleWreckPbr.gdshader.
+            HeightMap map = HeightMap.CreatePrototype();
+            using FogOfWarView fog = new(map, null);
+            WreckViewSet set = new(parent, map, def => "t62", () => "soviet");
+            set.AttachFogOfWar(fog, new Vector2(map.Width, map.Depth));
+            Require(set.WreckMaterial.GetShaderParameter("fog_enabled").AsBool() == fog.IsEnabled,
+                "WreckViewSet must bind FogOfWar enabled state to VehicleWreckPbr shader.");
+            fog.SetEnabled(false);
+            Require(!set.WreckMaterial.GetShaderParameter("fog_enabled").AsBool(),
+                "WreckViewSet must disable wreck fog_enabled when FogOfWar is toggled off.");
+            fog.SetEnabled(true);
+            Require(set.WreckMaterial.GetShaderParameter("fog_enabled").AsBool(),
+                "WreckViewSet must re-enable wreck fog_enabled when FogOfWar is toggled on.");
+            set.DetachFogOfWar();
+            fog.SetEnabled(false);
+            Require(!set.WreckMaterial.GetShaderParameter("fog_enabled").AsBool(),
+                "Detached WreckViewSet must keep fog_enabled false.");
+        }
+        finally
+        {
+            scene.RemoveChild(parent);
+            parent.QueueFree();
+        }
+    }
+
+    private static void CheckCalibrationLineupAndGlobalWetness(Node3D scene)
+    {
+        CalibrationLineupView lineup = new([]);
+        scene.AddChild(lineup);
+        try
+        {
+            Require(lineup.UnitViews.Count >= 10, $"CalibrationLineup must include infantry and vehicles, got {lineup.UnitViews.Count}.");
+            Require(lineup.WreckViews.Count == 4, $"CalibrationLineup must display all 4 wreck showcases, got {lineup.WreckViews.Count}.");
+            Require(Mathf.IsEqualApprox(lineup.Camera.Fov, 43f, 0.1f), "CalibrationLineup must use baseline 43 deg perspective FOV.");
+            Require(lineup.ActiveWeatherId == "cool_clear_day", "CalibrationLineup must start in cool_clear_day baseline.");
+            Require(Mathf.IsEqualApprox(EnvironmentView.GlobalWeatherWetness, 0f, 0.01f),
+                "cool_clear_day must sync global weather_wetness = 0.");
+
+            // Switch to storm_rain and verify global weather_wetness updates for all vehicle & wreck shaders.
+            lineup.ApplyWeather(1);
+            Require(lineup.ActiveWeatherId == "storm_rain", "Weather index 1 must activate storm_rain.");
+            Require(EnvironmentView.GlobalWeatherWetness > 0.5f,
+                $"storm_rain must sync global weather_wetness > 0.5, got {EnvironmentView.GlobalWeatherWetness:F2}.");
+            if (!string.Equals(DisplayServer.GetName(), "headless", StringComparison.OrdinalIgnoreCase))
+            {
+                float gpuWet = RenderingServer.GlobalShaderParameterGet("weather_wetness").AsSingle();
+                Require(gpuWet > 0.5f, $"GPU RenderingServer weather_wetness must sync > 0.5, got {gpuWet:F2}.");
+            }
+
+            // Cycle camera presets cleanly.
+            for (int p = 0; p < lineup.PresetCount; p++)
+            {
+                lineup.SelectPreset(p);
+                Require(lineup.ActivePresetIndex == p, $"Preset {p} failed to activate.");
+            }
+
+            // Restore cool_clear_day so global wetness returns cleanly to 0 for subsequent tests.
+            lineup.ApplyWeather(0);
+            Require(Mathf.IsEqualApprox(EnvironmentView.GlobalWeatherWetness, 0f, 0.01f),
+                "Restoring cool_clear_day must reset global weather_wetness = 0.");
+        }
+        finally
+        {
+            scene.RemoveChild(lineup);
+            lineup.QueueFree();
+        }
+    }
+
     private static void CheckCharredRecursive(Node node, ref bool foundCharred)
     {
-        if (node is GeometryInstance3D geom && geom.MaterialOverride is StandardMaterial3D mat)
+        if (node is GeometryInstance3D geom)
         {
-            if (mat.Roughness >= 0.85f && mat.AlbedoColor.R < 0.2f && mat.AlbedoColor.G < 0.2f && mat.AlbedoColor.B < 0.2f)
+            if (geom.MaterialOverride is ShaderMaterial sm && sm.Shader is not null &&
+                sm.Shader.ResourcePath.EndsWith("VehicleWreckPbr.gdshader", StringComparison.Ordinal))
+            {
+                foundCharred = true;
+                return;
+            }
+            if (geom.MaterialOverride is StandardMaterial3D mat &&
+                mat.Roughness >= 0.85f && mat.AlbedoColor.R < 0.2f && mat.AlbedoColor.G < 0.2f && mat.AlbedoColor.B < 0.2f)
             {
                 foundCharred = true;
                 return;

@@ -207,6 +207,7 @@ public partial class Main : Node3D
         string[] allArgs = OS.GetCmdlineArgs();
         bool isLosSandbox = userArgs.Contains("--los-sandbox") || allArgs.Contains("--los-sandbox");
         bool isVehiclePreview = userArgs.Contains("--vehicle-preview") || allArgs.Contains("--vehicle-preview");
+        bool isCalibrationLineup = userArgs.Contains("--calibration-lineup") || allArgs.Contains("--calibration-lineup");
         string? mapPreviewTarget = null;
         for (int i = 0; i < userArgs.Length; i++)
         {
@@ -230,12 +231,28 @@ public partial class Main : Node3D
         bool isMapPreview = mapPreviewTarget is not null;
         bool hasConnect = userArgs.Contains("--connect") || allArgs.Contains("--connect");
 
-        if ((isLosSandbox || isVehiclePreview || isMapPreview) && hasConnect)
+        if ((isLosSandbox || isVehiclePreview || isMapPreview || isCalibrationLineup) && hasConnect)
         {
-            string flag = isVehiclePreview ? "--vehicle-preview" : isLosSandbox ? "--los-sandbox" : "--map-preview";
+            string flag = isCalibrationLineup ? "--calibration-lineup" : isVehiclePreview ? "--vehicle-preview" : isLosSandbox ? "--los-sandbox" : "--map-preview";
             GD.PushError($"Invalid arguments: {flag} cannot be combined with --connect.");
             SetProcess(false);
             GetTree().Quit(1);
+            return;
+        }
+
+        if (isCalibrationLineup)
+        {
+            SetProcess(false);
+            SetProcessUnhandledInput(false);
+            bool isSmoke = userArgs.Contains("--smoke-test") || allArgs.Contains("--smoke-test");
+            if (isSmoke)
+            {
+                bool ok = VehicleWreckRegressionTests.RunCalibrationLineupSmoke(this);
+                GetTree().Quit(ok ? 0 : 1);
+                return;
+            }
+
+            AddChild(new CalibrationLineupView());
             return;
         }
 
@@ -976,6 +993,7 @@ public partial class Main : Node3D
         _unitViews = new UnitViewSet(this, _map, _catalog, () => matchSetup.GetPlayerFaction(_session.AssignedPlayerId), _scenarioGeometry);
         _contactViews = new ContactViewSet(this, _map, _catalog, () => matchSetup.GetHostileFaction(_session.AssignedPlayerId), _scenarioGeometry);
         _wreckViews = new WreckViewSet(this, _map, _catalog, () => matchSetup.GetPlayerFaction(_session.AssignedPlayerId), _scenarioGeometry);
+        _wreckViews.AttachFogOfWar(_fogOfWar, new Vector2(_map.Width, _map.Depth));
         _unitViews.UpdateLod(_cameraRig.Size);
         _contactViews.UpdateLod(_cameraRig.Size);
         _wreckViews.UpdateLod(_cameraRig.Size);
@@ -5817,7 +5835,9 @@ public partial class Main : Node3D
         _contactViews.UpdateLod(_cameraRig.Size);
 
         _wreckViews?.Clear();
+        _wreckViews?.DetachFogOfWar();
         _wreckViews = new WreckViewSet(this, _map, _catalog, () => _matchSetup.GetPlayerFaction(_session.AssignedPlayerId), _scenarioGeometry);
+        _wreckViews.AttachFogOfWar(_fogOfWar, new Vector2(_map.Width, _map.Depth));
         _wreckViews.UpdateLod(_cameraRig.Size);
 
         _combatEffects?.Clear();
@@ -6074,7 +6094,9 @@ public partial class Main : Node3D
         _contactViews.UpdateLod(_cameraRig.Size);
 
         _wreckViews?.Clear();
+        _wreckViews?.DetachFogOfWar();
         _wreckViews = new WreckViewSet(this, _map, _catalog, () => _matchSetup.GetPlayerFaction(_session.AssignedPlayerId), _scenarioGeometry);
+        _wreckViews.AttachFogOfWar(_fogOfWar, new Vector2(_map.Width, _map.Depth));
         _wreckViews.UpdateLod(_cameraRig.Size);
 
         _combatEffects?.Clear();
