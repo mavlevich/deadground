@@ -21,11 +21,17 @@ fi
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 
+python_bin="$(command -v python3 || command -v python || true)"
+if [[ -z "$python_bin" ]]; then
+    echo "ERROR: python3 (or python) is required for pre-push quality guards." >&2
+    exit 1
+fi
+
 echo "Running pre-push checks..."
 
 # 1. Repository quality guards (whitespace/conflicts, en/em dashes, NoGcAllocationWindow)
 echo "--> Checking repository quality guards..."
-python3 "$repo_root/tools/check-quality-guards.py" --diff-base auto
+"$python_bin" "$repo_root/tools/check-quality-guards.py" --diff-base auto
 
 # 2. Ensure NuGet assets are present in fresh worktrees
 if [[ ! -f "$repo_root/src/Engine.Core/obj/project.assets.json" ]]; then
@@ -49,7 +55,7 @@ if ! dotnet build DeadGround.sln --configuration Release --no-restore -v q; then
     exit 1
 fi
 
-# 5. Run fast core tests in Release (and rules tests when rules or content changed)
+# 5. Run fast core tests in Release (and rules tests when Engine, Rules, or content changed)
 echo "--> Running Engine.Core tests (Release)..."
 if ! dotnet test tests/Engine.Core.Tests/Engine.Core.Tests.csproj --configuration Release --no-build -v q; then
     echo "ERROR: Engine.Core tests failed!" >&2
@@ -62,7 +68,7 @@ if [[ -n "$base_ref" ]]; then
     changed_files="$(git diff --name-only "$base_ref...HEAD")"
 fi
 
-if [[ -n "$changed_files" ]] && printf '%s\n' "$changed_files" | grep -Eq '^(src/Game\.Rules\.|tests/Game\.Rules\.Tests/|content/)'; then
+if [[ -n "$changed_files" ]] && printf '%s\n' "$changed_files" | grep -Eq '^(src/Engine\.|src/Game\.Rules\.|tests/Game\.Rules\.Tests/|content/)'; then
     echo "--> Running Game.Rules tests (Release)..."
     if ! dotnet test tests/Game.Rules.Tests/Game.Rules.Tests.csproj --configuration Release --no-build -v q; then
         echo "ERROR: Game.Rules tests failed!" >&2
@@ -73,8 +79,8 @@ fi
 # 6. Verify Ustye map authoring checks if map authoring files changed
 if [[ -n "$changed_files" ]] && printf '%s\n' "$changed_files" | grep -Eq '^(tools/map-authoring/|maps/ustye/)'; then
     echo "--> Checking Ustye map authoring artifacts..."
-    python3 "$repo_root/tools/map-authoring/ustye_plan.py" --check
-    python3 -B -m unittest discover -s "$repo_root/tools/map-authoring" -p 'test_*.py' -q
+    "$python_bin" "$repo_root/tools/map-authoring/ustye_plan.py" --check
+    "$python_bin" -B -m unittest discover -s "$repo_root/tools/map-authoring" -p 'test_*.py' -q
 fi
 
 echo "Pre-push checks passed successfully."

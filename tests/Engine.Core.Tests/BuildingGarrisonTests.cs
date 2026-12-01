@@ -800,7 +800,7 @@ public sealed class BuildingGarrisonTests
     [Fact]
     public void Garrison_CqbContestedSection_MutualSpotting_PrioritizesInteriorEnemy_AndResolvesDeterministically()
     {
-        ulong RunCqb(out bool contestedInitially, out bool clearedEnemy, out long steadyAlloc)
+        ulong RunCqb(bool measureAlloc, out bool contestedInitially, out bool clearedEnemy, out long steadyAlloc, out string allocDiag)
         {
             (Simulation sim, WorldState world, GarrisonSystem garrison, _, OpaqueStructure panelka) =
                 CreateHarness(includeNav: false);
@@ -866,9 +866,20 @@ public sealed class BuildingGarrisonTests
 
                 // Warmup 5 ticks then measure 15 CQB ticks for 0 B steady-state allocations
                 for (int t = 0; t < 5; t++) sim.Step();
-                long before = GC.GetAllocatedBytesForCurrentThread();
-                for (int t = 0; t < 15; t++) sim.Step();
-                steadyAlloc = GC.GetAllocatedBytesForCurrentThread() - before;
+                steadyAlloc = 0L;
+                allocDiag = string.Empty;
+                if (measureAlloc)
+                {
+                    using NoGcAllocationWindow noGc = new();
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+                    for (int t = 0; t < 15; t++) sim.Step();
+                    steadyAlloc = GC.GetAllocatedBytesForCurrentThread() - before;
+                    allocDiag = noGc.Describe(steadyAlloc);
+                }
+                else
+                {
+                    for (int t = 0; t < 15; t++) sim.Step();
+                }
 
                 for (int t = 0; t < 300 && garrison.IsContested(world, panelka.Id); t++)
                 {
@@ -880,11 +891,12 @@ public sealed class BuildingGarrisonTests
             }
         }
 
-        ulong hashA = RunCqb(out bool contestedA, out bool clearedA, out long allocA);
-        ulong hashB = RunCqb(out bool contestedB, out bool clearedB, out long _);
+        // First run warms up JIT and static paths; second run measures steady-state allocations inside NoGcAllocationWindow
+        ulong hashA = RunCqb(measureAlloc: false, out bool contestedA, out bool clearedA, out _, out _);
+        ulong hashB = RunCqb(measureAlloc: true, out bool contestedB, out bool clearedB, out long allocB, out string allocDiagB);
         Assert.True(contestedA && contestedB);
         Assert.True(clearedA && clearedB, "4 assaulting riflemen should clear 2 defenders in CQB.");
-        Assert.Equal(0L, allocA);
+        Assert.True(allocB == 0L, allocDiagB);
         Assert.Equal(hashA, hashB);
     }
 

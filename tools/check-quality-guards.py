@@ -3,8 +3,8 @@
 
 Checks:
 1. No forbidden Unicode en-dash (U+2013) or em-dash (U+2014) in text files, diffs, or commit messages.
-2. Any xUnit test file under tests/ (outside tests/Benchmarks/) that calls
-   GC.GetAllocatedBytesForCurrentThread must also use NoGcAllocationWindow.
+2. Every GC.GetAllocatedBytesForCurrentThread call in xUnit tests under tests/ (outside
+   tests/Benchmarks/) must be lexically inside an active NoGcAllocationWindow using scope.
 3. No whitespace/conflict-marker errors when running in staged or diff-base mode.
 4. No AI attribution or Co-Authored-By trailers in commit messages.
 """
@@ -18,11 +18,25 @@ import sys
 from pathlib import Path
 
 FORBIDDEN_DASHES = ("\u2013", "\u2014")
-ALLOC_CALL = "GC.GetAllocatedBytesForCurrentThread"
-NO_GC_WINDOW = "NoGcAllocationWindow"
+ALLOC_CALL_RE = re.compile(r"\bGC\s*\.\s*GetAllocatedBytesForCurrentThread\b")
+USING_DECL_RE = re.compile(
+    r"\busing\s+(?:var|NoGcAllocationWindow\??)\s+\w+\s*=\s*[^;]*(?:new\s+NoGcAllocationWindow\s*\(|new\s*\()"
+)
+USING_BLOCK_RE = re.compile(
+    r"\busing\s*\(.*(?:new\s+NoGcAllocationWindow\s*\(|\bNoGcAllocationWindow\??\s+\w+\s*=\s*new\s*\()",
+    re.DOTALL,
+)
+SCOPE_TOKEN_RE = re.compile(r"\{|\}|;|\bGC\s*\.\s*GetAllocatedBytesForCurrentThread\b")
+
 COMMIT_FORBIDDEN_PATTERNS = (
     (re.compile(r"^\s*co-authored-by\s*:", re.IGNORECASE), "Co-Authored-By trailer"),
-    (re.compile(r"\bgenerated\s+(?:with|by)\b", re.IGNORECASE), "AI attribution phrase"),
+    (
+        re.compile(
+            r"(?:\U0001F916\s*generated\s+(?:with|by)\b|\bgenerated\s+(?:with|by)\s+(?:claude|chatgpt|gpt|copilot|gemini|cursor|codex|antigravity|ai\b))",
+            re.IGNORECASE,
+        ),
+        "AI attribution phrase",
+    ),
 )
 
 
@@ -51,6 +65,104 @@ def is_guarded_test_file(rel_path: str) -> bool:
     return True
 
 
+def strip_csharp_comments_and_strings(src: str) -> str:
+    """Replace C# comments and string/char literals while preserving line numbers."""
+    out: list[str] = []
+    i = 0
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        if ch == "/" and i + 1 < n and src[i + 1] == "/":
+            while i < n and src[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and src[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (src[i] == "*" and src[i + 1] == "/"):
+                if src[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i += 2
+        elif (
+            (ch == "@" and i + 1 < n and src[i + 1] == '"')
+            or (ch == "@" and i + 2 < n and src[i + 1] == "$" and src[i + 2] == '"')
+            or (ch == "$" and i + 2 < n and src[i + 1] == "@" and src[i + 2] == '"')
+        ):
+            out.append('""')
+            i += 2 if ch == "@" and src[i + 1] == '"' else 3
+            while i < n:
+                if src[i] == '"':
+                    if i + 1 < n and src[i + 1] == '"':
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                if src[i] == "\n":
+                    out.append("\n")
+                i += 1
+        elif ch == '"':
+            out.append('""')
+            i += 1
+            while i < n:
+                if src[i] == "\\":
+                    i += 2
+                    continue
+                if src[i] == '"':
+                    i += 1
+                    break
+                if src[i] == "\n":
+                    out.append("\n")
+                i += 1
+        elif ch == "'":
+            out.append("''")
+            i += 1
+            while i < n:
+                if src[i] == "\\":
+                    i += 2
+                    continue
+                if src[i] == "'":
+                    i += 1
+                    break
+                i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def find_unwrapped_alloc_calls(text: str) -> list[int]:
+    """Return 1-based line numbers of GC.GetAllocatedBytesForCurrentThread calls outside NoGcAllocationWindow."""
+    if not ALLOC_CALL_RE.search(text):
+        return []
+    clean = strip_csharp_comments_and_strings(text)
+    if not ALLOC_CALL_RE.search(clean):
+        return []
+
+    scopes: list[bool] = [False]
+    stmt_start = 0
+    unwrapped_lines: list[int] = []
+
+    for match in SCOPE_TOKEN_RE.finditer(clean):
+        tok = match.group(0)
+        if tok == "{":
+            header = clean[stmt_start : match.start()]
+            scopes.append(bool(USING_BLOCK_RE.search(header)))
+            stmt_start = match.end()
+        elif tok == "}":
+            if len(scopes) > 1:
+                scopes.pop()
+            stmt_start = match.end()
+        elif tok == ";":
+            stmt = clean[stmt_start : match.end()]
+            if USING_DECL_RE.search(stmt):
+                scopes[-1] = True
+            stmt_start = match.end()
+        else:
+            if not any(scopes):
+                line_no = clean.count("\n", 0, match.start()) + 1
+                unwrapped_lines.append(line_no)
+    return unwrapped_lines
+
+
 def find_forbidden_dashes(text: str) -> list[tuple[int, str]]:
     hits: list[tuple[int, str]] = []
     for line_no, line in enumerate(text.splitlines(), start=1):
@@ -71,10 +183,10 @@ def check_text_content(rel_path: str, data: bytes, errors: list[str]) -> None:
             f"{rel_path}:{line_no}: forbidden {dash_name}. Use standard ASCII hyphen (-) instead."
         )
     if is_guarded_test_file(rel_path):
-        if ALLOC_CALL in text and NO_GC_WINDOW not in text:
+        for line_no in find_unwrapped_alloc_calls(text):
             errors.append(
-                f"{rel_path}: calls {ALLOC_CALL} without {NO_GC_WINDOW}. "
-                "Wrap zero-allocation measurements in NoGcAllocationWindow to avoid parallel GC flakes."
+                f"{rel_path}:{line_no}: calls GC.GetAllocatedBytesForCurrentThread outside an active NoGcAllocationWindow scope. "
+                "Wrap each zero-allocation measurement in NoGcAllocationWindow to avoid parallel GC flakes."
             )
 
 

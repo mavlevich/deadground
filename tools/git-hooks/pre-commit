@@ -4,8 +4,14 @@ set -euo pipefail
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 
+python_bin="$(command -v python3 || command -v python || true)"
+if [[ -z "$python_bin" ]]; then
+    echo "ERROR: python3 (or python) is required for pre-commit quality guards." >&2
+    exit 1
+fi
+
 # 1. Fast text, whitespace, conflict-marker, dash, and NoGcAllocationWindow guards on staged files
-python3 "$repo_root/tools/check-quality-guards.py" --staged
+"$python_bin" "$repo_root/tools/check-quality-guards.py" --staged
 
 # 2. Fast targeted C# format check on staged .cs files (when project assets are already restored)
 if command -v dotnet >/dev/null 2>&1 && [[ -f "$repo_root/src/Engine.Core/obj/project.assets.json" ]]; then
@@ -15,7 +21,9 @@ if command -v dotnet >/dev/null 2>&1 && [[ -f "$repo_root/src/Engine.Core/obj/pr
     done < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.cs')
 
     if [[ ${#staged_cs[@]} -gt 0 ]]; then
-        if ! dotnet format DeadGround.sln --verify-no-changes --no-restore --include "${staged_cs[@]}" >/dev/null; then
+        format_output=""
+        if ! format_output="$(dotnet format DeadGround.sln --verify-no-changes --no-restore --include "${staged_cs[@]}" 2>&1)"; then
+            printf '%s\n' "$format_output" >&2
             echo "" >&2
             echo "ERROR: C# formatting check failed for staged files." >&2
             echo "Run 'dotnet format DeadGround.sln' and re-stage before committing." >&2
