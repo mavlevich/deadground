@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+msg_file="${1:-}"
+
+if [[ -z "$msg_file" || ! -f "$msg_file" ]]; then
+    exit 0
+fi
+
+python3 "$repo_root/tools/check-quality-guards.py" --commit-msg "$msg_file"

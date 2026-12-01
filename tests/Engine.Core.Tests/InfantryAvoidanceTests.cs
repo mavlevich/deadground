@@ -1,5 +1,6 @@
 using System.Numerics;
 using DeadGround.Engine;
+using DeadGround.Rules.Tests;
 using Xunit;
 
 namespace DeadGround.Engine.Tests;
@@ -65,7 +66,7 @@ public sealed class InfantryAvoidanceTests
     [Fact]
     public void Infantry_OrderedBehindParkedTank_BypassesTankSmoothlyAndReachesDestination()
     {
-        static void RunScenario(bool measureAlloc, out float distToGoal, out int detours, out long maxSteadyAlloc)
+        static void RunScenario(bool measureAlloc, out float distToGoal, out int detours, out long maxSteadyAlloc, out string allocDiag)
         {
             (NavigationSystem nav, WorldState world, Simulation sim) = CreateHarness();
             using (sim)
@@ -77,21 +78,45 @@ public sealed class InfantryAvoidanceTests
 
                 Assert.True(sim.TryEnqueue(1, new MoveCommand(1u, sim.Tick, soldier, goal)));
 
-                maxSteadyAlloc = 0;
-                for (int t = 0; t < 180; t++)
+                for (int t = 0; t < 5; t++)
                 {
-                    long before = measureAlloc && t >= 5 ? GC.GetAllocatedBytesForCurrentThread() : 0;
                     sim.Step();
-                    if (measureAlloc && t >= 5)
-                    {
-                        long delta = GC.GetAllocatedBytesForCurrentThread() - before;
-                        if (delta > maxSteadyAlloc) maxSteadyAlloc = delta;
-                    }
-
                     world.TryGetUnit(tank, out UnitState tankState);
                     world.TryGetUnit(soldier, out UnitState solState);
                     float dist = Vector2.Distance(tankState.Position, solState.Position);
-                    Assert.True(dist >= 3.6f - 0.05f, $"Infantry penetrated parked tank at tick {t}: dist={dist:F2}m");
+                    if (dist < 3.6f - 0.05f)
+                    {
+                        Assert.Fail($"Infantry penetrated parked tank at tick {t}: dist={dist:F2}m");
+                    }
+                }
+
+                maxSteadyAlloc = 0;
+                allocDiag = string.Empty;
+                using (NoGcAllocationWindow? noGc = measureAlloc ? new NoGcAllocationWindow() : null)
+                {
+                    for (int t = 5; t < 180; t++)
+                    {
+                        long before = measureAlloc ? GC.GetAllocatedBytesForCurrentThread() : 0;
+                        sim.Step();
+                        if (measureAlloc)
+                        {
+                            long delta = GC.GetAllocatedBytesForCurrentThread() - before;
+                            if (delta > maxSteadyAlloc) maxSteadyAlloc = delta;
+                        }
+
+                        world.TryGetUnit(tank, out UnitState tankState);
+                        world.TryGetUnit(soldier, out UnitState solState);
+                        float dist = Vector2.Distance(tankState.Position, solState.Position);
+                        if (dist < 3.6f - 0.05f)
+                        {
+                            Assert.Fail($"Infantry penetrated parked tank at tick {t}: dist={dist:F2}m");
+                        }
+                    }
+
+                    if (noGc is not null)
+                    {
+                        allocDiag = noGc.Describe(maxSteadyAlloc);
+                    }
                 }
 
                 world.TryGetUnit(soldier, out UnitState finalSol);
@@ -101,12 +126,12 @@ public sealed class InfantryAvoidanceTests
         }
 
         // Warm up JIT and static paths first so CI thread-allocation measurement is order-independent
-        RunScenario(measureAlloc: false, out _, out _, out _);
-        RunScenario(measureAlloc: true, out float distToGoal, out int detours, out long maxSteadyAlloc);
+        RunScenario(measureAlloc: false, out _, out _, out _, out _);
+        RunScenario(measureAlloc: true, out float distToGoal, out int detours, out long maxSteadyAlloc, out string allocDiag);
 
         Assert.True(distToGoal <= 0.5f, $"Infantry must bypass parked tank and reach destination (60,76), dist={distToGoal:F2}m.");
         Assert.True(detours >= 1, "Expected at least one local detour around the parked tank.");
-        Assert.Equal(0L, maxSteadyAlloc);
+        Assert.True(maxSteadyAlloc == 0L, allocDiag);
     }
 
     [Fact]

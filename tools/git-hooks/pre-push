@@ -1,12 +1,39 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+zero_sha="0000000000000000000000000000000000000000"
+has_non_delete_ref=0
+saw_stdin_ref=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [[ -z "${local_ref:-}" ]] && continue
+    saw_stdin_ref=1
+    if [[ "$local_sha" != "$zero_sha" ]]; then
+        has_non_delete_ref=1
+    fi
+done
+
+if [[ $saw_stdin_ref -eq 1 && $has_non_delete_ref -eq 0 ]]; then
+    echo "Skipping pre-push checks for remote branch deletion."
+    exit 0
+fi
+
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 
 echo "Running pre-push checks..."
 
-# 1. Verify C# code formatting
+# 1. Repository quality guards (whitespace/conflicts, en/em dashes, NoGcAllocationWindow)
+echo "--> Checking repository quality guards..."
+python3 "$repo_root/tools/check-quality-guards.py" --diff-base auto
+
+# 2. Ensure NuGet assets are present in fresh worktrees
+if [[ ! -f "$repo_root/src/Engine.Core/obj/project.assets.json" ]]; then
+    echo "--> Restoring NuGet packages..."
+    dotnet restore DeadGround.sln -v q
+fi
+
+# 3. Verify C# code formatting
 echo "--> Checking code formatting (dotnet format)..."
 if ! dotnet format DeadGround.sln --verify-no-changes --no-restore; then
     echo "" >&2
@@ -15,37 +42,39 @@ if ! dotnet format DeadGround.sln --verify-no-changes --no-restore; then
     exit 1
 fi
 
-# 2. Check for forbidden en/em dashes in tracked source files
-echo "--> Checking for forbidden en/em dashes..."
-if python3 -c '
-import subprocess, sys
-try:
-    diff = subprocess.check_output(["git", "diff", "@{u}...HEAD"], stderr=subprocess.DEVNULL)
-except Exception:
-    diff = subprocess.check_output(["git", "diff", "HEAD~1...HEAD"], stderr=subprocess.DEVNULL)
-
-if b"\xe2\x80\x93" in diff or b"\xe2\x80\x94" in diff:
-    print("ERROR: Found forbidden en-dash (\u2013) or em-dash (\u2014) in commits to push!", file=sys.stderr)
-    print("Use standard ASCII hyphen (-) instead.", file=sys.stderr)
-    sys.exit(1)
-'; then
-    :
-else
-    exit 1
-fi
-
-# 3. Verify solution build
-echo "--> Checking solution build..."
-if ! dotnet build DeadGround.sln --no-restore -v q; then
+# 4. Verify Release solution build (matches CI)
+echo "--> Checking Release solution build..."
+if ! dotnet build DeadGround.sln --configuration Release --no-restore -v q; then
     echo "ERROR: Solution build failed!" >&2
     exit 1
 fi
 
-# 4. Run fast core tests
-echo "--> Running core tests..."
-if ! dotnet test tests/Engine.Core.Tests/Engine.Core.Tests.csproj --no-build -v q; then
-    echo "ERROR: Core tests failed!" >&2
+# 5. Run fast core tests in Release (and rules tests when rules or content changed)
+echo "--> Running Engine.Core tests (Release)..."
+if ! dotnet test tests/Engine.Core.Tests/Engine.Core.Tests.csproj --configuration Release --no-build -v q; then
+    echo "ERROR: Engine.Core tests failed!" >&2
     exit 1
+fi
+
+base_ref="$(git merge-base origin/main HEAD 2>/dev/null || git rev-parse HEAD~1 2>/dev/null || true)"
+changed_files=""
+if [[ -n "$base_ref" ]]; then
+    changed_files="$(git diff --name-only "$base_ref...HEAD")"
+fi
+
+if [[ -n "$changed_files" ]] && printf '%s\n' "$changed_files" | grep -Eq '^(src/Game\.Rules\.|tests/Game\.Rules\.Tests/|content/)'; then
+    echo "--> Running Game.Rules tests (Release)..."
+    if ! dotnet test tests/Game.Rules.Tests/Game.Rules.Tests.csproj --configuration Release --no-build -v q; then
+        echo "ERROR: Game.Rules tests failed!" >&2
+        exit 1
+    fi
+fi
+
+# 6. Verify Ustye map authoring checks if map authoring files changed
+if [[ -n "$changed_files" ]] && printf '%s\n' "$changed_files" | grep -Eq '^(tools/map-authoring/|maps/ustye/)'; then
+    echo "--> Checking Ustye map authoring artifacts..."
+    python3 "$repo_root/tools/map-authoring/ustye_plan.py" --check
+    python3 -B -m unittest discover -s "$repo_root/tools/map-authoring" -p 'test_*.py' -q
 fi
 
 echo "Pre-push checks passed successfully."

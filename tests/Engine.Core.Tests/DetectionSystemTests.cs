@@ -1,5 +1,6 @@
 using System.Numerics;
 using DeadGround.Engine;
+using DeadGround.Rules.Tests;
 using Xunit;
 
 namespace DeadGround.Tests;
@@ -517,8 +518,10 @@ public sealed class DetectionSystemTests
         // recompiling hot methods with a delay on a slow CI runner, shows up in one window at most;
         // it made this test fail once on macOS with 4,680 bytes.
         long allocated = long.MaxValue;
+        string allocDiag = string.Empty;
         for (int window = 0; window < 3 && allocated != 0; window++)
         {
+            using NoGcAllocationWindow noGc = new();
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < 100; i++)
             {
@@ -526,8 +529,9 @@ public sealed class DetectionSystemTests
                 sim.UpdateKnowledge(k);
             }
             allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            allocDiag = noGc.Describe(allocated);
         }
-        Assert.Equal(0L, allocated);
+        Assert.True(allocated == 0L, allocDiag);
     }
 
     [Fact]

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using DeadGround.Engine;
 using DeadGround.Engine.Net;
+using DeadGround.Rules.Tests;
 using LiteNetLib;
 using Xunit;
 
@@ -2074,25 +2075,30 @@ public sealed class TransportTests
         int serverReceived = 0;
         long serverBytes = 0;
         long serverAllocated = 0;
+        string serverAllocDiag;
         long serverDeadline = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(3000 * System.Diagnostics.Stopwatch.Frequency / 1000.0);
-        while (serverReceived < packetCount && System.Diagnostics.Stopwatch.GetTimestamp() < serverDeadline)
+        using (NoGcAllocationWindow serverWindow = new())
         {
-            if (serverSent == serverReceived)
+            while (serverReceived < packetCount && System.Diagnostics.Stopwatch.GetTimestamp() < serverDeadline)
             {
-                int batchSize = Math.Min(server.MaxPacketsPerPeer, packetCount - serverSent);
-                for (int i = 0; i < batchSize; i++) Assert.True(client.TrySend(payload));
-                serverSent += batchSize;
-            }
+                if (serverSent == serverReceived)
+                {
+                    int batchSize = Math.Min(server.MaxPacketsPerPeer, packetCount - serverSent);
+                    for (int i = 0; i < batchSize; i++) Assert.True(client.TrySend(payload));
+                    serverSent += batchSize;
+                }
 
-            long serverBefore = GC.GetAllocatedBytesForCurrentThread();
-            server.Poll();
-            while (server.TryReceive(out _, out _, rxBuffer, out int len))
-            {
-                serverReceived++;
-                serverBytes += len;
+                long serverBefore = GC.GetAllocatedBytesForCurrentThread();
+                server.Poll();
+                while (server.TryReceive(out _, out _, rxBuffer, out int len))
+                {
+                    serverReceived++;
+                    serverBytes += len;
+                }
+                serverAllocated += GC.GetAllocatedBytesForCurrentThread() - serverBefore;
+                if (serverReceived < packetCount) Thread.Sleep(1);
             }
-            serverAllocated += GC.GetAllocatedBytesForCurrentThread() - serverBefore;
-            if (serverReceived < packetCount) Thread.Sleep(1);
+            serverAllocDiag = serverWindow.Describe(serverAllocated);
         }
 
         Assert.True(server.IsPlayerConnected(1));
@@ -2100,7 +2106,7 @@ public sealed class TransportTests
         Assert.Equal(0L, server.ReliableOverflowDisconnects);
         Assert.Equal(packetCount, serverReceived);
         Assert.Equal(packetCount * payloadSize, serverBytes);
-        Assert.Equal(0L, serverAllocated);
+        Assert.True(serverAllocated == 0L, serverAllocDiag);
 
         // Measure Client steady-state receive path over UDP for 100 packets of 100 bytes
         for (int i = 0; i < packetCount; i++)
@@ -2108,27 +2114,33 @@ public sealed class TransportTests
             Assert.True(server.TrySend(1, payload, reliable: false));
         }
 
-        long clientBefore = GC.GetAllocatedBytesForCurrentThread();
         int clientReceived = 0;
         long clientBytes = 0;
+        long clientAllocated;
+        string clientAllocDiag;
         long clientDeadline = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(3000 * System.Diagnostics.Stopwatch.Frequency / 1000.0);
-        while (clientReceived < packetCount && System.Diagnostics.Stopwatch.GetTimestamp() < clientDeadline)
+        using (NoGcAllocationWindow clientWindow = new())
         {
-            client.Poll();
-            while (client.TryReceive(rxBuffer, out int len))
+            long clientBefore = GC.GetAllocatedBytesForCurrentThread();
+            while (clientReceived < packetCount && System.Diagnostics.Stopwatch.GetTimestamp() < clientDeadline)
             {
-                clientReceived++;
-                clientBytes += len;
+                client.Poll();
+                while (client.TryReceive(rxBuffer, out int len))
+                {
+                    clientReceived++;
+                    clientBytes += len;
+                }
+                if (clientReceived < packetCount) Thread.Sleep(1);
             }
-            if (clientReceived < packetCount) Thread.Sleep(1);
+            clientAllocated = GC.GetAllocatedBytesForCurrentThread() - clientBefore;
+            clientAllocDiag = clientWindow.Describe(clientAllocated);
         }
-        long clientAllocated = GC.GetAllocatedBytesForCurrentThread() - clientBefore;
 
         Assert.True(client.IsConnected);
         Assert.Equal(0L, client.DroppedUnreliablePackets);
         Assert.Equal(packetCount, clientReceived);
         Assert.Equal(packetCount * payloadSize, clientBytes);
-        Assert.Equal(0L, clientAllocated);
+        Assert.True(clientAllocated == 0L, clientAllocDiag);
     }
 
     private sealed class BacklogTransport(int initialCount) : ITransport

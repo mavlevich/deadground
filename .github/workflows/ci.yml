@@ -2,7 +2,12 @@ name: Build and test
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -19,6 +24,13 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/Directory.Build.props', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
       - name: Restore
         run: dotnet restore DeadGround.sln
       - name: Build all projects
@@ -51,6 +63,17 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/Directory.Build.props', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+      - name: Verify repository quality guards
+        run: |
+          python3 tools/check-quality-guards.py --all
+          python3 -B -m unittest tests/test_quality_guards.py -v
       - name: Restore
         run: dotnet restore DeadGround.sln
       - name: Verify C# code formatting
@@ -70,13 +93,33 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/Directory.Build.props', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
       - name: Resolve Godot version
         run: echo "GODOT_VERSION=$(bash tools/godot-version.sh)" >> "$GITHUB_ENV"
+      - name: Cache pinned Godot .NET and export templates
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/godot-ci
+            ~/Library/Application Support/Godot/export_templates
+          key: godot-macos-${{ env.GODOT_VERSION }}
       - name: Install pinned Godot .NET
         run: |
-          curl -fSL -o godot_macos.zip "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_mono_macos.universal.zip"
-          unzip -q godot_macos.zip
-          echo "GODOT_BIN=$PWD/Godot_mono.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+          godot_cache_dir="$HOME/.cache/godot-ci/${GODOT_VERSION}"
+          godot_bin="${godot_cache_dir}/Godot_mono.app/Contents/MacOS/Godot"
+          if [ ! -x "$godot_bin" ]; then
+            mkdir -p "$godot_cache_dir"
+            curl -fSL --retry 3 --retry-delay 5 -o godot_macos.zip "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_mono_macos.universal.zip"
+            unzip -q -o godot_macos.zip -d "$godot_cache_dir"
+            rm -f godot_macos.zip
+          fi
+          echo "GODOT_BIN=$godot_bin" >> "$GITHUB_ENV"
       - name: Install Godot export templates
         run: bash tools/install-templates.sh
       - name: Export macOS client
@@ -91,6 +134,8 @@ jobs:
           grep -Fxq 'M0_CLIENT_SMOKE_OK' macos-smoke.log
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/build/export/macos/extracted/Dead Ground.app/Contents/MacOS/Dead Ground" --headless -- --map-preview ustye --smoke-test) | tee macos-preview-smoke.log
           grep -Fq 'USTYE_MAP_PREVIEW_SMOKE_OK' macos-preview-smoke.log
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/build/export/macos/extracted/Dead Ground.app/Contents/MacOS/Dead Ground" --headless -- --calibration-lineup --smoke-test) | tee macos-calibration-smoke.log
+          grep -Fq 'CALIBRATION_LINEUP_SMOKE_OK' macos-calibration-smoke.log
       - name: Upload macOS client package
         uses: actions/upload-artifact@v6
         with:
@@ -106,19 +151,42 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/Directory.Build.props', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
       - name: Resolve Godot version
         shell: pwsh
         run: |
           . ./tools/godot-version.ps1
           $godotVersion = Get-GodotVersion -RepositoryRoot $PWD.Path
           "GODOT_VERSION=$godotVersion" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Cache pinned Godot .NET and export templates
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/godot-ci
+            ~/AppData/Roaming/Godot/export_templates
+          key: godot-windows-${{ env.GODOT_VERSION }}
       - name: Install pinned Godot .NET
         shell: pwsh
         run: |
           $releaseTag = "$($env:GODOT_VERSION)-stable"
-          Invoke-WebRequest -Uri "https://github.com/godotengine/godot-builds/releases/download/$releaseTag/Godot_v${releaseTag}_mono_win64.zip" -OutFile "godot_win.zip"
-          Expand-Archive -Path "godot_win.zip" -DestinationPath "$env:RUNNER_TEMP\godot"
-          $godotExe = (Get-ChildItem -Path "$env:RUNNER_TEMP\godot" -Recurse -Filter "Godot_v${releaseTag}_mono_win64_console.exe").FullName
+          $cacheDir = Join-Path $env:LOCALAPPDATA "godot-ci\$($env:GODOT_VERSION)"
+          $godotExe = $null
+          if (Test-Path $cacheDir) {
+            $godotExe = (Get-ChildItem -Path $cacheDir -Recurse -Filter "Godot_v${releaseTag}_mono_win64_console.exe" | Select-Object -First 1).FullName
+          }
+          if (-not $godotExe) {
+            New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+            Invoke-WebRequest -Uri "https://github.com/godotengine/godot-builds/releases/download/$releaseTag/Godot_v${releaseTag}_mono_win64.zip" -OutFile "godot_win.zip" -MaximumRetryCount 3 -RetryIntervalSec 5
+            Expand-Archive -Path "godot_win.zip" -DestinationPath $cacheDir -Force
+            Remove-Item -Force "godot_win.zip"
+            $godotExe = (Get-ChildItem -Path $cacheDir -Recurse -Filter "Godot_v${releaseTag}_mono_win64_console.exe" | Select-Object -First 1).FullName
+          }
           if (-not $godotExe) { throw 'Godot console executable was not found in the downloaded archive.' }
           & $godotExe --version
           if ($LASTEXITCODE -ne 0) { throw 'Godot version command failed.' }
@@ -146,6 +214,13 @@ jobs:
             if ($previewExitCode -ne 0) { throw "Exported Windows map preview smoke test failed with exit code $previewExitCode" }
             if (-not ($previewOutput | Select-String -Pattern 'USTYE_MAP_PREVIEW_SMOKE_OK')) {
               throw 'Exported client did not complete the map preview smoke test.'
+            }
+            $calOutput = & "$env:GITHUB_WORKSPACE/build/export/windows/DeadGround.console.exe" --headless -- --calibration-lineup --smoke-test 2>&1
+            $calExitCode = $LASTEXITCODE
+            $calOutput | Write-Output
+            if ($calExitCode -ne 0) { throw "Exported Windows calibration lineup smoke test failed with exit code $calExitCode" }
+            if (-not ($calOutput | Select-String -Pattern 'CALIBRATION_LINEUP_SMOKE_OK')) {
+              throw 'Exported client did not complete the calibration lineup smoke test.'
             }
           } finally {
             Pop-Location
