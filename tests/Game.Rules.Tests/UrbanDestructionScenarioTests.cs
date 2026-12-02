@@ -187,22 +187,29 @@ public sealed class UrbanDestructionScenarioTests
 
         const int measuredTicks = 160;
         long maxAlloc = 0;
+        string allocDiag;
         PlayerKnowledge p1 = new(1);
         PlayerKnowledge p2 = new(2);
+        sim.UpdateKnowledge(p1);
+        sim.UpdateKnowledge(p2);
 
-        for (int i = 0; i < measuredTicks; i++)
+        using (NoGcAllocationWindow noGc = new())
         {
-            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
-            sim.Step();
-            sim.UpdateKnowledge(p1);
-            sim.UpdateKnowledge(p2);
-            long allocDelta = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
-            if (allocDelta > maxAlloc) maxAlloc = allocDelta;
+            for (int i = 0; i < measuredTicks; i++)
+            {
+                long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+                sim.Step();
+                sim.UpdateKnowledge(p1);
+                sim.UpdateKnowledge(p2);
+                long allocDelta = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+                if (allocDelta > maxAlloc) maxAlloc = allocDelta;
+            }
+            allocDiag = noGc.Describe(maxAlloc);
         }
 
         Assert.Equal(120, world.DestructibleStructureCount);
         Assert.True(sim.BuildingDestruction!.TotalFloorsCollapsed > 0, "Expected collapsing sections during 30-building stress test.");
-        Assert.Equal(0, maxAlloc);
+        Assert.True(maxAlloc == 0L, allocDiag);
     }
 
     [Fact]
@@ -307,49 +314,54 @@ public sealed class UrbanDestructionScenarioTests
         bool observedRoofSlot = false;
         bool observedContestedCqb = false;
         long maxAllocDuringFastRope = 0;
+        string fastRopeAllocDiag;
 
-        for (int t = 0; t < 560; t++)
+        using (NoGcAllocationWindow noGc = new())
         {
-            bool measureAlloc = t > 20 &&
-                sim.World.TryGetFlightState(chinookId, out WorldState.UnitFlightState fsCheck) &&
-                fsCheck.FastRopeActive;
-
-            long before = measureAlloc ? GC.GetAllocatedBytesForCurrentThread() : 0;
-            sim.Step();
-            if (measureAlloc)
+            for (int t = 0; t < 560; t++)
             {
-                long delta = GC.GetAllocatedBytesForCurrentThread() - before;
-                if (delta > maxAllocDuringFastRope) maxAllocDuringFastRope = delta;
-            }
+                bool measureAlloc = t > 20 &&
+                    sim.World.TryGetFlightState(chinookId, out WorldState.UnitFlightState fsCheck) &&
+                    fsCheck.FastRopeActive;
 
-            if (sim.World.TryGetFlightState(chinookId, out WorldState.UnitFlightState fs) && fs.FastRopeActive)
-            {
-                // Hover altitude over 13.75m 5-story panelka roof must clear the roof deck (~27.75m above ground)
-                if (fs.Altitude >= 25.0f)
+                long before = measureAlloc ? GC.GetAllocatedBytesForCurrentThread() : 0;
+                sim.Step();
+                if (measureAlloc)
                 {
-                    observedRoofHoverAlt = true;
+                    long delta = GC.GetAllocatedBytesForCurrentThread() - before;
+                    if (delta > maxAllocDuringFastRope) maxAllocDuringFastRope = delta;
                 }
-            }
 
-            if (!observedRoofSlot)
-            {
-                ReadOnlySpan<EntityId> curOccs = sim.Garrison!.GetOccupants(targetSection);
-                for (int k = 0; k < curOccs.Length; k++)
+                if (sim.World.TryGetFlightState(chinookId, out WorldState.UnitFlightState fs) && fs.FastRopeActive)
                 {
-                    if (sim.World.TryGetUnit(curOccs[k], out UnitState u) &&
-                        u.Owner == 1 &&
-                        sim.World.GetGarrisonSlotKind(u.Id) == GarrisonSlotKind.Roof)
+                    // Hover altitude over 13.75m 5-story panelka roof must clear the roof deck (~27.75m above ground)
+                    if (fs.Altitude >= 25.0f)
                     {
-                        observedRoofSlot = true;
-                        break;
+                        observedRoofHoverAlt = true;
                     }
                 }
-            }
 
-            if (sim.Garrison!.IsContested(sim.World, targetSection))
-            {
-                observedContestedCqb = true;
+                if (!observedRoofSlot)
+                {
+                    ReadOnlySpan<EntityId> curOccs = sim.Garrison!.GetOccupants(targetSection);
+                    for (int k = 0; k < curOccs.Length; k++)
+                    {
+                        if (sim.World.TryGetUnit(curOccs[k], out UnitState u) &&
+                            u.Owner == 1 &&
+                            sim.World.GetGarrisonSlotKind(u.Id) == GarrisonSlotKind.Roof)
+                        {
+                            observedRoofSlot = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (sim.Garrison!.IsContested(sim.World, targetSection))
+                {
+                    observedContestedCqb = true;
+                }
             }
+            fastRopeAllocDiag = noGc.Describe(maxAllocDuringFastRope);
         }
 
         Assert.True(observedRoofHoverAlt, "CH-47D must hover at elevated rooftop clearance (>= 25m above ground) during roof Fast-Rope.");
@@ -357,7 +369,7 @@ public sealed class UrbanDestructionScenarioTests
         Assert.Equal(4, sim.Flight!.TotalRoofFastRopeInsertions);
         Assert.Equal(0, sim.World.GetPassengers(chinookId).Length);
         Assert.True(observedContestedCqb, "Fast-roping onto enemy-occupied section 106 must trigger contested CQB.");
-        Assert.Equal(0L, maxAllocDuringFastRope);
+        Assert.True(maxAllocDuringFastRope == 0L, fastRopeAllocDiag);
 
         // Verify surviving Player 1 assault troopers auto-descended into Interior cover and cleared the OPFOR ambush
         int p1In106 = 0;

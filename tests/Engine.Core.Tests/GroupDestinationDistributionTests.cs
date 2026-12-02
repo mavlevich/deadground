@@ -1,4 +1,5 @@
 using System.Numerics;
+using DeadGround.Rules.Tests;
 using Xunit;
 
 namespace DeadGround.Engine.Tests;
@@ -732,33 +733,40 @@ public sealed class GroupDestinationDistributionTests
             GroupDestinationDistribution.ComputePreview(units.AsSpan(), new Vector2(50f, 50f), 0, null, MoveMode.Forward, evaluator);
         }
 
-        long beforeDist = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++)
+        long distAlloc;
+        long prevAlloc;
+        string prevDiag;
+        using (NoGcAllocationWindow noGc = new())
         {
-            GroupDestinationDistribution.Distribute((uint)(i + 1), i, units.AsSpan(), new Vector2(50f, 50f), 0, null, MoveMode.Forward, evaluator);
-        }
-        long distAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeDist;
+            long beforeDist = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+            {
+                GroupDestinationDistribution.Distribute((uint)(i + 1), i, units.AsSpan(), new Vector2(50f, 50f), 0, null, MoveMode.Forward, evaluator);
+            }
+            distAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeDist;
 
-        long beforePrev = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++)
-        {
-            GroupDestinationDistribution.ComputePreview(units.AsSpan(), new Vector2(50f, 50f), 0, null, MoveMode.Forward, evaluator);
-        }
-        long prevAlloc = GC.GetAllocatedBytesForCurrentThread() - beforePrev;
-
-        // If tier 1 JIT compilation occurred during the first sample, verify steady state on subsequent calls
-        if (prevAlloc > 0)
-        {
-            beforePrev = GC.GetAllocatedBytesForCurrentThread();
+            long beforePrev = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < 100; i++)
             {
                 GroupDestinationDistribution.ComputePreview(units.AsSpan(), new Vector2(50f, 50f), 0, null, MoveMode.Forward, evaluator);
             }
             prevAlloc = GC.GetAllocatedBytesForCurrentThread() - beforePrev;
+
+            // If tier 1 JIT compilation occurred during the first sample, verify steady state on subsequent calls
+            if (prevAlloc > 0)
+            {
+                beforePrev = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 100; i++)
+                {
+                    GroupDestinationDistribution.ComputePreview(units.AsSpan(), new Vector2(50f, 50f), 0, null, MoveMode.Forward, evaluator);
+                }
+                prevAlloc = GC.GetAllocatedBytesForCurrentThread() - beforePrev;
+            }
+            prevDiag = noGc.Describe(prevAlloc);
         }
 
         // Preview runs per-frame and must allocate 0 B
-        Assert.Equal(0, prevAlloc);
+        Assert.True(prevAlloc == 0L, prevDiag);
         // Distribute allocates only the owned result array (~504 B per order) to prevent result corruption
         Assert.True(distAlloc <= 100 * 650);
 
@@ -773,12 +781,16 @@ public sealed class GroupDestinationDistributionTests
         {
             nav.ExecuteGroupMove(1, cmd, world);
         }
-        long beforeExec = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++)
+        long execAlloc;
+        using (NoGcAllocationWindow noGcExec = new())
         {
-            nav.ExecuteGroupMove(1, cmd, world);
+            long beforeExec = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+            {
+                nav.ExecuteGroupMove(1, cmd, world);
+            }
+            execAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeExec;
         }
-        long execAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeExec;
         Assert.True(execAlloc <= 100 * 650);
     }
 

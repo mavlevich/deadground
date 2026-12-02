@@ -52,7 +52,7 @@ These are hard rules, enforced for project references, SDK use and resolved comp
 
 - No gameplay logic in Godot nodes. Game rules live in simulation and data. UI and views only show allowed observations and send existing commands.
 - New mechanics must not depend on a map name or a specific model. Drive behavior from terrain layers, unit capabilities, and data files.
-- No allocations in per-tick hot paths: no LINQ, no capturing lambdas, no boxing, no new collections per tick. A change to a hot path ships with an allocation check (for example `GC.GetAllocatedBytesForCurrentThread` before and after N ticks) or a benchmark in `tests/Benchmarks`.
+- No allocations in per-tick hot paths: no LINQ, no capturing lambdas, no boxing, no new collections per tick. A change to a hot path ships with an allocation check (for example `GC.GetAllocatedBytesForCurrentThread` before and after N ticks) or a benchmark in `tests/Benchmarks`. In xUnit tests under `tests/`, always warm up JIT before measuring and wrap `GC.GetAllocatedBytesForCurrentThread` measurements in `NoGcAllocationWindow` so parallel test GC collections never cause false CI flakes (enforced by `tools/check-quality-guards.py`).
 - Simulation changes must stay deterministic: the same seed and the same command log give the same state hash. Changes in `Engine.Core` or `Game.Rules.*` keep the determinism tests green and add a replay or hash check for new mechanics.
 - Simulation time is `int Tick`. No `DateTime` and no accumulated float time in the simulation.
 - No `Random.Shared`. Use the match RNG streams.
@@ -107,7 +107,7 @@ Use `tools/run-client.ps1` on Windows. See [README.md](README.md) for prerequisi
 The client smoke test requires the Godot .NET runtime. Build and xUnit checks
 require only the .NET SDK and restored packages.
 `dotnet format` only formats C# source files. EditorConfig defines editor rules for other file formats.
-Run `git diff --check` and verify zero en dashes or em dashes before review. The repository hook in [tools/git-hooks/pre-push](tools/git-hooks/pre-push) checks C# formatting, dashes, build, and core tests.
+Run `git diff --check` and `python3 tools/check-quality-guards.py --all` before review. Run `bash tools/setup-hooks.sh` once per clone to point `core.hooksPath` to [tools/git-hooks](tools/git-hooks) across the main repo and all worktrees: `pre-commit` checks staged whitespace, dashes, `NoGcAllocationWindow`, and staged C# formatting; `commit-msg` rejects dashes and AI attribution trailers; `pre-push` runs quality guards, formatting, Release build, core tests (plus rules and map-authoring checks when touched), and skips remote branch deletions.
 Benchmark output (`BenchmarkDotNet.Artifacts/`) is git-ignored. Put result summaries in `docs/`, not the raw output.
 
 ## Writing style

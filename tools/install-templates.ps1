@@ -34,7 +34,7 @@ $tempExtract = Join-Path ([System.IO.Path]::GetTempPath()) ("godot_tpl_" + [Syst
 
 try {
     Write-Host "Downloading export templates..."
-    Invoke-WebRequest -Uri $templatesUrl -OutFile $tempFile
+    Invoke-WebRequest -Uri $templatesUrl -OutFile $tempFile -MaximumRetryCount 3 -RetryIntervalSec 5
 
     Write-Host "Extracting templates..."
     Expand-Archive -Path $tempFile -DestinationPath $tempExtract -Force

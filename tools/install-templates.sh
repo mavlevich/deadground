@@ -54,7 +54,7 @@ tmp_file="$(mktemp /tmp/godot_templates_XXXXXX.tpz)"
 trap 'rm -f "$tmp_file"' EXIT
 
 echo "Downloading export templates..."
-curl -fSL --progress-bar -o "$tmp_file" "$TEMPLATES_URL"
+curl -fSL --retry 3 --retry-delay 5 --progress-bar -o "$tmp_file" "$TEMPLATES_URL"
 
 mkdir -p "$target_dir"
 echo "Extracting templates..."

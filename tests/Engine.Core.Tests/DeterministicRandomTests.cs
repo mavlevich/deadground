@@ -1,4 +1,5 @@
 using DeadGround.Engine;
+using DeadGround.Rules.Tests;
 using Xunit;
 
 namespace DeadGround.Core.Tests;
@@ -141,8 +142,10 @@ public sealed class DeterministicRandomTests
         // Tiered JIT recompilation on slow CI runners can trigger a one-time allocation;
         // checking multiple windows ensures we measure steady-state allocations.
         long allocated = long.MaxValue;
+        string allocDiag = string.Empty;
         for (int window = 0; window < 3 && allocated != 0; window++)
         {
+            using NoGcAllocationWindow noGc = new();
             long before = GC.GetAllocatedBytesForCurrentThread();
 
             for (int i = 0; i < 10000; i++)
@@ -154,8 +157,9 @@ public sealed class DeterministicRandomTests
             }
 
             allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            allocDiag = noGc.Describe(allocated);
         }
 
-        Assert.Equal(0, allocated);
+        Assert.True(allocated == 0L, allocDiag);
     }
 }
