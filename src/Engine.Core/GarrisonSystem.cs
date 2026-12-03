@@ -15,9 +15,11 @@ public sealed class GarrisonSystem : ISimulationSystem
     public const float AdjacencyMaxGapMeters = 2.5f;
     public const float AdjacencyMinOverlapMeters = 2.0f;
     public const int AdjacentTransferTicks = 4;
-    public const int FastRopeRoofHoldTicks = 28;
+    public const int FastRopeRoofHoldTicks = 56;
     public const float CqbSameBandDamageMultiplier = 0.45f;
     public const float CqbCrossBandDamageMultiplier = 0.35f;
+    public const float CqbEntrenchedDefenderDamageTakenScale = 0.88f;
+    public const float CqbBreachingAttackerDamageTakenScale = 1.08f;
     private const float FootClearanceRadius = 0.45f;
     private const int ExitFanSlotCount = 20;
     private const int MaxPendingEnterUnits = 1024;
@@ -53,6 +55,7 @@ public sealed class GarrisonSystem : ISimulationSystem
         public PrecomputedRoofPort[] WorldRoofPorts = [];
         public readonly EntityId[] Occupants = new EntityId[BuildingGarrisonProfile.MaxOccupantsPerStructure];
         public int OccupantCount;
+        public int HolderTeam = -1;
         public int ExitCursor;
         public readonly StructureId[] AdjacentStructures = new StructureId[MaxAdjacentPerBuilding];
         public int AdjacentCount;
@@ -296,7 +299,18 @@ public sealed class GarrisonSystem : ISimulationSystem
             world.TryGetGarrison(targetId, out StructureId sB, out GarrisonSlotKind slotB) &&
             sA == sB)
         {
-            return slotA == slotB ? CqbSameBandDamageMultiplier : CqbCrossBandDamageMultiplier;
+            float baseMult = slotA == slotB ? CqbSameBandDamageMultiplier : CqbCrossBandDamageMultiplier;
+            if (_buildings.TryGetValue(sA, out BuildingEntry? entry) &&
+                entry.HolderTeam >= 0 &&
+                world.TryGetUnit(targetId, out UnitState targetUnit))
+            {
+                int targetTeam = world.GetPlayerTeam(targetUnit.Owner);
+                float stanceScale = targetTeam == entry.HolderTeam
+                    ? CqbEntrenchedDefenderDamageTakenScale
+                    : CqbBreachingAttackerDamageTakenScale;
+                return baseMult * stanceScale;
+            }
+            return baseMult;
         }
         return 1.0f;
     }
@@ -554,6 +568,7 @@ public sealed class GarrisonSystem : ISimulationSystem
         }
 
         RemoveOccupant(entry, unitId);
+        RefreshHolderTeam(entry, world);
         world.ClearGarrisonMembership(unitId);
         world.ClearPendingEnterOrder(unitId);
         RemovePendingEnterUnit(unitId);
@@ -592,6 +607,7 @@ public sealed class GarrisonSystem : ISimulationSystem
                 }
                 i++;
             }
+            RefreshHolderTeam(entry, world);
         }
 
         // 1b. Auto-descend fast-roped rooftop assault infantry into sheltered interior floors
@@ -923,6 +939,10 @@ public sealed class GarrisonSystem : ISimulationSystem
         if (slotKind == GarrisonSlotKind.Roof && !CanOccupyRoof(world, entry.Id))
             return false;
 
+        if (entry.OccupantCount == 0)
+        {
+            entry.HolderTeam = unitTeam;
+        }
         entry.Occupants[entry.OccupantCount++] = unitId;
         world.ClearPendingEnterOrder(unitId);
         world.SetGarrisonMembership(unitId, entry.Id, slotKind);
@@ -957,6 +977,11 @@ public sealed class GarrisonSystem : ISimulationSystem
             : requestedSlotKind;
 
         RemoveOccupant(fromEntry, unitId);
+        RefreshHolderTeam(fromEntry, world);
+        if (toEntry.OccupantCount == 0)
+        {
+            toEntry.HolderTeam = unitTeam;
+        }
         toEntry.Occupants[toEntry.OccupantCount++] = unitId;
         world.SetGarrisonMembership(unitId, toEntry.Id, finalSlot);
         world.SetPosition(unitId, toEntry.CenterXZ);
@@ -1099,6 +1124,31 @@ public sealed class GarrisonSystem : ISimulationSystem
             entry.Occupants[index] = entry.Occupants[last];
         }
         entry.Occupants[last] = default;
+        if (entry.OccupantCount == 0)
+        {
+            entry.HolderTeam = -1;
+        }
+    }
+
+    private static void RefreshHolderTeam(BuildingEntry entry, WorldState world)
+    {
+        if (entry.OccupantCount == 0)
+        {
+            entry.HolderTeam = -1;
+            return;
+        }
+        int soleTeam = -1;
+        for (int i = 0; i < entry.OccupantCount; i++)
+        {
+            if (!world.TryGetUnit(entry.Occupants[i], out UnitState occ))
+                continue;
+            int team = world.GetPlayerTeam(occ.Owner);
+            if (soleTeam < 0)
+                soleTeam = team;
+            else if (soleTeam != team)
+                return; // Still contested: keep incumbent HolderTeam until defenders are cleared
+        }
+        entry.HolderTeam = soleTeam;
     }
 
     private Vector2 ResolveWalkableEntrance(Vector2 rawEntrance)

@@ -79,8 +79,13 @@ internal sealed class BuildingGarrisonView : IDisposable
         public BuildingGarrisonProfile GarrisonProfile = null!;
         public NumericsVector2 CenterXZ;
         public NumericsVector2 EntranceWorldPos;
+        public NumericsVector2 RoofAccessDoorWorldXZ;
+        public NumericsVector2 RoofAccessDoorOutwardXZ;
+        public float RoofAccessDoorApproachYaw;
         public float GroundY;
         public float YawRad;
+        public float CqbVfxTimer;
+        public int CqbVfxStep;
         public WorldFiringPort[] FiringPorts = [];
         public WorldRoofPort[] RoofPorts = [];
         public readonly StructureId[] AdjacentStructures = new StructureId[MaxAdjacentPerBuilding];
@@ -234,6 +239,11 @@ internal sealed class BuildingGarrisonView : IDisposable
                     yaw);
             }
 
+            // Walk-in rooftop stairwell exit penthouse door sits at Godot local (-1.80, +1.50) facing +Z
+            NumericsVector2 roofDoorOffset = GarrisonMath.RotateLocalDirection(spec.YawRad, -1.80f, 2.45f);
+            NumericsVector2 roofDoorOutward = GarrisonMath.RotateLocalDirection(spec.YawRad, 0f, 1f);
+            float roofDoorApproachYaw = MathF.Atan2(roofDoorOutward.X, roofDoorOutward.Y);
+
             BuildingVisualEntry entry = new()
             {
                 Id = spec.Id,
@@ -242,6 +252,9 @@ internal sealed class BuildingGarrisonView : IDisposable
                 GarrisonProfile = gProfile,
                 CenterXZ = centerXZ,
                 EntranceWorldPos = entrance,
+                RoofAccessDoorWorldXZ = centerXZ + roofDoorOffset,
+                RoofAccessDoorOutwardXZ = roofDoorOutward,
+                RoofAccessDoorApproachYaw = roofDoorApproachYaw,
                 GroundY = groundY,
                 YawRad = spec.YawRad,
                 FiringPorts = worldFiringPorts,
@@ -419,6 +432,32 @@ internal sealed class BuildingGarrisonView : IDisposable
         return false;
     }
 
+    public bool TryGetRoofAccessDoorWorldPos(
+        StructureId structureId,
+        int stackIndex,
+        out Vector3 doorPos,
+        out float approachYaw)
+    {
+        if (_byId.TryGetValue(structureId, out BuildingVisualEntry? entry))
+        {
+            float lateral = ((stackIndex % 3) - 1) * 0.72f;
+            float depth = (stackIndex / 3) * 0.65f;
+            float nx = entry.RoofAccessDoorOutwardXZ.X;
+            float nz = entry.RoofAccessDoorOutwardXZ.Y;
+            float tx = -nz;
+            float tz = nx;
+            doorPos = new Vector3(
+                entry.RoofAccessDoorWorldXZ.X + tx * lateral + nx * depth,
+                entry.Bounds.MaxY + 0.06f,
+                entry.RoofAccessDoorWorldXZ.Y + tz * lateral + nz * depth);
+            approachYaw = entry.RoofAccessDoorApproachYaw;
+            return true;
+        }
+        doorPos = default;
+        approachYaw = 0f;
+        return false;
+    }
+
     public bool TryGetBadgeAtScreenPoint(Vector2 screenPoint, out StructureId structureId)
     {
         for (int i = 0; i < VisibleBadgeCount && i < _badgePool.Length; i++)
@@ -445,7 +484,8 @@ internal sealed class BuildingGarrisonView : IDisposable
         Camera3D? camera,
         float deltaSeconds = 0.016f,
         UnitViewSet? unitViews = null,
-        ContactViewSet? contactViews = null)
+        ContactViewSet? contactViews = null,
+        CombatEffects? combatEffects = null)
     {
         if (_disposed) return;
 
@@ -636,9 +676,44 @@ internal sealed class BuildingGarrisonView : IDisposable
                 ApplyOwnRoofPoses(
                     e,
                     selectedUnits,
+                    isContested,
                     dt,
                     unitViews,
                     ref figCount);
+            }
+
+            // Cinematic indoor CQB window flashes, plaster dust, and muffled grenade bursts
+            if (isContested && combatEffects is not null && e.ObservedFloorsStanding > 0 && e.FiringPorts.Length > 0)
+            {
+                e.CqbVfxTimer -= dt;
+                if (e.CqbVfxTimer <= 0f)
+                {
+                    e.CqbVfxStep++;
+                    e.CqbVfxTimer = 0.14f + ((e.CqbVfxStep * 37) % 9) * 0.01f;
+                    int portIdx = (e.CqbVfxStep * 5 + (e.Id.Value & 7)) % e.FiringPorts.Length;
+                    WorldFiringPort wp = e.FiringPorts[portIdx];
+                    int floorOffset = (e.ObservedFloorsStanding >= 2 && (e.CqbVfxStep & 1) == 1) ? 2 : 1;
+                    float floorY = e.Bounds.MinY + (e.ObservedFloorsStanding - floorOffset) * e.DestructionProfile.FloorHeight;
+                    Vector3 winPos = new(wp.WorldX + wp.NormalX * 0.55f, floorY + wp.LocalY, wp.WorldZ + wp.NormalZ * 0.55f);
+                    Vector3 outNorm = new(wp.NormalX, 0.12f, wp.NormalZ);
+                    bool isGrenade = (e.CqbVfxStep % 4) == 0;
+                    bool isSovietBurst = (e.CqbVfxStep & 1) == 0;
+                    combatEffects.EmitCqbWindowBurst(winPos, outNorm, isGrenade, isSovietBurst);
+
+                    // Return-fire burst from an adjacent window on alternating steps for unmistakable two-way CQB
+                    if (!isGrenade && e.FiringPorts.Length > 2 && (e.CqbVfxStep & 1) == 1)
+                    {
+                        int replyIdx = (portIdx + 2) % e.FiringPorts.Length;
+                        WorldFiringPort rp = e.FiringPorts[replyIdx];
+                        Vector3 replyPos = new(rp.WorldX + rp.NormalX * 0.55f, floorY + rp.LocalY, rp.WorldZ + rp.NormalZ * 0.55f);
+                        Vector3 replyNorm = new(rp.NormalX, 0.12f, rp.NormalZ);
+                        combatEffects.EmitCqbWindowBurst(replyPos, replyNorm, isGrenadeFlash: false, isSovietBurst: !isSovietBurst);
+                    }
+                }
+            }
+            else if (!isContested)
+            {
+                e.CqbVfxTimer = 0f;
             }
 
             // Spotted hostile CURRENT interior real soldier models (red wall-occluded X-Ray ONLY during active CQB)
@@ -822,6 +897,7 @@ internal sealed class BuildingGarrisonView : IDisposable
     private void ApplyOwnRoofPoses(
         BuildingVisualEntry e,
         HashSet<EntityId>? selectedUnits,
+        bool isContested,
         float dt,
         UnitViewSet? unitViews,
         ref int figCount)
@@ -833,14 +909,25 @@ internal sealed class BuildingGarrisonView : IDisposable
         for (int k = 0; k < count; k++)
         {
             EntityId unitId = e.OwnRoofIds[k];
-            WorldRoofPort rp = e.RoofPorts[k % portCount];
-            float lateralJitter = k >= portCount ? 1.15f : 0f;
-            float rx = rp.WorldX + MathF.Cos(rp.YawRad) * lateralJitter;
-            float rz = rp.WorldZ - MathF.Sin(rp.YawRad) * lateralJitter;
-            Vector3 targetPos = new(rx, rp.WorldY, rz);
-            float targetYaw = e.OwnRoofHasAim[k]
-                ? e.OwnRoofAimYaws[k]
-                : (e.HasThreatWatchDir ? MathF.Atan2(-e.ThreatWatchDirX, -e.ThreatWatchDirZ) : rp.YawRad);
+            Vector3 targetPos;
+            float targetYaw;
+            if (isContested && TryGetRoofAccessDoorWorldPos(e.Id, k, out Vector3 doorSpot, out float doorYaw))
+            {
+                // During rooftop CQB breach, stage troopers directly outside the roof stairwell door
+                targetPos = doorSpot;
+                targetYaw = e.OwnRoofHasAim[k] ? e.OwnRoofAimYaws[k] : doorYaw;
+            }
+            else
+            {
+                WorldRoofPort rp = e.RoofPorts[k % portCount];
+                float lateralJitter = k >= portCount ? 1.15f : 0f;
+                float rx = rp.WorldX + MathF.Cos(rp.YawRad) * lateralJitter;
+                float rz = rp.WorldZ - MathF.Sin(rp.YawRad) * lateralJitter;
+                targetPos = new Vector3(rx, rp.WorldY, rz);
+                targetYaw = e.OwnRoofHasAim[k]
+                    ? e.OwnRoofAimYaws[k]
+                    : (e.HasThreatWatchDir ? MathF.Atan2(-e.ThreatWatchDirX, -e.ThreatWatchDirZ) : rp.YawRad);
+            }
 
             ResolveSmoothedOwnPose(unitId, targetPos, targetYaw, dt, out Vector3 posePos, out float poseYaw, out bool isRunning);
             bool unitSelected = selectedUnits is not null && selectedUnits.Contains(unitId);
@@ -850,7 +937,7 @@ internal sealed class BuildingGarrisonView : IDisposable
                     posePos,
                     poseYaw,
                     isRunning,
-                    isAiming: e.OwnRoofHasAim[k] || e.HasThreatWatchDir,
+                    isAiming: e.OwnRoofHasAim[k] || e.HasThreatWatchDir || isContested,
                     isRoof: true,
                     unitSelected,
                     GarrisonXRayMode.None);

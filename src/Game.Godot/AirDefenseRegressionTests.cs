@@ -16,6 +16,7 @@ internal static class AirDefenseRegressionTests
     {
         CheckStrela10VisualAndRig(scene);
         CheckChaparralVisualRigAndEnemyContact(scene);
+        CheckChaparralRailMissileDepletion(scene);
         CheckGuidedMissileFlareAndAirburstEffects(scene);
         CheckFlareContextPanelAndSelectionCard(scene);
         CheckStrela10EnemyContactPresentation(scene);
@@ -237,6 +238,71 @@ internal static class AirDefenseRegressionTests
             card.UpdateSingleOwnUnit(heliObs);
             Require(card.Line1Text.Contains("MISSILE WARNING", StringComparison.Ordinal),
                 $"SelectionCard should show MISSILE WARNING when flagged, got '{card.Line1Text}'.");
+
+            ushort mi8Def = catalog.RequireDefinitionIndex("mi8mt");
+            OwnUnitObservation mi8Obs = new(
+                new EntityId(2),
+                mi8Def,
+                new NumericsVector2(520f, 520f),
+                0,
+                Health: 150,
+                Ammunition: 1000,
+                Altitude: 45f,
+                FlightPhase: FlightPhase.Airborne,
+                AltitudeBand: AltitudeBand.Low,
+                HasFlightCapability: true,
+                FlareCharges: 8);
+            card.UpdateSingleOwnUnit(mi8Obs);
+            Require(!card.Line2Text.Contains("mg_7_62mm_pkt", StringComparison.Ordinal),
+                $"SelectionCard must format Mi-8MT weapon id cleanly, got '{card.Line2Text}'.");
+            Require(card.Line2Text.Contains("PKT", StringComparison.Ordinal),
+                $"SelectionCard should show PKT Door Gun for Mi-8MT, got '{card.Line2Text}'.");
+        }
+        finally
+        {
+            parent.QueueFree();
+        }
+    }
+
+    private static void CheckChaparralRailMissileDepletion(Node3D scene)
+    {
+        Node3D parent = new();
+        scene.AddChild(parent);
+        try
+        {
+            UnitView view = new(
+                unitId: "m48_chaparral",
+                faction: "us",
+                classification: "anti_air",
+                initialCameraSize: 30f);
+            parent.AddChild(view.Root);
+
+            Require(view.RailMissileCount == 4, $"M48 Chaparral LOD0 must expose 4 rail missiles, got {view.RailMissileCount}.");
+            Require(view.VisibleRailMissileCount == 4, $"M48 Chaparral should start with 4 visible missiles, got {view.VisibleRailMissileCount}.");
+
+            view.UpdateAmmunition(12);
+            Require(view.VisibleRailMissileCount == 4, $"Ammo 12 (full 4-rail rack) should show 4 missiles, got {view.VisibleRailMissileCount}.");
+
+            view.UpdateAmmunition(11);
+            Require(view.VisibleRailMissileCount == 3, $"Ammo 11 (1 fired) should show 3 missiles, got {view.VisibleRailMissileCount}.");
+
+            view.UpdateAmmunition(10);
+            Require(view.VisibleRailMissileCount == 2, $"Ammo 10 (2 fired) should show 2 missiles, got {view.VisibleRailMissileCount}.");
+
+            view.UpdateAmmunition(9);
+            Require(view.VisibleRailMissileCount == 1, $"Ammo 9 (3 fired) should show 1 missile, got {view.VisibleRailMissileCount}.");
+
+            view.UpdateAmmunition(8);
+            Require(view.VisibleRailMissileCount == 4, $"Ammo 8 (reloaded ready rack) should show 4 missiles, got {view.VisibleRailMissileCount}.");
+
+            view.UpdateAmmunition(0);
+            Require(view.VisibleRailMissileCount == 0, $"Ammo 0 (empty) should show 0 missiles, got {view.VisibleRailMissileCount}.");
+
+            // Switching to LOD1 must preserve expended rail count
+            view.UpdateAmmunition(10);
+            view.UpdateLod(120f);
+            Require(view.RailMissileCount == 4, $"M48 Chaparral LOD1 must also expose 4 rail missiles, got {view.RailMissileCount}.");
+            Require(view.VisibleRailMissileCount == 2, $"M48 Chaparral LOD1 must preserve 2 visible missiles at ammo=10, got {view.VisibleRailMissileCount}.");
         }
         finally
         {

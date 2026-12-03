@@ -18,9 +18,10 @@ internal static class BuildingGarrisonRegressionTests
     internal static void Run(Node3D scene)
     {
         CheckOwnAndHostileGarrisonFowVisuals(scene);
+        CheckRoofAccessDoorAndContestedCqbVfxZeroAlloc(scene);
         CheckContextActionPanelGarrisonHudAndZeroAlloc(scene);
         Check120SectionsBudgetAndZeroAlloc(scene);
-        GD.Print("BUILDING_GARRISON_REGRESSIONS_OK 3/3 passed: own_xray_and_hostile_fow context_action_hud_zero_alloc benchmark_120_sections_2_draws");
+        GD.Print("BUILDING_GARRISON_REGRESSIONS_OK 4/4 passed: own_xray_and_hostile_fow roof_door_and_cqb_vfx_zero_alloc context_action_hud_zero_alloc benchmark_120_sections_2_draws");
     }
 
     private static void CheckOwnAndHostileGarrisonFowVisuals(Node3D scene)
@@ -324,6 +325,92 @@ internal static class BuildingGarrisonRegressionTests
             Require(view.ActiveXRayCount == 120, $"Expected 120 active wall-occluded X-Ray models, got {view.ActiveXRayCount}.");
             Require(view.ActiveMultiMeshDrawCalls == 0, $"Expected 0 extra MultiMesh draw calls (real UnitViews drive figures), got {view.ActiveMultiMeshDrawCalls}.");
             Require(alloc == 0L, $"BuildingGarrisonView steady-state Update across 120 sections must allocate 0 bytes, got {alloc}.");
+        }
+        finally
+        {
+            host3D.GetParent()?.RemoveChild(host3D);
+            host3D.QueueFree();
+        }
+    }
+
+    private static void CheckRoofAccessDoorAndContestedCqbVfxZeroAlloc(Node3D scene)
+    {
+        StaticGeometry geometry = UrbanDestructionPlaygroundScenario.CreateStaticGeometry();
+        UnitCatalog catalog = ColdWarContent.LoadCatalog();
+        ushort sovietRifleIdx = catalog.RequireDefinitionIndex("soviet_rifleman");
+        ushort usRifleIdx = catalog.RequireDefinitionIndex("us_rifleman");
+        StructureId section101 = new(101);
+
+        Node3D host3D = new() { Name = "RoofDoorCqbVfxTestHost" };
+        scene.AddChild(host3D);
+        CombatEffects effects = new(geometry.HeightMap, geometry);
+        host3D.AddChild(effects);
+
+        try
+        {
+            using BuildingGarrisonView view = new(host3D, geometry, geometry.DestructibleBuildings);
+
+            Require(
+                view.TryGetRoofAccessDoorWorldPos(section101, 0, out Vector3 doorPos, out _),
+                "Panelka section 101 must expose a rooftop stairwell access door threshold.");
+            OpaqueStructure bounds = geometry.Structures.First(s => s.Id == section101);
+            Require(
+                doorPos.X >= bounds.Min.X && doorPos.X <= bounds.Max.X &&
+                doorPos.Z >= bounds.Min.Z && doorPos.Z <= bounds.Max.Z &&
+                doorPos.Y >= bounds.Max.Y - 0.5f,
+                $"Roof stairwell door threshold {doorPos} must sit on top of section 101 roof deck.");
+
+            ClientReplica replica = new();
+            byte[] snapBuf = new byte[WireProtocol.MaxMessageSize];
+            OwnUnitObservation ownUnit = new(
+                Id: new EntityId(101),
+                Definition: sovietRifleIdx,
+                Position: new NumericsVector2((bounds.Min.X + bounds.Max.X) * 0.5f, (bounds.Min.Z + bounds.Max.Z) * 0.5f),
+                SupportSurface: 0,
+                Health: 100,
+                GarrisonStructureId: section101,
+                GarrisonSlotKind: GarrisonSlotKind.Interior);
+            ContactObservation hostile = new(
+                new ContactId(201),
+                ContactState.Current,
+                ContactClassification.Infantry,
+                usRifleIdx,
+                ownUnit.Position,
+                LastSeenTick: 10,
+                GarrisonStructureId: section101,
+                GarrisonSlotKind: GarrisonSlotKind.Interior);
+            ApplySnapshot(replica, snapBuf, seq: 1, tick: 10, [ownUnit], [hostile]);
+
+            HashSet<EntityId> selected = [];
+
+            // Warmup JIT and trigger multiple CQB window bursts (including grenade flash)
+            for (int w = 0; w < 24; w++)
+            {
+                view.Update(replica, selected, default, showEntranceHint: false, camera: null, deltaSeconds: 0.08f, combatEffects: effects);
+                effects.Update(0.08);
+            }
+
+            bool sawActiveVfx = false;
+            for (int i = 0; i < effects.MuzzleFlashes.Length; i++)
+            {
+                if (effects.MuzzleFlashes[i].Active) { sawActiveVfx = true; break; }
+            }
+            if (!sawActiveVfx)
+            {
+                for (int i = 0; i < effects.SmokePuffs.Length; i++)
+                {
+                    if (effects.SmokePuffs[i].Active) { sawActiveVfx = true; break; }
+                }
+            }
+            Require(sawActiveVfx, "Contested CQB inside panelka must emit window muzzle flashes and plaster smoke puffs.");
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 60; f++)
+            {
+                view.Update(replica, selected, default, showEntranceHint: false, camera: null, deltaSeconds: 0.05f, combatEffects: effects);
+            }
+            long alloc = GC.GetAllocatedBytesForCurrentThread() - before;
+            Require(alloc == 0L, $"Contested CQB window VFX emission must allocate 0 bytes in steady state, got {alloc}.");
         }
         finally
         {

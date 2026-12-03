@@ -912,6 +912,7 @@ internal sealed partial class SelectionCard : PanelContainer
         "mg_12_7mm_m2hb" => "12.7mm M2HB HMG",
         "mg_7_62mm_m60" => "7.62mm M60 MG",
         "mg_7_62mm_m60d" => "Twin 7.62mm M60D Door Guns",
+        "mg_7_62mm_pkt" => "7.62mm PKT Door Gun",
         "rifle_5_56mm_m16a1" => "5.56mm M16A1 Rifle",
         "rocket_122mm_9m22u" => "122mm 9M22U Rockets",
         "sam_9m37" => "9M37M IR SAM",
