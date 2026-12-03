@@ -23,7 +23,14 @@ internal sealed class ContactView
         Node3D? RearRotor,
         Node3D? FrontRotorBlur,
         Node3D? RearRotorBlur,
+        Node3D? MainRotor,
+        Node3D? TailRotor,
+        Node3D? MainRotorBlur,
+        Node3D? TailRotorBlur,
+        Vector3 MainRotorBindRotation,
         Node3D? RearRamp,
+        Node3D? RearDoorLeft,
+        Node3D? RearDoorRight,
         Node3D[] LaunchTubes,
         GeometryInstance3D[] AllMeshes);
 
@@ -43,7 +50,14 @@ internal sealed class ContactView
     private Node3D? _rearRotor;
     private Node3D? _frontRotorBlur;
     private Node3D? _rearRotorBlur;
+    private Node3D? _mainRotor;
+    private Node3D? _tailRotor;
+    private Node3D? _mainRotorBlur;
+    private Node3D? _tailRotorBlur;
+    private Vector3 _mainRotorBindRotation;
     private Node3D? _rearRamp;
+    private Node3D? _rearDoorLeft;
+    private Node3D? _rearDoorRight;
     private Node3D[] _launchTubes = Array.Empty<Node3D>();
     private GeometryInstance3D[] _allMeshes = [];
     private bool _hostileCqbXRayActive;
@@ -347,7 +361,8 @@ internal sealed class ContactView
                 if (_gunPitch is not null)
                     _gunPitch.Rotation = new Vector3(_gunPitchRad, 0, 0);
 
-                if (isHelicopter || _frontRotor is not null || _frontRotorBlur is not null)
+                if (isHelicopter || _frontRotor is not null || _frontRotorBlur is not null ||
+                    _mainRotor is not null || _mainRotorBlur is not null)
                 {
                     bool airborne = contact.FlightPhase != FlightPhase.Ground || _altitude > 0.25f;
                     _rotorAngle = Mathf.Wrap(_rotorAngle + (airborne ? 1.1f : 0.14f), 0f, Mathf.Tau);
@@ -371,9 +386,37 @@ internal sealed class ContactView
                         _rearRotorBlur.Visible = airborne;
                         if (airborne) _rearRotorBlur.Rotation = new Vector3(0f, -_rotorAngle * 0.25f, 0f);
                     }
+                    if (_mainRotor is not null)
+                    {
+                        _mainRotor.Visible = !airborne;
+                        if (!airborne) _mainRotor.Rotation = new Vector3(_mainRotorBindRotation.X, -_rotorAngle, 0f);
+                    }
+                    if (_tailRotor is not null)
+                    {
+                        _tailRotor.Visible = !airborne;
+                        if (!airborne) _tailRotor.Rotation = new Vector3(_rotorAngle * 4.5f, 0f, 0f);
+                    }
+                    if (_mainRotorBlur is not null)
+                    {
+                        _mainRotorBlur.Visible = airborne;
+                        if (airborne) _mainRotorBlur.Rotation = new Vector3(_mainRotorBindRotation.X, -_rotorAngle * 0.25f, 0f);
+                    }
+                    if (_tailRotorBlur is not null)
+                    {
+                        _tailRotorBlur.Visible = airborne;
+                        if (airborne) _tailRotorBlur.Rotation = new Vector3(_rotorAngle * 1.25f, 0f, 0f);
+                    }
                     if (_rearRamp is not null)
                     {
                         _rearRamp.Rotation = new Vector3(airborne ? 0f : Mathf.DegToRad(42f), 0f, 0f);
+                    }
+                    if (_rearDoorLeft is not null)
+                    {
+                        _rearDoorLeft.Rotation = new Vector3(0f, airborne ? 0f : Mathf.DegToRad(-105f), 0f);
+                    }
+                    if (_rearDoorRight is not null)
+                    {
+                        _rearDoorRight.Rotation = new Vector3(0f, airborne ? 0f : Mathf.DegToRad(105f), 0f);
                     }
                 }
 
@@ -559,11 +602,22 @@ internal sealed class ContactView
         Node3D? rearRotor = lodNode.FindChild("RearRotor", recursive: true, owned: false) as Node3D;
         Node3D? frontRotorBlur = lodNode.FindChild("FrontRotorBlur", recursive: true, owned: false) as Node3D;
         Node3D? rearRotorBlur = lodNode.FindChild("RearRotorBlur", recursive: true, owned: false) as Node3D;
+        Node3D? mainRotor = lodNode.FindChild("MainRotor", recursive: true, owned: false) as Node3D;
+        Node3D? tailRotor = lodNode.FindChild("TailRotor", recursive: true, owned: false) as Node3D;
+        Node3D? mainRotorBlur = lodNode.FindChild("MainRotorBlur", recursive: true, owned: false) as Node3D;
+        Node3D? tailRotorBlur = lodNode.FindChild("TailRotorBlur", recursive: true, owned: false) as Node3D;
+        Vector3 mainRotorBindRotation = mainRotor?.Rotation ?? Vector3.Zero;
         Node3D? rearRamp = lodNode.FindChild("RearRamp", recursive: true, owned: false) as Node3D;
+        Node3D? rearDoorLeft = lodNode.FindChild("RearDoorLeft", recursive: true, owned: false) as Node3D;
+        Node3D? rearDoorRight = lodNode.FindChild("RearDoorRight", recursive: true, owned: false) as Node3D;
         UnitView.ConfigureRotorBlurVisual(frontRotorBlur);
         UnitView.ConfigureRotorBlurVisual(rearRotorBlur);
+        UnitView.ConfigureRotorBlurVisual(mainRotorBlur);
+        UnitView.ConfigureRotorBlurVisual(tailRotorBlur);
         UnitView.ConfigureSolidRotorVisual(frontRotor);
         UnitView.ConfigureSolidRotorVisual(rearRotor);
+        UnitView.ConfigureSolidRotorVisual(mainRotor);
+        UnitView.ConfigureSolidRotorVisual(tailRotor);
         if (muzzle is null && isInfantry)
         {
             Vector3 muzzlePos = _isAntiTankInfantry
@@ -597,7 +651,12 @@ internal sealed class ContactView
         }
         Node3D[] launchTubes = tubes is not null ? tubes.ToArray() : Array.Empty<Node3D>();
         GeometryInstance3D[] allMeshes = UnitView.CollectGeometryInstances(lodNode, null);
-        rig = new ContactRig(turret, gunPitch, muzzle, animPlayer, frontRotor, rearRotor, frontRotorBlur, rearRotorBlur, rearRamp, launchTubes, allMeshes);
+        rig = new ContactRig(
+            turret, gunPitch, muzzle, animPlayer,
+            frontRotor, rearRotor, frontRotorBlur, rearRotorBlur,
+            mainRotor, tailRotor, mainRotorBlur, tailRotorBlur, mainRotorBindRotation,
+            rearRamp, rearDoorLeft, rearDoorRight,
+            launchTubes, allMeshes);
         _rigs[lod] = rig;
         return rig;
     }
@@ -612,7 +671,14 @@ internal sealed class ContactView
         _rearRotor = rig.RearRotor;
         _frontRotorBlur = rig.FrontRotorBlur;
         _rearRotorBlur = rig.RearRotorBlur;
+        _mainRotor = rig.MainRotor;
+        _tailRotor = rig.TailRotor;
+        _mainRotorBlur = rig.MainRotorBlur;
+        _tailRotorBlur = rig.TailRotorBlur;
+        _mainRotorBindRotation = rig.MainRotorBindRotation;
         _rearRamp = rig.RearRamp;
+        _rearDoorLeft = rig.RearDoorLeft;
+        _rearDoorRight = rig.RearDoorRight;
         _launchTubes = rig.LaunchTubes;
         _allMeshes = rig.AllMeshes;
         if (_hostileCqbXRayActive)
@@ -639,7 +705,14 @@ internal sealed class ContactView
             _rearRotor = null;
             _frontRotorBlur = null;
             _rearRotorBlur = null;
+            _mainRotor = null;
+            _tailRotor = null;
+            _mainRotorBlur = null;
+            _tailRotorBlur = null;
+            _mainRotorBindRotation = Vector3.Zero;
             _rearRamp = null;
+            _rearDoorLeft = null;
+            _rearDoorRight = null;
             _launchTubes = Array.Empty<Node3D>();
             _nextLaunchTubeIdx = 0;
             _altitude = 0f;

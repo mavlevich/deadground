@@ -547,7 +547,8 @@ internal sealed class WreckView
     {
         // Hide flight rotor blur discs on wrecks so they do not turn into giant solid dark discs.
         string name = node.Name.ToString();
-        if (name == "FrontRotorBlur" || name == "RearRotorBlur")
+        if (name == "FrontRotorBlur" || name == "RearRotorBlur" ||
+            name == "MainRotorBlur" || name == "TailRotorBlur")
         {
             if (node is Node3D blurNode)
             {
@@ -562,17 +563,25 @@ internal sealed class WreckView
 
         if (node is Node3D partNode)
         {
-            if (name == "FrontRotor")
+            if (name == "FrontRotor" || name == "MainRotor")
             {
                 partNode.Rotation = new Vector3(Mathf.DegToRad(9f), Mathf.DegToRad(18f), Mathf.DegToRad(-7f));
             }
-            else if (name == "RearRotor")
+            else if (name == "RearRotor" || name == "TailRotor")
             {
                 partNode.Rotation = new Vector3(Mathf.DegToRad(-11f), Mathf.DegToRad(-24f), Mathf.DegToRad(8f));
             }
             else if (name == "RearRamp")
             {
                 partNode.Rotation = new Vector3(Mathf.DegToRad(26f), 0f, 0f);
+            }
+            else if (name == "RearDoorLeft")
+            {
+                partNode.Rotation = new Vector3(0f, Mathf.DegToRad(-52f), 0f);
+            }
+            else if (name == "RearDoorRight")
+            {
+                partNode.Rotation = new Vector3(0f, Mathf.DegToRad(38f), 0f);
             }
         }
 

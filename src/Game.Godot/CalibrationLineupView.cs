@@ -557,7 +557,8 @@ void fragment() {
             ("brdm2", "soviet", "recon", new(9.5f, 0f, 3.6f), 152f, -10f),
             ("bm21", "soviet", "artillery", new(16.8f, 0f, 3.2f), 152f, 22f),
             ("strela10", "soviet", "anti_air", new(24.5f, 0f, 3.4f), 152f, -18f),
-            ("ch47d", "us", "helicopter", new(37.5f, 0f, 2.5f), 146f, 0f)
+            ("ch47d", "us", "helicopter", new(37.5f, 0f, 2.5f), 146f, 0f),
+            ("mi8mt", "soviet", "helicopter", new(58.0f, 0f, 2.5f), 146f, 0f)
         ];
 
         for (int i = 0; i < vehicles.Length; i++)

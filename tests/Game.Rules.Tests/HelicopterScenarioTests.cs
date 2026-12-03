@@ -34,6 +34,84 @@ public sealed class HelicopterScenarioTests
     }
 
     [Fact]
+    public void ColdWarCatalog_Mi8mt_HasExpectedHistoricalFlightWeaponAndFlareData()
+    {
+        UnitCatalog catalog = ColdWarContent.LoadCatalog();
+        UnitDefinition mi8 = catalog.RequireDefinition("mi8mt");
+
+        Assert.Equal("Mi-8MT", mi8.Name);
+        Assert.Equal("soviet", mi8.Faction);
+        Assert.Equal("helicopter", mi8.Classification);
+        Assert.Equal(24, mi8.PassengerCapacity);
+        Assert.Equal("mg_7_62mm_pkt", mi8.Weapon);
+        Assert.Equal(145, mi8.MaxHealth);
+        Assert.NotNull(mi8.Flight);
+        Assert.Equal(63.9f, mi8.Flight!.CruiseSpeed);
+        Assert.Equal(40.0f, mi8.Flight.LowAltitudeSpeed);
+        Assert.Equal(18.0f, mi8.Flight.LowAltitude);
+        Assert.Equal(55.0f, mi8.Flight.HighAltitude);
+        Assert.Equal(3000.0f, mi8.Flight.MaxSlingWeightKg);
+        Assert.True(mi8.Flight.CanFastRope);
+        Assert.True(mi8.Flight.CanLoadInternalVehicles);
+        Assert.NotNull(mi8.Flares);
+        Assert.Equal(8, mi8.Flares!.Charges);
+
+        WeaponData pkt = Assert.Single(catalog.Weapons!, w => w.Id == "mg_7_62mm_pkt");
+        Assert.True(pkt.CanTargetAir);
+        Assert.Equal(1000, pkt.AmmoCapacity);
+
+        // Verify live simulation flight, boarding, takeoff, flares, and 3,000 kg sling cap for Mi-8MT
+        StaticGeometry geometry = HelicopterPlaygroundScenario.CreateStaticGeometry();
+        OpsRules rules = new(geometry, catalog);
+        WorldState world = new(geometry.HeightMap);
+        ushort mi8Idx = catalog.RequireDefinitionIndex("mi8mt");
+        ushort rifleIdx = catalog.RequireDefinitionIndex("soviet_rifleman");
+        ushort btrIdx = catalog.RequireDefinitionIndex("btr70");
+        UnitDefinition rifleDef = catalog.RequireDefinition("soviet_rifleman");
+        UnitDefinition btrDef = catalog.RequireDefinition("btr70");
+
+        Vector2 pad = HelicopterPlaygroundScenario.SouthLandingZone;
+        EntityId heliId = world.CreateUnit(
+            2, mi8Idx, pad, mi8.Speed, mi8.MaxHealth, catalog.GetAmmoCapacity(mi8), 0f,
+            passengerCapacity: mi8.PassengerCapacity);
+        EntityId trooperId = world.CreateUnit(
+            2, rifleIdx, pad + new Vector2(12f, 0f), rifleDef.Speed, rifleDef.MaxHealth, catalog.GetAmmoCapacity(rifleDef));
+        EntityId btrId = world.CreateUnit(
+            2, btrIdx, pad + new Vector2(24f, 0f), btrDef.Speed, btrDef.MaxHealth, catalog.GetAmmoCapacity(btrDef));
+
+        using Simulation sim = new(world, rules, matchSeed: 2025UL);
+        using LocalSession session = new(sim, player: 2);
+        for (int i = 0; i < 10; i++)
+            session.Advance(1d / Simulation.TickRate);
+
+        // Heavy BTR-70 (11,500 kg) exceeds Mi-8MT 3,000 kg sling hook limit and must be rejected
+        Assert.True(session.OrderHelicopter(heliId, HelicopterOrderKind.SlingPickup, AltitudeBand.High, targetUnit: btrId));
+        for (int i = 0; i < 20; i++)
+            session.Advance(1d / Simulation.TickRate);
+        Assert.True(session.Replica.TryGetOwnUnit(heliId, out OwnUnitObservation afterReject));
+        Assert.Equal(FlightPhase.Ground, afterReject.FlightPhase);
+        Assert.Equal(default, afterReject.SlingLoadId);
+
+        // Board Soviet rifleman, take off in place, and verify airborne cruise altitude and flares
+        Assert.True(session.BoardTransport(trooperId, heliId));
+        for (int i = 0; i < 200; i++)
+            session.Advance(1d / Simulation.TickRate);
+
+        Assert.True(session.Replica.TryGetOwnUnit(heliId, out OwnUnitObservation boarded));
+        Assert.Equal(1, boarded.PassengerCount);
+
+        Assert.True(session.OrderHelicopter(heliId, HelicopterOrderKind.TakeOff, AltitudeBand.High));
+        for (int i = 0; i < 180; i++)
+            session.Advance(1d / Simulation.TickRate);
+
+        Assert.True(session.Replica.TryGetOwnUnit(heliId, out OwnUnitObservation airborne));
+        Assert.Equal(FlightPhase.Airborne, airborne.FlightPhase);
+        Assert.True(airborne.Altitude >= 54.0f, $"Expected Mi-8MT cruise altitude ~55m, got {airborne.Altitude:F2}m.");
+        Assert.Equal(1, airborne.PassengerCount);
+        Assert.Equal(8, airborne.FlareCharges);
+    }
+
+    [Fact]
     public void HelicopterPlayground_SpawnsUnits_FliesOverRiver_AndRejectsInvalidLzs()
     {
         StaticGeometry geometry = HelicopterPlaygroundScenario.CreateStaticGeometry();
