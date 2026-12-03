@@ -89,6 +89,7 @@ internal sealed class BuildingGarrisonView : IDisposable
         public float CqbVfxTimer;
         public int CqbVfxStep;
         public WorldFiringPort[] FiringPorts = [];
+        public bool[] PortBlockedByNeighbor = [];
         public WorldRoofPort[] RoofPorts = [];
         public readonly StructureId[] AdjacentStructures = new StructureId[MaxAdjacentPerBuilding];
         public int AdjacentCount;
@@ -150,9 +151,12 @@ internal sealed class BuildingGarrisonView : IDisposable
     private BadgeSlot[] _badgePool = [];
     private readonly Action<StructureId>? _onBadgeClicked;
 
+    private const int MaxMaskedPortsPerFloor = 16;
+    private const int MaxMaskedFloorRows = 4;
+
     private readonly Dictionary<StructureId, BuildingVisualEntry> _byId;
     private readonly BuildingVisualEntry[] _entries;
-    private readonly bool[] _portUsedMask = new bool[32];
+    private readonly bool[] _portUsedMask = new bool[MaxMaskedPortsPerFloor * MaxMaskedFloorRows];
     private readonly TrackedOwnFigure[] _trackedOwnFigures = new TrackedOwnFigure[MaxTrackedOwnFigures];
     private readonly int _entryCount;
     private int _frameCounter;
@@ -208,19 +212,32 @@ internal sealed class BuildingGarrisonView : IDisposable
             for (int p = 0; p < gProfile.FiringPorts.Length; p++)
             {
                 BuildingFiringPort fp = gProfile.FiringPorts[p];
+                // Align balcony bay firing ports cleanly to the actual Series 1-464 window opening centers
+                // (-4.92 / +2.28 on front +Z balconies, -1.32 / +5.88 on rear -Z balconies)
+                float alignedLocalX = fp.LocalX;
+                if (fp.NormalZ > 0.7f)
+                {
+                    if (MathF.Abs(fp.LocalX + 5.4f) < 0.25f) alignedLocalX = -4.92f;
+                    else if (MathF.Abs(fp.LocalX - 1.8f) < 0.25f) alignedLocalX = 2.28f;
+                }
+                else if (fp.NormalZ < -0.7f)
+                {
+                    if (MathF.Abs(fp.LocalX + 1.8f) < 0.25f) alignedLocalX = -1.32f;
+                    else if (MathF.Abs(fp.LocalX - 5.4f) < 0.25f) alignedLocalX = 5.88f;
+                }
                 NumericsVector3 wp = GarrisonMath.RotateLocalPoint(
                     new NumericsVector3(centerXZ.X, 0f, centerXZ.Y),
                     spec.YawRad,
-                    new NumericsVector3(fp.LocalX, 0f, fp.LocalZ));
+                    new NumericsVector3(alignedLocalX, 0f, fp.LocalZ));
                 NumericsVector2 normal = GarrisonMath.RotateLocalDirection(spec.YawRad, fp.NormalX, fp.NormalZ);
                 // Real soldier GLB models face -Z, so outward yaw is atan2(-nx, -nz)
                 float yaw = MathF.Atan2(-normal.X, -normal.Y);
                 // Stand recessed inside the room behind the window plane so the full tactical X-Ray
-                // silhouette renders cleanly inside the building without limbs clipping outside walls
+                // silhouette renders cleanly centered inside the window opening
                 worldFiringPorts[p] = new WorldFiringPort(
-                    wp.X - normal.X * 0.62f,
+                    wp.X - normal.X * 0.56f,
                     fp.LocalY,
-                    wp.Z - normal.Y * 0.62f,
+                    wp.Z - normal.Y * 0.56f,
                     yaw,
                     normal.X,
                     normal.Y);
@@ -241,8 +258,9 @@ internal sealed class BuildingGarrisonView : IDisposable
                     yaw);
             }
 
-            // Walk-in rooftop stairwell exit penthouse door sits at Godot local (-1.80, +1.50) facing +Z
-            NumericsVector2 roofDoorOffset = GarrisonMath.RotateLocalDirection(spec.YawRad, -1.80f, 2.35f);
+            // Walk-in rooftop stairwell exit penthouse dark doorway sits at Godot local (-1.80, +1.49) facing +Z
+            // with its green steel door swung outward along the left edge (x = -2.31, z = 1.50..2.40).
+            NumericsVector2 roofDoorOffset = GarrisonMath.RotateLocalDirection(spec.YawRad, -1.74f, 2.22f);
             NumericsVector2 roofInteriorOffset = GarrisonMath.RotateLocalDirection(spec.YawRad, -1.80f, 0.85f);
             NumericsVector2 roofDoorOutward = GarrisonMath.RotateLocalDirection(spec.YawRad, 0f, 1f);
             float roofDoorApproachYaw = MathF.Atan2(roofDoorOutward.X, roofDoorOutward.Y);
@@ -262,6 +280,7 @@ internal sealed class BuildingGarrisonView : IDisposable
                 GroundY = groundY,
                 YawRad = spec.YawRad,
                 FiringPorts = worldFiringPorts,
+                PortBlockedByNeighbor = new bool[worldFiringPorts.Length],
                 RoofPorts = worldRoofPorts,
                 ObservedFloorsStanding = spec.Profile.FloorsTotal
             };
@@ -273,6 +292,8 @@ internal sealed class BuildingGarrisonView : IDisposable
                 {
                     LinkAdjacent(entry, other.Id);
                     LinkAdjacent(other, entry.Id);
+                    MarkPortsBlockedByNeighbor(entry, other);
+                    MarkPortsBlockedByNeighbor(other, entry);
                 }
             }
             _entries[count++] = entry;
@@ -444,8 +465,9 @@ internal sealed class BuildingGarrisonView : IDisposable
     {
         if (_byId.TryGetValue(structureId, out BuildingVisualEntry? entry))
         {
-            float lateral = ((stackIndex % 3) - 1) * 0.72f;
-            float depth = (stackIndex / 3) * 0.65f;
+            // Compact stack centered on the dark open doorway, nudged slightly right of the swung left door leaf
+            float lateral = ((stackIndex % 3) - 1) * 0.30f + 0.08f;
+            float depth = (stackIndex / 3) * 0.62f;
             float nx = entry.RoofAccessDoorOutwardXZ.X;
             float nz = entry.RoofAccessDoorOutwardXZ.Y;
             float tx = -nz;
@@ -479,6 +501,23 @@ internal sealed class BuildingGarrisonView : IDisposable
 
     internal string GetBadgeTextForTesting(int index) =>
         (uint)index < (uint)_badgePool.Length ? _badgePool[index].Button.Text : string.Empty;
+
+    internal int GetUnblockedFiringPortCount(StructureId structureId)
+    {
+        if (!_byId.TryGetValue(structureId, out BuildingVisualEntry? entry))
+        {
+            return 0;
+        }
+        int openCount = 0;
+        for (int i = 0; i < entry.FiringPorts.Length; i++)
+        {
+            if (i >= entry.PortBlockedByNeighbor.Length || !entry.PortBlockedByNeighbor[i])
+            {
+                openCount++;
+            }
+        }
+        return openCount;
+    }
 
     public void Update(
         ClientReplica replica,
@@ -657,9 +696,25 @@ internal sealed class BuildingGarrisonView : IDisposable
                 ? GarrisonXRayMode.Cqb
                 : ((isSelected || isHovered) ? GarrisonXRayMode.Selected : GarrisonXRayMode.Idle);
 
-            // Clear per-building window mask once so own and hostile soldiers never stack on the same sill
-            int maskLen = Math.Min(e.FiringPorts.Length, _portUsedMask.Length);
-            for (int m = 0; m < maskLen; m++) _portUsedMask[m] = false;
+            // Clear per-building (floor, window) mask once so own and hostile soldiers never stack on the same sill
+            for (int m = 0; m < _portUsedMask.Length; m++) _portUsedMask[m] = false;
+
+            bool hasCamDir = false;
+            float camDirX = 0f;
+            float camDirZ = 0f;
+            if (camera is not null)
+            {
+                Vector3 camPos = camera.GlobalPosition;
+                float cdx = camPos.X - e.CenterXZ.X;
+                float cdz = camPos.Z - e.CenterXZ.Y;
+                float cLen = MathF.Sqrt(cdx * cdx + cdz * cdz);
+                if (cLen > 1e-3f)
+                {
+                    camDirX = cdx / cLen;
+                    camDirZ = cdz / cLen;
+                    hasCamDir = true;
+                }
+            }
 
             // Own interior / rubble real soldier models + wall-occluded X-Ray silhouette
             if (e.OwnInteriorCount > 0)
@@ -670,6 +725,9 @@ internal sealed class BuildingGarrisonView : IDisposable
                     isContested,
                     ownXRayMode,
                     dt,
+                    hasCamDir,
+                    camDirX,
+                    camDirZ,
                     unitViews,
                     destructionView,
                     ref figCount,
@@ -696,11 +754,12 @@ internal sealed class BuildingGarrisonView : IDisposable
                 {
                     e.CqbVfxStep++;
                     e.CqbVfxTimer = 0.14f + ((e.CqbVfxStep * 37) % 9) * 0.01f;
-                    int portIdx = (e.CqbVfxStep * 5 + (e.Id.Value & 7)) % e.FiringPorts.Length;
+                    int portIdx = PickUnblockedCqbPort(e, e.CqbVfxStep * 5 + (e.Id.Value & 7), hasCamDir, camDirX, camDirZ);
                     WorldFiringPort wp = e.FiringPorts[portIdx];
-                    int floorOffset = (e.ObservedFloorsStanding >= 2 && (e.CqbVfxStep & 1) == 1) ? 2 : 1;
+                    int maxSpan = Math.Min(3, (int)e.ObservedFloorsStanding);
+                    int floorOffset = 1 + (e.CqbVfxStep % maxSpan);
                     float floorY = e.Bounds.MinY + (e.ObservedFloorsStanding - floorOffset) * e.DestructionProfile.FloorHeight;
-                    Vector3 winPos = new(wp.WorldX + wp.NormalX * 0.55f, floorY + wp.LocalY, wp.WorldZ + wp.NormalZ * 0.55f);
+                    Vector3 winPos = new(wp.WorldX + wp.NormalX * 0.60f, floorY + wp.LocalY, wp.WorldZ + wp.NormalZ * 0.60f);
                     Vector3 outNorm = new(wp.NormalX, 0.12f, wp.NormalZ);
                     bool isGrenade = (e.CqbVfxStep % 4) == 0;
                     bool isSovietBurst = (e.CqbVfxStep & 1) == 0;
@@ -710,12 +769,12 @@ internal sealed class BuildingGarrisonView : IDisposable
                         destructionView.RecordCqbWindowBurst(e.Id, winPos, outNorm, isGrenade);
                     }
 
-                    // Return-fire burst from an adjacent window on alternating steps for unmistakable two-way CQB
+                    // Return-fire burst from an adjacent visible window on alternating steps for unmistakable two-way CQB
                     if (!isGrenade && e.FiringPorts.Length > 2 && (e.CqbVfxStep & 1) == 1)
                     {
-                        int replyIdx = (portIdx + 2) % e.FiringPorts.Length;
+                        int replyIdx = PickUnblockedCqbPort(e, portIdx + 1, hasCamDir, camDirX, camDirZ);
                         WorldFiringPort rp = e.FiringPorts[replyIdx];
-                        Vector3 replyPos = new(rp.WorldX + rp.NormalX * 0.55f, floorY + rp.LocalY, rp.WorldZ + rp.NormalZ * 0.55f);
+                        Vector3 replyPos = new(rp.WorldX + rp.NormalX * 0.60f, floorY + rp.LocalY, rp.WorldZ + rp.NormalZ * 0.60f);
                         Vector3 replyNorm = new(rp.NormalX, 0.12f, rp.NormalZ);
                         combatEffects.EmitCqbWindowBurst(replyPos, replyNorm, isGrenadeFlash: false, isSovietBurst: !isSovietBurst);
                     }
@@ -734,6 +793,9 @@ internal sealed class BuildingGarrisonView : IDisposable
                     contacts,
                     isContested,
                     dt,
+                    hasCamDir,
+                    camDirX,
+                    camDirZ,
                     contactViews,
                     destructionView,
                     ref figCount);
@@ -826,6 +888,9 @@ internal sealed class BuildingGarrisonView : IDisposable
         bool isContested,
         GarrisonXRayMode xrayMode,
         float dt,
+        bool hasCamDir,
+        float camDirX,
+        float camDirZ,
         UnitViewSet? unitViews,
         BuildingDestructionView? destructionView,
         ref int figCount,
@@ -861,35 +926,40 @@ internal sealed class BuildingGarrisonView : IDisposable
         int portCount = e.FiringPorts.Length;
         if (portCount == 0) return;
 
-        float topFloorBaseY = e.Bounds.MinY + (e.ObservedFloorsStanding - 1) * e.DestructionProfile.FloorHeight;
-        float lowerFloorBaseY = e.ObservedFloorsStanding >= 2
-            ? e.Bounds.MinY + (e.ObservedFloorsStanding - 2) * e.DestructionProfile.FloorHeight
-            : topFloorBaseY;
-        int stride = count <= 4 && portCount >= 12 ? 3 : 1;
-        int maskLimit = Math.Min(portCount, _portUsedMask.Length);
-        // During active CQB, shift assault troopers across upper-floor rooms every ~1.8s so
+        int floorSpan = Math.Min(3, (int)e.ObservedFloorsStanding);
+        int stride = 1;
+        int maskLimit = Math.Min(portCount, MaxMaskedPortsPerFloor);
+        // During active CQB, shift assault troopers across upper-floor rooms every ~2.2s so
         // real indoor room-clearing movement and Run animations play continuously.
-        int cqbShift = isContested ? (int)(_cqbPulseTime / 1.8f) : 0;
+        int cqbShift = isContested ? (int)(_cqbPulseTime / 2.2f) : 0;
 
         for (int k = 0; k < count; k++)
         {
             EntityId unitId = e.OwnInteriorIds[k];
+            int floorOffset = isContested
+                ? 1 + ((k + cqbShift) % floorSpan)
+                : 1 + (k % Math.Min(2, floorSpan));
+            int floorSlot = Math.Clamp(floorOffset - 1, 0, MaxMaskedFloorRows - 1);
             int chosenIdx = SelectWindowPort(
                 e,
                 k + cqbShift,
                 stride,
                 maskLimit,
+                floorSlot,
                 hasAim: !isContested && e.OwnInteriorHasAim[k],
                 aimYaw: e.OwnInteriorAimYaws[k],
-                useThreatWatchFallback: !isContested);
+                useThreatWatchFallback: !isContested,
+                hasCamDir: hasCamDir,
+                camDirX: camDirX,
+                camDirZ: camDirZ);
 
             WorldFiringPort wp = e.FiringPorts[chosenIdx];
-            float floorY = (isContested && ((k + cqbShift) & 1) == 1) ? lowerFloorBaseY : topFloorBaseY;
+            float floorY = e.Bounds.MinY + (e.ObservedFloorsStanding - floorOffset) * e.DestructionProfile.FloorHeight;
             Vector3 targetPos = new(wp.WorldX, floorY + 0.08f, wp.WorldZ);
             float targetYaw = e.OwnInteriorHasAim[k] ? e.OwnInteriorAimYaws[k] : wp.YawRad;
             if (destructionView is not null)
             {
-                Vector3 winWorldPos = new(wp.WorldX + wp.NormalX * 0.35f, floorY + wp.LocalY, wp.WorldZ + wp.NormalZ * 0.35f);
+                Vector3 winWorldPos = new(wp.WorldX + wp.NormalX * 0.60f, floorY + wp.LocalY, wp.WorldZ + wp.NormalZ * 0.60f);
                 destructionView.RecordOccupiedWindow(e.Id, winWorldPos);
             }
 
@@ -939,9 +1009,9 @@ internal sealed class BuildingGarrisonView : IDisposable
             float targetYaw;
             if (isContested && TryGetRoofAccessDoorWorldPos(e.Id, k, out Vector3 doorSpot, out float doorYaw))
             {
-                // During rooftop CQB breach, stage troopers directly outside the roof stairwell door
+                // During rooftop CQB breach, stage troopers directly outside and facing the dark open stairwell doorway
                 targetPos = doorSpot;
-                targetYaw = e.OwnRoofHasAim[k] ? e.OwnRoofAimYaws[k] : doorYaw;
+                targetYaw = doorYaw;
             }
             else
             {
@@ -977,6 +1047,9 @@ internal sealed class BuildingGarrisonView : IDisposable
         ReadOnlySpan<ContactObservation> contacts,
         bool isContested,
         float dt,
+        bool hasCamDir,
+        float camDirX,
+        float camDirZ,
         ContactViewSet? contactViews,
         BuildingDestructionView? destructionView,
         ref int figCount)
@@ -1004,34 +1077,39 @@ internal sealed class BuildingGarrisonView : IDisposable
         int portCount = e.FiringPorts.Length;
         if (portCount == 0) return;
 
-        float topFloorBaseY = e.Bounds.MinY + (e.ObservedFloorsStanding - 1) * e.DestructionProfile.FloorHeight;
-        float lowerFloorBaseY = e.ObservedFloorsStanding >= 2
-            ? e.Bounds.MinY + (e.ObservedFloorsStanding - 2) * e.DestructionProfile.FloorHeight
-            : topFloorBaseY;
-        int stride = count <= 4 && portCount >= 12 ? 3 : 1;
-        int maskLimit = Math.Min(portCount, _portUsedMask.Length);
-        int cqbShift = isContested ? (int)(_cqbPulseTime / 1.9f) + 1 : 0;
+        int floorSpan = Math.Min(3, (int)e.ObservedFloorsStanding);
+        int stride = 1;
+        int maskLimit = Math.Min(portCount, MaxMaskedPortsPerFloor);
+        int cqbShift = isContested ? (int)(_cqbPulseTime / 2.4f) + 1 : 0;
 
         for (int k = 0; k < count; k++)
         {
             int contactIdx = e.HostileInteriorContactIndices[k];
             ref readonly ContactObservation c = ref contacts[contactIdx];
+            int floorOffset = isContested
+                ? 1 + ((k + cqbShift + 1) % floorSpan)
+                : 1 + (k % Math.Min(2, floorSpan));
+            int floorSlot = Math.Clamp(floorOffset - 1, 0, MaxMaskedFloorRows - 1);
             int chosenIdx = SelectWindowPort(
                 e,
                 k + cqbShift,
                 stride,
                 maskLimit,
+                floorSlot,
                 hasAim: !isContested && e.HostileInteriorHasAim[k],
                 aimYaw: e.HostileInteriorAimYaws[k],
-                useThreatWatchFallback: false);
+                useThreatWatchFallback: false,
+                hasCamDir: hasCamDir,
+                camDirX: camDirX,
+                camDirZ: camDirZ);
 
             WorldFiringPort wp = e.FiringPorts[chosenIdx];
-            float floorY = (isContested && ((k + cqbShift) & 1) == 1) ? lowerFloorBaseY : topFloorBaseY;
+            float floorY = e.Bounds.MinY + (e.ObservedFloorsStanding - floorOffset) * e.DestructionProfile.FloorHeight;
             Vector3 pos = new(wp.WorldX, floorY + 0.08f, wp.WorldZ);
             float yaw = wp.YawRad;
             if (destructionView is not null)
             {
-                Vector3 winWorldPos = new(wp.WorldX + wp.NormalX * 0.35f, floorY + wp.LocalY, wp.WorldZ + wp.NormalZ * 0.35f);
+                Vector3 winWorldPos = new(wp.WorldX + wp.NormalX * 0.60f, floorY + wp.LocalY, wp.WorldZ + wp.NormalZ * 0.60f);
                 destructionView.RecordOccupiedWindow(e.Id, winWorldPos);
             }
             if (contactViews is not null && contactViews.Views.TryGetValue(c.Id, out ContactView? view))
@@ -1071,16 +1149,67 @@ internal sealed class BuildingGarrisonView : IDisposable
         }
     }
 
+    private static void MarkPortsBlockedByNeighbor(BuildingVisualEntry entry, BuildingVisualEntry neighbor)
+    {
+        float dx = neighbor.CenterXZ.X - entry.CenterXZ.X;
+        float dz = neighbor.CenterXZ.Y - entry.CenterXZ.Y;
+        float len = MathF.Sqrt(dx * dx + dz * dz);
+        if (len < 1e-3f) return;
+        float dirX = dx / len;
+        float dirZ = dz / len;
+        for (int p = 0; p < entry.FiringPorts.Length; p++)
+        {
+            WorldFiringPort fp = entry.FiringPorts[p];
+            if (fp.NormalX * dirX + fp.NormalZ * dirZ > 0.65f)
+            {
+                entry.PortBlockedByNeighbor[p] = true;
+            }
+        }
+    }
+
+    private static int PickUnblockedCqbPort(
+        BuildingVisualEntry e,
+        int seedIndex,
+        bool hasCamDir,
+        float camDirX,
+        float camDirZ)
+    {
+        int portCount = e.FiringPorts.Length;
+        int start = ((seedIndex % portCount) + portCount) % portCount;
+        // Prefer unblocked windows on the camera-facing facade so CQB flashes read clearly on screen
+        if (hasCamDir)
+        {
+            for (int step = 0; step < portCount; step++)
+            {
+                int idx = (start + step) % portCount;
+                if (e.PortBlockedByNeighbor[idx]) continue;
+                WorldFiringPort wp = e.FiringPorts[idx];
+                if (wp.NormalX * camDirX + wp.NormalZ * camDirZ > 0.30f) return idx;
+            }
+        }
+        for (int step = 0; step < portCount; step++)
+        {
+            int idx = (start + step) % portCount;
+            if (!e.PortBlockedByNeighbor[idx]) return idx;
+        }
+        return start;
+    }
+
     private int SelectWindowPort(
         BuildingVisualEntry e,
         int unitSlotIndex,
         int stride,
         int maskLimit,
+        int floorSlot,
         bool hasAim,
         float aimYaw,
-        bool useThreatWatchFallback)
+        bool useThreatWatchFallback,
+        bool hasCamDir = false,
+        float camDirX = 0f,
+        float camDirZ = 0f)
     {
         int portCount = e.FiringPorts.Length;
+        int rowOffset = floorSlot * MaxMaskedPortsPerFloor;
         int chosenIdx = -1;
         bool hasDesiredDir = false;
         float aimX = 0f;
@@ -1104,7 +1233,8 @@ internal sealed class BuildingGarrisonView : IDisposable
             float bestDot = float.NegativeInfinity;
             for (int p = 0; p < portCount; p++)
             {
-                if (p < maskLimit && _portUsedMask[p]) continue;
+                if (e.PortBlockedByNeighbor[p]) continue;
+                if (p < maskLimit && _portUsedMask[rowOffset + p]) continue;
                 WorldFiringPort cand = e.FiringPorts[p];
                 float dot = cand.NormalX * aimX + cand.NormalZ * aimZ;
                 if (dot > bestDot + 1e-4f)
@@ -1115,13 +1245,34 @@ internal sealed class BuildingGarrisonView : IDisposable
             }
         }
 
-        if (chosenIdx < 0)
+        // When no specific exterior firing direction is active (e.g. indoor CQB), prefer unblocked
+        // windows on the camera-facing facade so room silhouettes read inside visible windows rather
+        // than projecting onto the roof from the far wall.
+        if (chosenIdx < 0 && hasCamDir)
         {
-            int startIdx = (unitSlotIndex * stride) % portCount;
+            int startIdx = ((unitSlotIndex * stride) % portCount + portCount) % portCount;
             for (int step = 0; step < portCount; step++)
             {
                 int candIdx = (startIdx + step) % portCount;
-                if (candIdx >= maskLimit || !_portUsedMask[candIdx])
+                if (e.PortBlockedByNeighbor[candIdx]) continue;
+                if (candIdx < maskLimit && _portUsedMask[rowOffset + candIdx]) continue;
+                WorldFiringPort cand = e.FiringPorts[candIdx];
+                if (cand.NormalX * camDirX + cand.NormalZ * camDirZ > 0.30f)
+                {
+                    chosenIdx = candIdx;
+                    break;
+                }
+            }
+        }
+
+        if (chosenIdx < 0)
+        {
+            int startIdx = ((unitSlotIndex * stride) % portCount + portCount) % portCount;
+            for (int step = 0; step < portCount; step++)
+            {
+                int candIdx = (startIdx + step) % portCount;
+                if (e.PortBlockedByNeighbor[candIdx]) continue;
+                if (candIdx >= maskLimit || !_portUsedMask[rowOffset + candIdx])
                 {
                     chosenIdx = candIdx;
                     break;
@@ -1130,7 +1281,7 @@ internal sealed class BuildingGarrisonView : IDisposable
             if (chosenIdx < 0) chosenIdx = startIdx;
         }
 
-        if (chosenIdx < maskLimit) _portUsedMask[chosenIdx] = true;
+        if (chosenIdx < maskLimit) _portUsedMask[rowOffset + chosenIdx] = true;
         return chosenIdx;
     }
 

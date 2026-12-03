@@ -1696,6 +1696,8 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
             FirstShotDistance = shotDistance;
         }
 
+        bool sameGarrisonCqb = _garrison is not null &&
+            _garrison.AreInSameGarrison(world, attacker.Id, targetUnit.Id, out _);
         float hitProb = CalculateHitProbability(
             weapon,
             shotDistance,
@@ -1703,6 +1705,12 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
             isTargetMoving,
             currentRangingCount,
             isAttackerMoving);
+        if (sameGarrisonCqb)
+        {
+            // Room-to-room cover, interior walls, and blind doorways reduce direct hit rate so indoor CQB
+            // unfolds over several seconds of sustained bursts rather than instant point-blank deletion.
+            hitProb *= _garrison!.GetCqbHitChanceMultiplier(world, attacker.Id, targetUnit.Id);
+        }
 
         // 5. Roll from combat random stream
         float roll = (float)CombatRandom.NextDouble();

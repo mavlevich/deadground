@@ -25,10 +25,10 @@
   ],
   "glb": {
     "file": "panelka_1_464.glb",
-    "triangles": 6482,
-    "vertices": 12602,
+    "triangles": 6486,
+    "vertices": 12618,
     "mesh_parts": 13,
     "materials": 1,
-    "bytes": 1283236
+    "bytes": 1284612
   }
 }
