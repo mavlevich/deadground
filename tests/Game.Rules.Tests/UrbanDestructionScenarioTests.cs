@@ -263,32 +263,35 @@ public sealed class UrbanDestructionScenarioTests
     }
 
     [Fact]
-    public void ChinookFastRope_OntoEnemyHeldPanelkaRoof_HoversAboveRoof_DeploysToRoofSlot_AndClearsAmbushInCqb()
+    public void Mi8mtFastRope_OntoEnemyHeldPanelkaRoof_HoversAboveRoof_DeploysToRoofSlot_AndClearsAmbushInCqb()
     {
+        UnitCatalog catalog = ColdWarContent.LoadCatalog();
+        ushort mi8Idx = catalog.RequireDefinitionIndex("mi8mt");
         StaticGeometry geometry = UrbanDestructionPlaygroundScenario.CreateStaticGeometry();
         using Simulation sim = UrbanDestructionPlaygroundScenario.CreateSimulation(geometry, matchSeed: 4747UL);
 
         PlayerKnowledge p1 = new(1);
         sim.UpdateKnowledge(p1);
 
-        // Locate Player 1's CH-47D Chinook (with 4 embarked assault riflemen)
-        EntityId chinookId = default;
+        // Locate Player 1's Soviet Mi-8MT helicopter (with 4 embarked Soviet assault riflemen)
+        EntityId heliId = default;
         foreach (OwnUnitObservation u in p1.OwnUnits)
         {
             if (u.HasFlightCapability)
             {
-                chinookId = u.Id;
+                Assert.Equal(mi8Idx, u.Definition);
+                heliId = u.Id;
                 break;
             }
         }
-        Assert.NotEqual(default, chinookId);
-        Assert.Equal(4, sim.World.GetPassengers(chinookId).Length);
+        Assert.NotEqual(default, heliId);
+        Assert.Equal(4, sim.World.GetPassengers(heliId).Length);
 
-        // Put Player 1 ground units on HoldFire so the test isolates the CH-47D rooftop CQB assault cleanly
+        // Put Player 1 ground units on HoldFire so the test isolates the Mi-8MT rooftop CQB assault cleanly
         // (ambush defenders in sections 103 & 106 are immediately spotted within 75m tactical recon range)
         foreach (OwnUnitObservation u in p1.OwnUnits)
         {
-            if (u.Id != chinookId && u.ContainerId == default)
+            if (u.Id != heliId && u.ContainerId == default)
             {
                 sim.World.SetFireStance(u.Id, FireStance.HoldFire);
             }
@@ -298,13 +301,13 @@ public sealed class UrbanDestructionScenarioTests
         sim.UpdateKnowledge(p1);
         Assert.True(p1.Contacts.Length >= 2, "Nearby courtyard scouts/infantry must spot garrisoned OPFOR buildings within 75m.");
 
-        // Order CH-47D to fast-rope onto east flanking panelka section 106 (occupied by 3 OPFOR ambush riflemen)
+        // Order Mi-8MT to fast-rope onto east flanking panelka section 106 (occupied by 3 OPFOR ambush riflemen)
         StructureId targetSection = new(106);
         Vector2 roof106Center = new(567.9f, 479.6f);
         Assert.True(sim.TryEnqueue(1, new HelicopterCommand(
             1u,
             sim.Tick,
-            chinookId,
+            heliId,
             HelicopterOrderKind.FastRope,
             AltitudeBand.Low,
             HasTarget: true,
@@ -321,7 +324,7 @@ public sealed class UrbanDestructionScenarioTests
             for (int t = 0; t < 560; t++)
             {
                 bool measureAlloc = t > 20 &&
-                    sim.World.TryGetFlightState(chinookId, out WorldState.UnitFlightState fsCheck) &&
+                    sim.World.TryGetFlightState(heliId, out WorldState.UnitFlightState fsCheck) &&
                     fsCheck.FastRopeActive;
 
                 long before = measureAlloc ? GC.GetAllocatedBytesForCurrentThread() : 0;
@@ -332,7 +335,7 @@ public sealed class UrbanDestructionScenarioTests
                     if (delta > maxAllocDuringFastRope) maxAllocDuringFastRope = delta;
                 }
 
-                if (sim.World.TryGetFlightState(chinookId, out WorldState.UnitFlightState fs) && fs.FastRopeActive)
+                if (sim.World.TryGetFlightState(heliId, out WorldState.UnitFlightState fs) && fs.FastRopeActive)
                 {
                     // Hover altitude over 13.75m 5-story panelka roof must clear the roof deck (~27.75m above ground)
                     if (fs.Altitude >= 25.0f)
@@ -364,10 +367,10 @@ public sealed class UrbanDestructionScenarioTests
             fastRopeAllocDiag = noGc.Describe(maxAllocDuringFastRope);
         }
 
-        Assert.True(observedRoofHoverAlt, "CH-47D must hover at elevated rooftop clearance (>= 25m above ground) during roof Fast-Rope.");
+        Assert.True(observedRoofHoverAlt, "Mi-8MT must hover at elevated rooftop clearance (>= 25m above ground) during roof Fast-Rope.");
         Assert.True(observedRoofSlot, "Fast-roped assault troopers must land onto GarrisonSlotKind.Roof first.");
         Assert.Equal(4, sim.Flight!.TotalRoofFastRopeInsertions);
-        Assert.Equal(0, sim.World.GetPassengers(chinookId).Length);
+        Assert.Equal(0, sim.World.GetPassengers(heliId).Length);
         Assert.True(observedContestedCqb, "Fast-roping onto enemy-occupied section 106 must trigger contested CQB.");
         Assert.True(maxAllocDuringFastRope == 0L, fastRopeAllocDiag);
 
@@ -398,7 +401,92 @@ public sealed class UrbanDestructionScenarioTests
     }
 
     [Fact]
-    public void ChinookFastRope_OntoCollapsedRoof_DoesNotLeakAtEnqueue_AndAbortsSafelyOnArrival()
+    public void ChinookFastRope_OntoSovietHeldPanelkaRoof_DeploysUsTroopsToRoof_AndClearsAmbushInCqb()
+    {
+        UnitCatalog catalog = ColdWarContent.LoadCatalog();
+        StaticGeometry geometry = UrbanDestructionPlaygroundScenario.CreateStaticGeometry(catalog: catalog);
+        OpsRules rules = new(geometry, catalog, new NavigationTuning(CellSize: 2.0f));
+        WorldState world = new(geometry.HeightMap);
+
+        UnitDefinition ch47Def = catalog.RequireDefinition("ch47d");
+        ushort ch47Idx = catalog.RequireDefinitionIndex("ch47d");
+        UnitDefinition usRifleDef = catalog.RequireDefinition("us_rifleman");
+        ushort usRifleIdx = catalog.RequireDefinitionIndex("us_rifleman");
+        int usRifleAmmo = catalog.GetAmmoCapacity(usRifleDef);
+
+        UnitDefinition sovietRifleDef = catalog.RequireDefinition("soviet_rifleman");
+        ushort sovietRifleIdx = catalog.RequireDefinitionIndex("soviet_rifleman");
+        int sovietRifleAmmo = catalog.GetAmmoCapacity(sovietRifleDef);
+
+        // Player 1 (US) CH-47D carrying 4 US riflemen fast-roping onto section 108 held by 2 Soviet defenders
+        Vector2 padPos = new(380.0f, 472.0f);
+        EntityId ch47Id = world.CreateUnit(
+            1,
+            ch47Idx,
+            padPos,
+            ch47Def.Speed,
+            ch47Def.MaxHealth,
+            catalog.GetAmmoCapacity(ch47Def),
+            0f,
+            passengerCapacity: ch47Def.PassengerCapacity);
+        for (int i = 0; i < 4; i++)
+        {
+            EntityId trooper = world.CreateUnit(1, usRifleIdx, padPos, usRifleDef.Speed, usRifleDef.MaxHealth, usRifleAmmo, 0f);
+            world.Board(ch47Id, trooper);
+        }
+
+        StructureId targetSection = new(108);
+        Vector2 roof108Center = new(432.1f, 465.2f);
+        EntityId def1 = world.CreateUnit(2, sovietRifleIdx, roof108Center, sovietRifleDef.Speed, sovietRifleDef.MaxHealth, sovietRifleAmmo, 0f);
+        EntityId def2 = world.CreateUnit(2, sovietRifleIdx, roof108Center, sovietRifleDef.Speed, sovietRifleDef.MaxHealth, sovietRifleAmmo, 0f);
+        world.SetFireStance(def1, FireStance.ReturnFire);
+        world.SetFireStance(def2, FireStance.ReturnFire);
+
+        using Simulation sim = new(world, rules, matchSeed: 4749UL);
+        foreach (DestructibleBuildingSpec spec in geometry.DestructibleBuildings)
+        {
+            StructureDestructionProfile prof = spec.Profile;
+            sim.BuildingDestruction!.RegisterStructure(world, spec.Id, in prof);
+        }
+        Assert.True(sim.Garrison!.TryPlaceInitialGarrison(world, def1, targetSection, GarrisonSlotKind.Interior));
+        Assert.True(sim.Garrison.TryPlaceInitialGarrison(world, def2, targetSection, GarrisonSlotKind.Interior));
+
+        Assert.True(sim.TryEnqueue(1, new HelicopterCommand(
+            1u,
+            sim.Tick,
+            ch47Id,
+            HelicopterOrderKind.FastRope,
+            AltitudeBand.Low,
+            HasTarget: true,
+            Target: roof108Center)));
+
+        bool sawContested = false;
+        for (int t = 0; t < 560; t++)
+        {
+            sim.Step();
+            if (sim.Garrison.IsContested(world, targetSection)) sawContested = true;
+        }
+
+        Assert.Equal(4, sim.Flight!.TotalRoofFastRopeInsertions);
+        Assert.True(sawContested, "CH-47D rooftop insertion onto Soviet-held panelka must trigger contested CQB.");
+
+        int usInside = 0;
+        int sovietInside = 0;
+        ReadOnlySpan<EntityId> occs = sim.Garrison.GetOccupants(targetSection);
+        for (int i = 0; i < occs.Length; i++)
+        {
+            if (world.TryGetUnit(occs[i], out UnitState u))
+            {
+                if (u.Owner == 1) usInside++;
+                else if (u.Owner == 2) sovietInside++;
+            }
+        }
+        Assert.True(usInside >= 1, $"Expected surviving US assault troops inside section 108, got {usInside}.");
+        Assert.Equal(0, sovietInside);
+    }
+
+    [Fact]
+    public void Mi8mtFastRope_OntoCollapsedRoof_DoesNotLeakAtEnqueue_AndAbortsSafelyOnArrival()
     {
         StaticGeometry geometry = UrbanDestructionPlaygroundScenario.CreateStaticGeometry();
         using Simulation sim = UrbanDestructionPlaygroundScenario.CreateSimulation(geometry, matchSeed: 4748UL);
