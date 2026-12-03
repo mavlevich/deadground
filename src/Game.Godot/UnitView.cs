@@ -1848,37 +1848,22 @@ internal sealed class UnitView
                 shader_type spatial;
                 render_mode unshaded, depth_draw_never, depth_test_disabled, cull_back;
 
-                uniform vec4 xray_color : source_color = vec4(0.28, 0.90, 0.80, 0.45);
-                uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
+                uniform vec4 xray_color : source_color = vec4(0.24, 0.88, 0.78, 0.52);
 
                 void fragment() {
-                    float scene_depth = texture(depth_tex, SCREEN_UV).r;
-                    vec3 ndc_scene = vec3(SCREEN_UV * 2.0 - 1.0, scene_depth);
-                    vec4 view_scene = INV_PROJECTION_MATRIX * vec4(ndc_scene, 1.0);
-                    float scene_dist = -(view_scene.z / view_scene.w);
-
-                    vec3 ndc_frag = vec3(SCREEN_UV * 2.0 - 1.0, FRAGCOORD.z);
-                    vec4 view_frag = INV_PROJECTION_MATRIX * vec4(ndc_frag, 1.0);
-                    float frag_dist = -(view_frag.z / view_frag.w);
-
-                    // Render X-Ray silhouette only when occluded behind a wall/roof (>= 2.0 m closer to camera,
-                    // strictly above soldier body height so unoccluded soldiers never self-highlight)
-                    if (frag_dist <= scene_dist + 2.0) {
-                        discard;
-                    }
-
-                    float fresnel = pow(1.0 - clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0), 1.3);
-                    ALBEDO = xray_color.rgb;
-                    ALPHA = clamp(xray_color.a * (0.55 + 0.65 * fresnel), 0.14, 0.88);
+                    float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
+                    float rim = pow(1.0 - ndv, 1.85);
+                    ALBEDO = xray_color.rgb * (0.55 + 0.75 * rim);
+                    ALPHA = clamp(xray_color.a * (0.24 + 0.78 * rim), 0.12, 0.84);
                 }
                 """
         };
         return mode switch
         {
-            GarrisonXRayMode.Idle => s_garrisonXRayIdle ??= CreateXRayMat(new Color(0.28f, 0.90f, 0.80f, 0.44f)),
-            GarrisonXRayMode.Selected => s_garrisonXRaySelected ??= CreateXRayMat(new Color(0.42f, 1.00f, 0.88f, 0.72f)),
-            GarrisonXRayMode.Cqb => s_garrisonXRayCqb ??= CreateXRayMat(new Color(1.00f, 0.54f, 0.18f, 0.76f)),
-            GarrisonXRayMode.HostileCqb => s_garrisonXRayHostileCqb ??= CreateXRayMat(new Color(1.00f, 0.20f, 0.16f, 0.82f)),
+            GarrisonXRayMode.Idle => s_garrisonXRayIdle ??= CreateXRayMat(new Color(0.24f, 0.88f, 0.78f, 0.52f)),
+            GarrisonXRayMode.Selected => s_garrisonXRaySelected ??= CreateXRayMat(new Color(0.38f, 1.00f, 0.90f, 0.76f)),
+            GarrisonXRayMode.Cqb => s_garrisonXRayCqb ??= CreateXRayMat(new Color(1.00f, 0.68f, 0.16f, 0.86f)),
+            GarrisonXRayMode.HostileCqb => s_garrisonXRayHostileCqb ??= CreateXRayMat(new Color(1.00f, 0.20f, 0.14f, 0.90f)),
             _ => null
         };
 
@@ -2009,12 +1994,19 @@ internal sealed class UnitView
     {
         if (rig is null) return;
         ShaderMaterial? mat = GetGarrisonXRayMaterial(mode);
+        GeometryInstance3D.ShadowCastingSetting shadow = mat is null
+            ? GeometryInstance3D.ShadowCastingSetting.On
+            : GeometryInstance3D.ShadowCastingSetting.Off;
         GeometryInstance3D[] meshes = rig.AllMeshes;
         for (int i = 0; i < meshes.Length; i++)
         {
-            if (meshes[i].MaterialOverlay != mat)
+            if (meshes[i].MaterialOverride != mat)
             {
-                meshes[i].MaterialOverlay = mat;
+                meshes[i].MaterialOverride = mat;
+            }
+            if (meshes[i].CastShadow != shadow)
+            {
+                meshes[i].CastShadow = shadow;
             }
         }
     }

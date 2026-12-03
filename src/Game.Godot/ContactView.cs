@@ -220,19 +220,24 @@ internal sealed class ContactView
 
     private void SetHostileCqbXRay(bool active)
     {
-        if (_hostileCqbXRayActive == active && _allMeshes.Length > 0)
+        ShaderMaterial? mat = active ? UnitView.GetGarrisonXRayMaterial(GarrisonXRayMode.HostileCqb) : null;
+        if (_hostileCqbXRayActive == active && _allMeshes.Length > 0 && _allMeshes[0].MaterialOverride == mat)
         {
-            // Still ensure overlay matches after model/LOD creation
-            ShaderMaterial? expected = active ? UnitView.GetGarrisonXRayMaterial(GarrisonXRayMode.HostileCqb) : null;
-            if (_allMeshes[0].MaterialOverlay == expected) return;
+            return;
         }
         _hostileCqbXRayActive = active;
-        ShaderMaterial? mat = active ? UnitView.GetGarrisonXRayMaterial(GarrisonXRayMode.HostileCqb) : null;
+        GeometryInstance3D.ShadowCastingSetting shadow = mat is null
+            ? GeometryInstance3D.ShadowCastingSetting.On
+            : GeometryInstance3D.ShadowCastingSetting.Off;
         for (int i = 0; i < _allMeshes.Length; i++)
         {
-            if (_allMeshes[i].MaterialOverlay != mat)
+            if (_allMeshes[i].MaterialOverride != mat)
             {
-                _allMeshes[i].MaterialOverlay = mat;
+                _allMeshes[i].MaterialOverride = mat;
+            }
+            if (_allMeshes[i].CastShadow != shadow)
+            {
+                _allMeshes[i].CastShadow = shadow;
             }
         }
     }

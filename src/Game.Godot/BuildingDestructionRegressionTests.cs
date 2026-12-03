@@ -451,7 +451,8 @@ internal static class BuildingDestructionRegressionTests
             }
             int snapLen = WireProtocol.WriteSnapshot(snapBuf, 1, 10, default, default, events, default, default, default, default, obsList);
             Require(replica.TryApply(snapBuf.AsSpan(0, snapLen)), "120-section collapse snapshot must apply.");
-            for (int w = 0; w < 10; w++) view.Update(replica, 0.016f);
+            // Warm up both Phase 1 (pre-break shudder) and Phase 2 (floor impact surge) before steady-state alloc check
+            for (int w = 0; w < 16; w++) view.Update(replica, 0.016f);
 
             const int measuredFrames = 60;
             double[] frameMs = new double[measuredFrames];

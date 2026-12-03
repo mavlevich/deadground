@@ -2387,6 +2387,26 @@ internal sealed class BuildingDestructionView : IDisposable
         return mesh;
     }
 
+    internal bool RecordOccupiedWindow(StructureId structureId, Vector3 windowWorldPos)
+    {
+        if (_disposed || !_idToSection.TryGetValue(structureId, out int idx))
+            return false;
+
+        SectionVisual sec = _sections[idx];
+        if (sec.ObservedFloorsStanding == 0)
+            return false;
+
+        return _facadeDamage.RecordCqbWindowShatter(
+            sec.Id,
+            sec.BaseCenter,
+            sec.YawRad,
+            sec.FloorScale,
+            sec.Profile.FloorHeight,
+            sec.ObservedFloorsStanding,
+            sec.ObservedBreachMask,
+            windowWorldPos);
+    }
+
     internal bool RecordCqbWindowBurst(StructureId structureId, Vector3 windowWorldPos, Vector3 outNormal, bool isGrenadeFlash)
     {
         if (_disposed || !_idToSection.TryGetValue(structureId, out int idx))
