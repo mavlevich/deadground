@@ -1,0 +1,189 @@
+{
+  "asset": "M48 Chaparral (M730 carrier with M54 launcher and 4x MIM-72 SAMs)",
+  "configuration": "Combat-ready firing configuration with folded cab blast shield, stowed canopy bows, panoramic glazed M54 gunner turret, and 4 exposed MIM-72 Sidewinder missiles on cantilevered side rails",
+  "units": "meters",
+  "up": "+Y",
+  "forward": "-Z",
+  "right": "+X",
+  "ground_y": 0.0,
+  "node_scale": "1 on every node; no node rotation in the rest pose",
+  "color_authoring": "sRGB hex converted to linear glTF factors",
+  "vertex_colors": "rgb: tint x baked ambient occlusion, a: dirt mask",
+  "sources": [
+    "https://en.wikipedia.org/wiki/MIM-72_Chaparral",
+    "https://en.wikipedia.org/wiki/M548",
+    "https://www.afvdatabase.com/usa/chaparral.html",
+    "https://designation-systems.net/dusrm/m-72.html"
+  ],
+  "reference_anchors": {
+    "overall_length_meters": 6.06,
+    "overall_width_meters": 2.68,
+    "cab_roof_height_meters": 1.84,
+    "ground_clearance_meters": 0.406,
+    "track_gauge_meters": 2.16,
+    "track_width_meters": 0.38,
+    "road_wheels_per_side": 5,
+    "missile_length_meters": 2.91,
+    "missile_count": 4
+  },
+  "measured": {
+    "bounds_min": [
+      -1.4955,
+      0.0,
+      -3.17
+    ],
+    "bounds_max": [
+      1.4955,
+      3.4504,
+      3.15
+    ],
+    "overall_length_meters": 6.32,
+    "overall_width_meters": 2.991,
+    "combat_rest_height_meters": 3.4504,
+    "lowest_point_meters": 0.0
+  },
+  "rig": {
+    "TurretYaw": {
+      "role": "M54 launcher turret pedestal ring",
+      "position": [
+        0.0,
+        1.3,
+        0.98
+      ],
+      "axis": "+Y",
+      "rotation_y_range_degrees": [
+        -180.0,
+        180.0
+      ],
+      "continuous_traverse": true,
+      "note": "positive rotation about +Y turns the turret to the left"
+    },
+    "GunPitch": {
+      "role": "MIM-72 quad-rail elevation trunnions",
+      "parent": "TurretYaw",
+      "local_position": [
+        0.0,
+        1.08,
+        0.04
+      ],
+      "rest_world_position": [
+        0.0,
+        2.38,
+        1.02
+      ],
+      "axis": "+X",
+      "rotation_x_range_degrees": [
+        -5.0,
+        80.0
+      ],
+      "note": "positive rotation about +X raises the missile noses skyward; clears hull cab and rear bays over full 360-degree traverse"
+    },
+    "Muzzle": {
+      "parent": "GunPitch",
+      "role": "generic effect anchor at launcher front center",
+      "local_position": [
+        0.0,
+        0.04,
+        -2.4
+      ]
+    },
+    "launch_points": {
+      "parent": "GunPitch",
+      "count": 4,
+      "bore_axis": "-Z of GunPitch",
+      "points": [
+        {
+          "name": "Launch_01",
+          "local_position": [
+            -1.26,
+            0.04,
+            -2.4
+          ]
+        },
+        {
+          "name": "Launch_02",
+          "local_position": [
+            1.26,
+            0.04,
+            -2.4
+          ]
+        },
+        {
+          "name": "Launch_03",
+          "local_position": [
+            -0.74,
+            0.04,
+            -2.4
+          ]
+        },
+        {
+          "name": "Launch_04",
+          "local_position": [
+            0.74,
+            0.04,
+            -2.4
+          ]
+        }
+      ],
+      "firing_order": [
+        "Launch_01",
+        "Launch_02",
+        "Launch_03",
+        "Launch_04"
+      ]
+    },
+    "tracks": {
+      "left_parent": "LeftTrack",
+      "right_parent": "RightTrack",
+      "motion_mesh_pattern": "*_Motion_*"
+    }
+  },
+  "lods": [
+    {
+      "file": "chaparral.glb",
+      "triangles": 19931,
+      "vertices": 27723,
+      "mesh_parts": 34,
+      "materials": 14,
+      "bytes": 1701064,
+      "lod": 0,
+      "triangle_budget": 21000,
+      "track_pattern_cycle": 0.26469949315558206,
+      "role": "close"
+    },
+    {
+      "file": "chaparral_lod1.glb",
+      "triangles": 5545,
+      "vertices": 7185,
+      "mesh_parts": 31,
+      "materials": 12,
+      "bytes": 422776,
+      "lod": 1,
+      "triangle_budget": 5800,
+      "role": "rts"
+    },
+    {
+      "file": "chaparral_lod2.glb",
+      "triangles": 1928,
+      "vertices": 3136,
+      "mesh_parts": 22,
+      "materials": 8,
+      "bytes": 178632,
+      "lod": 2,
+      "triangle_budget": 2000,
+      "role": "distant"
+    }
+  ],
+  "track_gauge_meters": 2.16,
+  "track_wrap_meters": 1174.736350624473,
+  "simplifications": [
+    "Modeled in combat-ready firing configuration with cab blast shield deployed and canvas cover stowed.",
+    "Small external tie-downs, spare track links, and gunner interior controls are simplified for RTS readability.",
+    "No reload handling crane or internal hull interior."
+  ],
+  "unsupported_motions": [
+    "Suspension travel and folding travel canvas bow erection.",
+    "Cab door, crew hatch, and rear tailgate opening.",
+    "No BarrelRecoil node: missile launch uses rocket exhaust/backblast rather than barrel recoil."
+  ]
+}

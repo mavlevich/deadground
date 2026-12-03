@@ -142,3 +142,35 @@ output is deterministic. Run the checks with
 - `Muzzle`: child of `GunPitch` at launcher front center for generic fallback effects.
 - Running gear meshes are `*_Motion_*` under `LeftTrack` and `RightTrack`. Use `track_gauge_meters`
   and `track_wrap_meters` from `Strela10/manifest.json` when wiring `visuals.json`.
+
+## M48 Chaparral (US IR SAM launcher asset)
+
+`Chaparral/` holds a procedural M48 Chaparral (M730 tracked carrier + M54 launcher + 4x MIM-72
+Sidewinder-derived IR SAMs). Dimensions follow published M730/M548 and MIM-72 figures (hull length
+6.06 m, width 2.68 m, combat cab roof height 1.84 m, ground clearance 0.406 m, track gauge 2.16 m,
+5 dual road wheels per side with front drive sprockets and no return rollers). Modeled in combat
+firing posture with folded cab blast shield, panoramic glazed M54 gunner canopy, monolithic side
+launch beams, and four exposed 2.91 m MIM-72 missiles.
+
+Regenerate from the repository root with `python3 tools/model-authoring/build_chaparral.py`. The
+output is deterministic. Run the checks with
+`python3 -B -m unittest tools/model-authoring/test_chaparral.py`.
+
+| LOD | File | Triangle budget |
+| --- | --- | --- |
+| 0 | `chaparral.glb` | 21,000 |
+| 1 | `chaparral_lod1.glb` | 5,800 |
+| 2 | `chaparral_lod2.glb` | 2,000 |
+
+### Integration contract
+
+- Axes and scale: meters, +Y up, -Z forward, +X right, ground at Y=0. All nodes have unit scale and
+  no rotation in the rest pose.
+- `TurretYaw`: M54 pedestal ring, continuous 360-degree rotation about +Y.
+- `GunPitch`: child of `TurretYaw`, external side trunnions, rotates about +X (-5 to +80 degrees).
+  Clears the hull cab, rear side bays, and central canopy at all traverse and elevation angles.
+- `Launch_01` to `Launch_04`: children of `GunPitch` ahead of each MIM-72 missile nose, bore along
+  local -Z (outer left, outer right, inner left, inner right).
+- `Muzzle`: child of `GunPitch` at launcher front center for generic fallback effects.
+- Running gear meshes are `*_Motion_*` under `LeftTrack` and `RightTrack`. Use `track_gauge_meters`
+  and `track_wrap_meters` from `Chaparral/manifest.json` when wiring `visuals.json`.

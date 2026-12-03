@@ -15,9 +15,99 @@ internal static class AirDefenseRegressionTests
     internal static void Run(Node3D scene)
     {
         CheckStrela10VisualAndRig(scene);
+        CheckChaparralVisualRigAndEnemyContact(scene);
         CheckGuidedMissileFlareAndAirburstEffects(scene);
         CheckFlareContextPanelAndSelectionCard(scene);
         CheckStrela10EnemyContactPresentation(scene);
+    }
+
+    private static void CheckChaparralVisualRigAndEnemyContact(Node3D scene)
+    {
+        Node3D parent = new();
+        scene.AddChild(parent);
+        try
+        {
+            VehicleVisual? visual = VehicleVisualCatalog.InstantiateVisual("m48_chaparral", "us", initialCameraSize: 30f);
+            Require(visual is not null, "visuals.json failed to instantiate m48_chaparral.");
+            parent.AddChild(visual!.Root);
+
+            Require(visual.LodCount == 3, $"Expected 3 LODs for m48_chaparral, got {visual.LodCount}.");
+
+            Node3D lod0 = visual.GetOrCreateLod(0);
+            Require(lod0.FindChild("TurretYaw", recursive: true, owned: false) is Node3D, "M48 Chaparral LOD0 missing TurretYaw.");
+            Require(lod0.FindChild("GunPitch", recursive: true, owned: false) is Node3D, "M48 Chaparral LOD0 missing GunPitch.");
+            for (int t = 1; t <= 4; t++)
+            {
+                string name = $"Launch_0{t}";
+                Require(lod0.FindChild(name, recursive: true, owned: false) is Node3D, $"M48 Chaparral LOD0 missing {name}.");
+            }
+
+            bool foundPaint = false;
+            bool foundMarkings = false;
+            bool foundMotion = false;
+            foreach (Node node in lod0.FindChildren("*", "MeshInstance3D", recursive: true, owned: false))
+            {
+                Mesh mesh = ((MeshInstance3D)node).Mesh;
+                bool motion = node.Name.ToString().Contains("_Motion_", StringComparison.Ordinal);
+                foundMotion |= motion;
+                for (int s = 0; s < mesh.GetSurfaceCount(); s++)
+                {
+                    Material mat = mesh.SurfaceGetMaterial(s);
+                    if (mat.ResourceName.EndsWith("_Paint", StringComparison.Ordinal))
+                    {
+                        ShaderMaterial? shader = mat as ShaderMaterial;
+                        Require(shader is not null, "M48 Chaparral paint must use weathering shader.");
+                        float paintMetallic = shader!.GetShaderParameter("metallic_value").AsSingle();
+                        Require(Mathf.IsEqualApprox(paintMetallic, 0f, 0.001f),
+                            $"M48 Chaparral paint must be dielectric (metallic_value=0), got {paintMetallic:F3}.");
+                        foundPaint = true;
+                    }
+                    else if (mat.ResourceName.EndsWith("_TrackSteel", StringComparison.Ordinal) ||
+                             mat.ResourceName.EndsWith("_DarkSteel", StringComparison.Ordinal))
+                    {
+                        ShaderMaterial? shader = mat as ShaderMaterial;
+                        Require(shader is not null, $"M48 Chaparral {mat.ResourceName} must use weathering shader.");
+                        float mVal = shader!.GetShaderParameter("metallic_value").AsSingle();
+                        float rVal = shader.GetShaderParameter("roughness_value").AsSingle();
+                        Require(mVal >= 0.70f && rVal <= 0.50f,
+                            $"M48 Chaparral {mat.ResourceName} PBR mismatch: m={mVal:F2}, r={rVal:F2}.");
+                    }
+                    else if (mat.ResourceName.EndsWith("_Markings", StringComparison.Ordinal))
+                    {
+                        Require(mat is StandardMaterial3D { AlbedoTexture: not null }, "M48 Chaparral markings lost texture.");
+                        foundMarkings = true;
+                    }
+                }
+            }
+            Require(foundPaint && foundMarkings && foundMotion, "M48 Chaparral LOD0 missing paint, markings, or running-gear motion.");
+
+            // Verify US hostile anti-air contact resolves to Chaparral and exposes launch rail transforms
+            UnitCatalog catalog = ColdWarContent.LoadCatalog();
+            ushort chapDef = catalog.RequireDefinitionIndex("m48_chaparral");
+            ContactView contactView = new(() => "us", type => type < catalog.Units.Length ? catalog.Units[type].Id : null);
+            parent.AddChild(contactView.Root);
+
+            ContactObservation obs = new(
+                new ContactId(56),
+                ContactState.Current,
+                ContactClassification.AntiAir,
+                chapDef,
+                new NumericsVector2(980f, 1410f),
+                LastSeenTick: 20,
+                TurretYaw: -0.35f,
+                HullHeading: 0f,
+                GunPitchRad: 0.55f);
+
+            contactView.Update(obs, groundY: 4f, isSelected: false);
+            Require(contactView.HasEnemyModel, "M48 Chaparral enemy contact must render a 3D model.");
+            Require(contactView.CurrentModelClassification == ContactClassification.AntiAir,
+                $"Expected AntiAir classification, got {contactView.CurrentModelClassification}.");
+            Require(contactView.TryGetNextLaunchTubeTransform(out _), "M48 Chaparral enemy contact must expose missile launch rail anchors.");
+        }
+        finally
+        {
+            parent.QueueFree();
+        }
     }
 
     private static void CheckStrela10VisualAndRig(Node3D scene)

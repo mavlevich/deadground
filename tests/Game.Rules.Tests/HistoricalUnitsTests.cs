@@ -34,7 +34,7 @@ public sealed class HistoricalUnitsTests
 
         foreach (string faction in new[] { "soviet", "us" })
         {
-            foreach (string role in new[] { "tank", "apc", "recon" })
+            foreach (string role in new[] { "tank", "apc", "recon", "anti_air" })
                 Assert.Contains(catalog.Units, u => u.Faction == faction && u.Classification == role);
         }
     }
@@ -103,6 +103,8 @@ public sealed class HistoricalUnitsTests
         Assert.Equal(210, catalog.GetAmmoCapacity(catalog.RequireDefinition("us_rifleman")));
         Assert.Equal(1200, catalog.GetAmmoCapacity(catalog.RequireDefinition("ch47d")));
         Assert.Equal(1000, catalog.GetAmmoCapacity(catalog.RequireDefinition("mi8mt")));
+        Assert.Equal(8, catalog.GetAmmoCapacity(catalog.RequireDefinition("strela10")));
+        Assert.Equal(12, catalog.GetAmmoCapacity(catalog.RequireDefinition("m48_chaparral")));
     }
 
     [Fact]

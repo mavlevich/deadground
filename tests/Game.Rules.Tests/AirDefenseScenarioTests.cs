@@ -40,6 +40,87 @@ public sealed class AirDefenseScenarioTests
         Assert.True(cm.TryGetFlareProfile(catalog.RequireDefinitionIndex("ch47d"), out FlareProfile flareProfile));
         Assert.True(flareProfile.IsValid);
         Assert.Equal((byte)8, flareProfile.Charges);
+
+        UnitDefinition chaparral = catalog.RequireDefinition("m48_chaparral");
+        Assert.Equal("M48 Chaparral", chaparral.Name);
+        Assert.Equal("us", chaparral.Faction);
+        Assert.Equal("anti_air", chaparral.Classification);
+        Assert.Equal("sam_mim72c", chaparral.Weapon);
+        Assert.Equal(12, catalog.GetAmmoCapacity(chaparral));
+
+        Assert.True(perc.TryGetProfile(catalog.RequireDefinitionIndex("m48_chaparral"), out UnitPerceptionProfile chapPerc));
+        Assert.Equal(ContactClassification.AntiAir, chapPerc.Classification);
+
+        Assert.True(combat.TryGetProfile(catalog.RequireDefinitionIndex("m48_chaparral"), out UnitCombatProfile chapCombat));
+        Assert.NotNull(chapCombat.Weapon);
+        Assert.True(chapCombat.Weapon!.IsGuidedMissile);
+        Assert.True(chapCombat.Weapon.AirTargetsOnly);
+        Assert.Equal(MissileGuidanceKind.Infrared, chapCombat.Weapon.GuidanceKind);
+        Assert.True(WeaponPresentation.IsSurfaceToAirMissile(chapCombat.Weapon.PresentationId));
+    }
+
+    [Fact]
+    public void M48Chaparral_EngagesHostileAirborneHelicopterWithMim72cMissiles()
+    {
+        UnitCatalog catalog = ColdWarContent.LoadCatalog();
+        const int size = 201;
+        HeightMap map = new(size, size, 10f, 0.01f, new ushort[size * size]);
+        StaticGeometry geometry = new(map, []);
+        OpsRules rules = new(geometry, catalog, null);
+        WorldState world = new(map);
+        using Simulation sim = new(world, rules, matchSeed: 2026UL);
+
+        UnitDefinition chapDef = catalog.RequireDefinition("m48_chaparral");
+        ushort chapIdx = catalog.RequireDefinitionIndex("m48_chaparral");
+        UnitDefinition heliDef = catalog.RequireDefinition("ch47d");
+        ushort heliIdx = catalog.RequireDefinitionIndex("ch47d");
+
+        EntityId chapId = world.CreateUnit(
+            1,
+            chapIdx,
+            new Vector2(400f, 1000f),
+            chapDef.Speed,
+            chapDef.MaxHealth,
+            catalog.GetAmmoCapacity(chapDef),
+            initialTurretYaw: -MathF.PI / 2f);
+
+        EntityId heliId = world.CreateUnit(
+            2,
+            heliIdx,
+            new Vector2(1200f, 1000f),
+            heliDef.Speed,
+            heliDef.MaxHealth,
+            0,
+            passengerCapacity: heliDef.PassengerCapacity);
+
+        world.SetFireStance(heliId, FireStance.HoldFire);
+        world.TryGetFlightState(heliId, out WorldState.UnitFlightState fs);
+        fs.Initialized = true;
+        fs.HasCapability = true;
+        fs.Phase = FlightPhase.Airborne;
+        fs.Altitude = heliDef.Flight!.HighAltitude;
+        fs.DesiredBand = AltitudeBand.High;
+        world.SetFlightState(heliId, fs);
+
+        using LocalSession session = new(sim, player: 1);
+
+        int launches = 0;
+        uint lastEventId = 0;
+        for (int i = 0; i < 200; i++)
+        {
+            session.Advance(Simulation.TickSeconds);
+            ReadOnlySpan<CombatEventObservation> events = session.Replica.Events;
+            for (int e = 0; e < events.Length; e++)
+            {
+                if (events[e].EventId <= lastEventId) continue;
+                lastEventId = events[e].EventId;
+                if (events[e].Kind == CombatEventKind.MissileLaunched) launches++;
+            }
+        }
+
+        Assert.True(launches >= 1, $"Expected M48 Chaparral to launch MIM-72C missiles at hostile airborne helicopter, got {launches}.");
+        Assert.True(session.Replica.TryGetOwnUnit(chapId, out OwnUnitObservation chapObs));
+        Assert.True(chapObs.Ammunition < 12, $"Expected Chaparral ammo to decrement from 12 after firing, got {chapObs.Ammunition}.");
     }
 
     [Fact]

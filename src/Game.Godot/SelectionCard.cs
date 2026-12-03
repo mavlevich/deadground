@@ -915,6 +915,7 @@ internal sealed partial class SelectionCard : PanelContainer
         "rifle_5_56mm_m16a1" => "5.56mm M16A1 Rifle",
         "rocket_122mm_9m22u" => "122mm 9M22U Rockets",
         "sam_9m37" => "9M37M IR SAM",
+        "sam_mim72c" => "MIM-72C IR SAM",
         _ => id
     };
 

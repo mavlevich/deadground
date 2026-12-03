@@ -30,6 +30,8 @@ internal sealed partial class ProvingGroundPanel : PanelContainer
         ("M60A1", "m60a1"),
         ("M113A1", "m113a1"),
         ("BM-21", "bm21"),
+        ("Strela-10", "strela10"),
+        ("Chaparral", "m48_chaparral"),
         ("CH-47D", "ch47d"),
         ("Mi-8MT", "mi8mt"),
     ];
