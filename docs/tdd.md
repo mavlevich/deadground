@@ -1926,7 +1926,7 @@ Helicopters, off-map air support, SAM, radar and EW, engineers and mines, destru
 - Wire protocol v33 (`MatchSetup.CurrentProtocolVersion = 33`):
   - Adds `EnterBuildingKind = 20` (`EnterBuildingSize = 19`) and `ExitBuildingKind = 21` (`ExitBuildingSize = 14`), wired through `IGameSession`, `ClientSession`, `LocalSession`, `NullSession`, and `SimulationHost`.
   - Extends `OwnUnitObservation` (`UnitSize = 78`) and `ContactObservation` (`ContactSize = 40`) with `int GarrisonStructureId` and `byte GarrisonSlotKind` (+5 bytes each, validating enum bounds and rejecting non-zero `GarrisonSlotKind` with zero `GarrisonStructureId`), and rejects legacy v32 clients with `HandshakeReason.ProtocolVersionMismatch`.
-- Explicitly out of scope for PR 2.1 (deferred to follow-up PRs): client 3D window/roof silhouettes and X-Ray selection visuals (PR 2.2), CQB building assault and adjacent-section room-to-room movement (PR 2.3), CH-47D rooftop fast-rope insertion, and dynamic `NavigationGrid` rubble traversal.
+- Stage 2 PR 2.3 (CQB, adjacent-section interior transfers, and rooftop fast-rope insertion) is implemented in `GarrisonSystem`, `FlightSystem`, `BuildingGarrisonView`, and `UnitView` for both `CH-47D` (rear ramp) and `Mi-8MT` (rear clamshell doors), verified by `UrbanDestructionScenarioTests` and `HelicopterFlightRegressionTests`; dynamic `NavigationGrid` rubble traversal remains deferred.
 
 ### Building garrisons client presentation and controls (Stage 2, PR 2.2)
 - Data-driven `BuildingGarrisonView` (`src/Game.Godot/BuildingGarrisonView.cs`) driven strictly by `ClientReplica.OwnUnits`, `ClientReplica.Contacts`, and `DestructibleBuildingSpec.GarrisonProfile`:

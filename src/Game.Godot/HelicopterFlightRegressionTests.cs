@@ -477,6 +477,37 @@ internal static class HelicopterFlightRegressionTests
             Require(MathF.Abs(doorLeft.Rotation.Y) < Mathf.DegToRad(5f), "Airborne Mi-8MT left clamshell door must close.");
             Require(MathF.Abs(doorRight.Rotation.Y) < Mathf.DegToRad(5f), "Airborne Mi-8MT right clamshell door must close.");
 
+            // Rooftop Fast-Rope hover (27.75 m AGL over 13.75 m 5-story panelka roof):
+            // clamshell doors open and twin ropes anchor at the Mi-8MT clamshell bay (~2.22 m aft), not CH-47D's 5.8 m ramp.
+            view.UpdatePosition(new Vector3(567.9f, 2.0f, 479.6f));
+            view.SetHullHeading(0f);
+            view.UpdateFlightState(27.75f, 0f, 0f, FlightPhase.Airborne, FlightStateFlags.FastRopeActive);
+            for (int f = 0; f < 160; f++)
+            {
+                view.UpdateEffects(0.016);
+            }
+
+            Require(view.AreFastRopesVisible, "Mi-8MT must display fast-ropes when FastRopeActive is set.");
+            Require(doorLeft.Rotation.Y < -Mathf.DegToRad(80f), "Mi-8MT left clamshell door must open during Fast-Rope.");
+            Require(doorRight.Rotation.Y > Mathf.DegToRad(80f), "Mi-8MT right clamshell door must open during Fast-Rope.");
+            Require(view.TryGetFastRopeWorldEndpoints(leftRope: true, out Vector3 mi8RopeTop, out Vector3 mi8RopeBottom),
+                "Mi-8MT must expose world endpoints for rooftop fast-roping troopers.");
+            float aftOffset = mi8RopeTop.Z - view.Root.Position.Z;
+            Require(aftOffset > 1.8f && aftOffset < 2.8f,
+                $"Mi-8MT fast-rope must hang from rear clamshell doors (~2.22 m aft), got {aftOffset:F2} m.");
+            float expectedRoofY = 2.0f + 13.75f;
+            Require(MathF.Abs(mi8RopeBottom.Y - expectedRoofY) < 0.15f,
+                $"Mi-8MT rooftop fast-rope bottom expected ~{expectedRoofY:F2} m, got {mi8RopeBottom.Y:F2} m.");
+
+            // Return to cruise pose for steady-state allocation check
+            view.UpdatePosition(new Vector3(260f, 2f, 240f));
+            view.SetHullHeading(0.4f);
+            view.UpdateFlightState(55.0f, -0.14f, 0.12f, FlightPhase.Airborne);
+            for (int f = 0; f < 120; f++)
+            {
+                view.UpdateEffects(0.016);
+            }
+
             long allocBefore = GC.GetAllocatedBytesForCurrentThread();
             for (int f = 0; f < 60; f++)
             {

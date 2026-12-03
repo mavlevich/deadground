@@ -206,9 +206,9 @@ public static class UrbanDestructionPlaygroundScenario
         ushort sovietRpgIdx = catalog.RequireDefinitionIndex("soviet_rpg");
         int sovietRpgAmmo = catalog.GetAmmoCapacity(sovietRpgDef);
 
-        UnitDefinition ch47Def = catalog.RequireDefinition("ch47d");
-        ushort ch47Idx = catalog.RequireDefinitionIndex("ch47d");
-        int ch47Ammo = catalog.GetAmmoCapacity(ch47Def);
+        UnitDefinition mi8Def = catalog.RequireDefinition("mi8mt");
+        ushort mi8Idx = catalog.RequireDefinitionIndex("mi8mt");
+        int mi8Ammo = catalog.GetAmmoCapacity(mi8Def);
 
         // Player 1 (Soviet) facing +Z toward the central panelka block
         const float facingPlusZ = MathF.PI;
@@ -223,21 +223,21 @@ public static class UrbanDestructionPlaygroundScenario
         world.CreateUnit(1, sovietRpgIdx, new Vector2(504.0f, 472.0f), sovietRpgDef.Speed, sovietRpgDef.MaxHealth, sovietRpgAmmo, facingPlusZ);
         world.CreateUnit(1, sovietRifleIdx, new Vector2(512.0f, 472.0f), sovietRifleDef.Speed, sovietRifleDef.MaxHealth, sovietRifleAmmo, facingPlusZ);
 
-        // Player 1 CH-47D assault transport staged on the south pad with 4 embarked Soviet troops ready for rooftop Fast-Rope
-        Vector2 chinookPos = new(548.0f, 368.0f);
-        EntityId chinookId = world.CreateUnit(
+        // Player 1 Soviet Mi-8MT assault transport staged on the south pad with 4 embarked Soviet troops ready for rooftop Fast-Rope
+        Vector2 mi8Pos = new(548.0f, 368.0f);
+        EntityId mi8Id = world.CreateUnit(
             1,
-            ch47Idx,
-            chinookPos,
-            ch47Def.Speed > 0f ? ch47Def.Speed : 18.0f,
-            ch47Def.MaxHealth,
-            ch47Ammo,
+            mi8Idx,
+            mi8Pos,
+            mi8Def.Speed > 0f ? mi8Def.Speed : 18.0f,
+            mi8Def.MaxHealth,
+            mi8Ammo,
             facingPlusZ,
-            passengerCapacity: ch47Def.PassengerCapacity);
+            passengerCapacity: mi8Def.PassengerCapacity);
         for (int r = 0; r < 4; r++)
         {
-            EntityId airAssault = world.CreateUnit(1, sovietRifleIdx, chinookPos, sovietRifleDef.Speed, sovietRifleDef.MaxHealth, sovietRifleAmmo, facingPlusZ);
-            world.Board(chinookId, airAssault);
+            EntityId airAssault = world.CreateUnit(1, sovietRifleIdx, mi8Pos, sovietRifleDef.Speed, sovietRifleDef.MaxHealth, sovietRifleAmmo, facingPlusZ);
+            world.Board(mi8Id, airAssault);
         }
 
         // Player 2 (US) behind central panelka facing -Z toward the courtyard,

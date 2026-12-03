@@ -1310,14 +1310,20 @@ internal sealed class UnitView
                     _fastRopeRoot.Visible = showRopes;
                 if (showRopes && _fastRopeLeft is not null && _fastRopeRight is not null)
                 {
+                    // Anchor twin braided ropes at the actual cargo exit of each airframe:
+                    // Mi-8MT rear clamshell doors sit at Z = +2.22 m, whereas CH-47D's rear ramp sits at Z = +5.8 m.
+                    bool isClamshellCargo = ActiveRig is { RearDoorLeft: not null } || ActiveRig is { RearDoorRight: not null };
+                    float rearDist = isClamshellCargo ? 2.22f : 5.8f;
+                    float sideDist = isClamshellCargo ? 0.58f : 0.85f;
+                    float rampHeightOffset = isClamshellCargo ? 1.35f : 1.2f;
+
                     // On open ground (~18 m hover) ropes reach ground; over a building roof (> 20 m hover)
-                    // terminate ropes cleanly at the rooftop deck (~15.2 m drop from rear ramp).
-                    float rampY = _altitude + 1.2f;
-                    float ropeHeight = _altitude > 20.0f ? FlightSystem.RoofFastRopeClearanceAboveRoofMeters + 1.2f : rampY;
+                    // terminate ropes cleanly at the rooftop deck.
+                    float rampY = _altitude + rampHeightOffset;
+                    float ropeHeight = _altitude > 20.0f ? FlightSystem.RoofFastRopeClearanceAboveRoofMeters + rampHeightOffset : rampY;
                     float ropeCenterY = rampY - ropeHeight * 0.5f;
-                    // Hang twin braided ropes from the lowered rear ramp of the helicopter
-                    Vector3 rearOffset = new Vector3(MathF.Sin(_heading), 0f, MathF.Cos(_heading)) * 5.8f;
-                    Vector3 sideOffset = new Vector3(MathF.Cos(_heading), 0f, -MathF.Sin(_heading)) * 0.85f;
+                    Vector3 rearOffset = new Vector3(MathF.Sin(_heading), 0f, MathF.Cos(_heading)) * rearDist;
+                    Vector3 sideOffset = new Vector3(MathF.Cos(_heading), 0f, -MathF.Sin(_heading)) * sideDist;
                     _fastRopeLeft.Scale = new Vector3(1f, ropeHeight, 1f);
                     _fastRopeLeft.Position = rearOffset - sideOffset + new Vector3(0f, ropeCenterY, 0f);
                     _fastRopeRight.Scale = new Vector3(1f, ropeHeight, 1f);
