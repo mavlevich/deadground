@@ -1,0 +1,72 @@
+{
+  "asset": "Mil Mi-8MT (Hip-H) Soviet Army combat-transport helicopter (Dead Ground production study)",
+  "configuration": "Official Mil Mi-8MT / Mi-17 clean transport proportions with glazed nose chin & PKT pintle gun, twin TV3-117MT cowling with PZU dust separators and louvered cooling grilles, asymmetric external fuel tanks, ASO-2V flare pods, hollow rear cargo bay & split clamshell doors, low-vis dark 5-blade main rotor, port-side 3-blade tail rotor, subtle translucent RTS blur discs, unified weathered Soviet olive camo, baked vertex AO/soot, and VVS Red Star + Bort 42 decals",
+  "units": "meters",
+  "up": "+Y",
+  "forward": "-Z",
+  "authoring_tool": "Blender 5.2.2 LTS",
+  "vertex_colors": "rgb: baked ambient occlusion x TV3-117MT exhaust soot plumes x gearbox oil x belly grime",
+  "articulated_nodes": [
+    "Fuselage",
+    "MainRotor",
+    "MainRotorBlur",
+    "TailRotor",
+    "TailRotorBlur",
+    "RearDoorLeft",
+    "RearDoorRight"
+  ],
+  "animation_hints": {
+    "MainRotor": "spin around local +Y (clockwise from above on Mil helicopters); fade out during fast cruise",
+    "MainRotorBlur": "show and spin around local +Y during flight",
+    "TailRotor": "spin around local +X (mounted on port / -X side of tail fin); fade out during fast cruise",
+    "TailRotorBlur": "show and spin around local +X during flight",
+    "RearDoorLeft": "rotate around local +Y from 0 deg (closed) to -105 deg (open outward)",
+    "RearDoorRight": "rotate around local +Y from 0 deg (closed) to +105 deg (open outward)"
+  },
+  "reference_anchors": {
+    "fuselage_length_meters": 18.42,
+    "cabin_width_meters": 2.5,
+    "belly_clearance_meters": 0.88,
+    "height_to_main_rotor_hub_meters": 4.75,
+    "main_rotor_diameter_meters": 21.29,
+    "main_rotor_blades": 5,
+    "main_mast_tilt_deg": 4.5,
+    "tail_rotor_diameter_meters": 3.91,
+    "tail_rotor_blades": 3,
+    "tail_rotor_side": "port (-X)",
+    "wheelbase_meters": 4.27,
+    "main_gear_track_meters": 4.5
+  },
+  "lods": [
+    {
+      "file": "mi8mt.glb",
+      "triangles": 9962,
+      "vertices": 9302,
+      "mesh_parts": 7,
+      "materials": 24,
+      "bytes": 1201200,
+      "lod": 0,
+      "role": "close"
+    },
+    {
+      "file": "mi8mt_lod1.glb",
+      "triangles": 7054,
+      "vertices": 6666,
+      "mesh_parts": 7,
+      "materials": 24,
+      "bytes": 1048440,
+      "lod": 1,
+      "role": "rts"
+    },
+    {
+      "file": "mi8mt_lod2.glb",
+      "triangles": 4578,
+      "vertices": 4646,
+      "mesh_parts": 7,
+      "materials": 20,
+      "bytes": 877768,
+      "lod": 2,
+      "role": "distant"
+    }
+  ]
+}

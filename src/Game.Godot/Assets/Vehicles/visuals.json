@@ -165,12 +165,36 @@
     ],
     "scale": 1.0
   },
+  "mi8mt": {
+    "scene": "res://Assets/Vehicles/MI8MT/mi8mt.glb",
+    "lods": [
+      "res://Assets/Vehicles/MI8MT/mi8mt_lod1.glb",
+      "res://Assets/Vehicles/MI8MT/mi8mt_lod2.glb"
+    ],
+    "scale": 1.0
+  },
   "contact_helicopter": {
     "scene": "res://Assets/Vehicles/CH47/ch47_lod1.glb",
     "lods": [
       "res://Assets/Vehicles/CH47/ch47_lod2.glb"
     ],
-    "scale": 1.0
+    "scale": 1.0,
+    "factions": {
+      "soviet": {
+        "scene": "res://Assets/Vehicles/MI8MT/mi8mt_lod1.glb",
+        "lods": [
+          "res://Assets/Vehicles/MI8MT/mi8mt_lod2.glb"
+        ],
+        "scale": 1.0
+      },
+      "us": {
+        "scene": "res://Assets/Vehicles/CH47/ch47_lod1.glb",
+        "lods": [
+          "res://Assets/Vehicles/CH47/ch47_lod2.glb"
+        ],
+        "scale": 1.0
+      }
+    }
   },
   "bm21": {
     "scene": "res://Assets/Vehicles/BM21/bm21.glb",

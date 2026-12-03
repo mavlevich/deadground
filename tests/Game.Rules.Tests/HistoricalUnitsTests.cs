@@ -102,6 +102,7 @@ public sealed class HistoricalUnitsTests
         Assert.Equal(1000, catalog.GetAmmoCapacity(catalog.RequireDefinition("m151a2")));
         Assert.Equal(210, catalog.GetAmmoCapacity(catalog.RequireDefinition("us_rifleman")));
         Assert.Equal(1200, catalog.GetAmmoCapacity(catalog.RequireDefinition("ch47d")));
+        Assert.Equal(1000, catalog.GetAmmoCapacity(catalog.RequireDefinition("mi8mt")));
     }
 
     [Fact]
@@ -111,6 +112,7 @@ public sealed class HistoricalUnitsTests
         Assert.Equal(8, catalog.GetPassengerCapacity(catalog.RequireDefinition("btr70")));
         Assert.Equal(11, catalog.GetPassengerCapacity(catalog.RequireDefinition("m113a1")));
         Assert.Equal(24, catalog.GetPassengerCapacity(catalog.RequireDefinition("ch47d")));
+        Assert.Equal(24, catalog.GetPassengerCapacity(catalog.RequireDefinition("mi8mt")));
         Assert.Equal(0, catalog.GetPassengerCapacity(catalog.RequireDefinition("t62")));
         Assert.Equal(0, catalog.GetPassengerCapacity(catalog.RequireDefinition("m60a1")));
         Assert.Equal(0, catalog.GetPassengerCapacity(catalog.RequireDefinition("us_rifleman")));

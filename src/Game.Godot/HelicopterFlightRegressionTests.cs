@@ -22,7 +22,8 @@ internal static class HelicopterFlightRegressionTests
         CheckEnemyHelicopterContactView(scene);
         CheckContextActionPanelHelicopterControls(scene);
         CheckBoardThenTakeOffInPlaceViaContextPanel(scene);
-        GD.Print("HELICOPTER_FLIGHT_REGRESSIONS_OK 7/7 passed: ch47d_rig_animation ch47d_cargo_visuals_zone_circle helicopter_sound_zero_alloc ch47d_wreck_no_blur enemy_helicopter_contact context_panel_zero_alloc board_then_takeoff_in_place");
+        CheckMi8mtUnitViewRigWreckAndContact(scene);
+        GD.Print("HELICOPTER_FLIGHT_REGRESSIONS_OK 8/8 passed: ch47d_rig_animation ch47d_cargo_visuals_zone_circle helicopter_sound_zero_alloc ch47d_wreck_no_blur enemy_helicopter_contact context_panel_zero_alloc board_then_takeoff_in_place mi8mt_rig_wreck_contact");
     }
 
     private static void RequireNoShadowCasting(Node node, string label)
@@ -419,6 +420,104 @@ internal static class HelicopterFlightRegressionTests
         {
             scene.RemoveChild(panel);
             panel.QueueFree();
+            scene.RemoveChild(parent);
+            parent.QueueFree();
+        }
+    }
+
+    private static void CheckMi8mtUnitViewRigWreckAndContact(Node3D scene)
+    {
+        Node3D parent = new();
+        scene.AddChild(parent);
+        try
+        {
+            UnitView view = new("mi8mt", faction: "soviet", classification: "helicopter");
+            parent.AddChild(view.Root);
+
+            Require(view.HasVehicleModel, "Mi-8MT must instantiate its authored GLB visual.");
+            Require(view.IsHelicopter, "Mi-8MT UnitView must detect helicopter capability.");
+            Require(view.LodCount == 3, $"Mi-8MT expected 3 LODs, got {view.LodCount}.");
+
+            Node3D? lod0 = view.GetLod(0);
+            Require(lod0 is not null, "Mi-8MT LOD0 must be loaded.");
+            Node3D? mainRotor = lod0!.FindChild("MainRotor", recursive: true, owned: false) as Node3D;
+            Node3D? tailRotor = lod0.FindChild("TailRotor", recursive: true, owned: false) as Node3D;
+            Node3D? mainBlur = lod0.FindChild("MainRotorBlur", recursive: true, owned: false) as Node3D;
+            Node3D? tailBlur = lod0.FindChild("TailRotorBlur", recursive: true, owned: false) as Node3D;
+            Node3D? doorLeft = lod0.FindChild("RearDoorLeft", recursive: true, owned: false) as Node3D;
+            Node3D? doorRight = lod0.FindChild("RearDoorRight", recursive: true, owned: false) as Node3D;
+            Require(mainRotor is not null, "Missing MainRotor node on Mi-8MT.");
+            Require(tailRotor is not null, "Missing TailRotor node on Mi-8MT.");
+            Require(mainBlur is not null, "Missing MainRotorBlur node on Mi-8MT.");
+            Require(tailBlur is not null, "Missing TailRotorBlur node on Mi-8MT.");
+            Require(doorLeft is not null, "Missing RearDoorLeft node on Mi-8MT.");
+            Require(doorRight is not null, "Missing RearDoorRight node on Mi-8MT.");
+            RequireNoYellowRotorTipMaterial(mainRotor!, "MainRotor");
+            RequireNoYellowRotorTipMaterial(tailRotor!, "TailRotor");
+            RequireNoShadowCasting(mainBlur!, "MainRotorBlur");
+            RequireNoShadowCasting(tailBlur!, "TailRotorBlur");
+
+            // Landed initial state: blur hidden, split clamshell doors open
+            Require(!view.AreRotorBlursVisible, "Landed Mi-8MT should hide rotor blur discs initially.");
+            Require(doorLeft!.Rotation.Y < -Mathf.DegToRad(80f), "Landed Mi-8MT left clamshell door should swing open.");
+            Require(doorRight!.Rotation.Y > Mathf.DegToRad(80f), "Landed Mi-8MT right clamshell door should swing open.");
+
+            // Airborne cruise at 55 m AGL: blur discs visible, clamshell doors closed, 0-byte steady-state update
+            view.UpdatePosition(new Vector3(260f, 2f, 240f));
+            view.SetHullHeading(0.4f);
+            view.UpdateFlightState(55.0f, -0.14f, 0.12f, FlightPhase.Airborne);
+            for (int f = 0; f < 120; f++)
+            {
+                view.UpdateEffects(0.016);
+            }
+
+            Require(MathF.Abs(view.Model.Position.Y - 55.0f) < 0.05f,
+                $"Airborne Mi-8MT Model.Position.Y expected ~55.0, got {view.Model.Position.Y:F2}.");
+            Require(view.AreRotorBlursVisible, "Airborne Mi-8MT at full RPM must display rotor blur discs.");
+            Require(MathF.Abs(doorLeft.Rotation.Y) < Mathf.DegToRad(5f), "Airborne Mi-8MT left clamshell door must close.");
+            Require(MathF.Abs(doorRight.Rotation.Y) < Mathf.DegToRad(5f), "Airborne Mi-8MT right clamshell door must close.");
+
+            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 60; f++)
+            {
+                view.UpdateEffects(0.016);
+            }
+            long allocDelta = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+            Require(allocDelta == 0, $"Mi-8MT steady-state UpdateEffects must allocate 0 bytes, got {allocDelta}.");
+
+            // Wreck hides MainRotorBlur and TailRotorBlur
+            WreckView wreck = new("mi8mt", faction: "soviet", initialCameraSize: 80f);
+            parent.AddChild(wreck.Root);
+            Require(wreck.HasVehicleModel, "Mi-8MT wreck must instantiate its authored GLB visual.");
+            Node3D? wreckMainBlur = wreck.Model.FindChild("MainRotorBlur", recursive: true, owned: false) as Node3D;
+            Node3D? wreckTailBlur = wreck.Model.FindChild("TailRotorBlur", recursive: true, owned: false) as Node3D;
+            Require(wreckMainBlur is not null && !wreckMainBlur.Visible, "Mi-8MT wreck must hide MainRotorBlur.");
+            Require(wreckTailBlur is not null && !wreckTailBlur.Visible, "Mi-8MT wreck must hide TailRotorBlur.");
+
+            // Hostile Soviet helicopter contact renders Mi-8MT with airborne blur discs active
+            UnitCatalog catalog = ColdWarContent.LoadCatalog();
+            ushort mi8Def = catalog.RequireDefinitionIndex("mi8mt");
+            ContactView contactView = new(() => "soviet", def => def < catalog.Units.Length ? catalog.Units[def].Id : null);
+            parent.AddChild(contactView.Root);
+            ContactObservation obs = new(
+                new ContactId(56),
+                ContactState.Current,
+                ContactClassification.Helicopter,
+                mi8Def,
+                new NumericsVector2(450f, 520f),
+                LastSeenTick: 20,
+                TurretYaw: 0f,
+                HullHeading: 1.0f,
+                SupportSurface: 0,
+                Altitude: 32.0f,
+                FlightPhase: FlightPhase.Airborne);
+            contactView.Update(obs, obs.Position, groundY: 2.0f, isSelected: false, obs.TurretYaw, obs.HullHeading, obs.Altitude);
+            Require(contactView.HasEnemyModel, "Enemy Mi-8MT contact must instantiate a visible model.");
+            Node3D? contactMainBlur = contactView.EnemyModel!.FindChild("MainRotorBlur", recursive: true, owned: false) as Node3D;
+            Require(contactMainBlur is not null && contactMainBlur.Visible, "Airborne enemy Mi-8MT contact must show MainRotorBlur.");
+        }
+        finally
+        {
             scene.RemoveChild(parent);
             parent.QueueFree();
         }

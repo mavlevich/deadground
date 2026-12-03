@@ -45,11 +45,20 @@ internal sealed class UnitView
         internal Node3D? RearRotor;
         internal Node3D? FrontRotorBlur;
         internal Node3D? RearRotorBlur;
+        internal Node3D? MainRotor;
+        internal Node3D? TailRotor;
+        internal Node3D? MainRotorBlur;
+        internal Node3D? TailRotorBlur;
+        internal Vector3 MainRotorBindRotation;
         internal GeometryInstance3D[] SolidRotorGeoms = [];
         internal GeometryInstance3D[] BlurRotorGeoms = [];
         internal float LastBlurBlend = -1f;
         internal Node3D? RearRamp;
         internal Vector3 RearRampBindRotation;
+        internal Node3D? RearDoorLeft;
+        internal Node3D? RearDoorRight;
+        internal Vector3 RearDoorLeftBindRotation;
+        internal Vector3 RearDoorRightBindRotation;
         internal GeometryInstance3D[] AllMeshes = [];
     }
 
@@ -139,7 +148,8 @@ internal sealed class UnitView
     internal int LodCount => _rigs.Length;
     internal float Altitude => _altitude;
     internal FlightPhase CurrentFlightPhase => _flightPhase;
-    internal bool AreRotorBlursVisible => ActiveRig.FrontRotorBlur?.Visible == true;
+    internal bool AreRotorBlursVisible =>
+        ActiveRig.FrontRotorBlur?.Visible == true || ActiveRig.MainRotorBlur?.Visible == true;
     internal float RearRampAngleDeg => Mathf.RadToDeg(_rampAngleRad);
     internal bool IsAltitudeTetherVisible => _altitudeTether?.Visible == true;
     internal bool IsGroundFootprintVisible => _groundFootprintRing?.Visible == true;
@@ -213,7 +223,8 @@ internal sealed class UnitView
         _rigs = new Rig?[visual?.LodCount ?? 1];
         Rig initialRig = CreateRig(visual?.GetOrCreateLod(_activeLod) ?? Model);
         _rigs[_activeLod] = initialRig;
-        if (initialRig.FrontRotor is not null || initialRig.FrontRotorBlur is not null)
+        if (initialRig.FrontRotor is not null || initialRig.FrontRotorBlur is not null ||
+            initialRig.MainRotor is not null || initialRig.MainRotorBlur is not null)
         {
             IsHelicopter = true;
         }
@@ -644,21 +655,38 @@ internal sealed class UnitView
             RearRotor = lod.FindChild("RearRotor", recursive: true, owned: false) as Node3D,
             FrontRotorBlur = lod.FindChild("FrontRotorBlur", recursive: true, owned: false) as Node3D,
             RearRotorBlur = lod.FindChild("RearRotorBlur", recursive: true, owned: false) as Node3D,
+            MainRotor = lod.FindChild("MainRotor", recursive: true, owned: false) as Node3D,
+            TailRotor = lod.FindChild("TailRotor", recursive: true, owned: false) as Node3D,
+            MainRotorBlur = lod.FindChild("MainRotorBlur", recursive: true, owned: false) as Node3D,
+            TailRotorBlur = lod.FindChild("TailRotorBlur", recursive: true, owned: false) as Node3D,
             RearRamp = lod.FindChild("RearRamp", recursive: true, owned: false) as Node3D,
+            RearDoorLeft = lod.FindChild("RearDoorLeft", recursive: true, owned: false) as Node3D,
+            RearDoorRight = lod.FindChild("RearDoorRight", recursive: true, owned: false) as Node3D,
         };
         rig.LaunchTubes = FindLaunchTubes(rig.GunPitch ?? lod);
         rig.BarrelBindPosition = rig.BarrelRecoil?.Position ?? Vector3.Zero;
+        rig.MainRotorBindRotation = rig.MainRotor?.Rotation ?? Vector3.Zero;
         rig.RearRampBindRotation = rig.RearRamp?.Rotation ?? Vector3.Zero;
+        rig.RearDoorLeftBindRotation = rig.RearDoorLeft?.Rotation ?? Vector3.Zero;
+        rig.RearDoorRightBindRotation = rig.RearDoorRight?.Rotation ?? Vector3.Zero;
         rig.LeftMotion = FindMotionMeshes(lod.FindChild("LeftTrack", recursive: true, owned: false));
         rig.RightMotion = FindMotionMeshes(lod.FindChild("RightTrack", recursive: true, owned: false));
         // Transparent rotor blur discs must not cast solid shadows and should stay visually subtle without bright yellow rings.
         ConfigureRotorBlurVisual(rig.FrontRotorBlur);
         ConfigureRotorBlurVisual(rig.RearRotorBlur);
+        ConfigureRotorBlurVisual(rig.MainRotorBlur);
+        ConfigureRotorBlurVisual(rig.TailRotorBlur);
         // Match tactical low-vis CARC composite blades on solid rotors (remove bright yellow tip bands for ground/flight consistency).
         ConfigureSolidRotorVisual(rig.FrontRotor);
         ConfigureSolidRotorVisual(rig.RearRotor);
-        rig.SolidRotorGeoms = CollectGeometryInstances(rig.FrontRotor, rig.RearRotor);
-        rig.BlurRotorGeoms = CollectGeometryInstances(rig.FrontRotorBlur, rig.RearRotorBlur);
+        ConfigureSolidRotorVisual(rig.MainRotor);
+        ConfigureSolidRotorVisual(rig.TailRotor);
+        rig.SolidRotorGeoms = rig.MainRotor is not null || rig.TailRotor is not null
+            ? CollectGeometryInstances(rig.MainRotor, rig.TailRotor)
+            : CollectGeometryInstances(rig.FrontRotor, rig.RearRotor);
+        rig.BlurRotorGeoms = rig.MainRotorBlur is not null || rig.TailRotorBlur is not null
+            ? CollectGeometryInstances(rig.MainRotorBlur, rig.TailRotorBlur)
+            : CollectGeometryInstances(rig.FrontRotorBlur, rig.RearRotorBlur);
         rig.AllMeshes = CollectGeometryInstances(lod, null);
         return rig;
     }
@@ -1371,6 +1399,34 @@ internal sealed class UnitView
             if (showBlur)
                 rig.RearRotorBlur.Rotation = new Vector3(0f, -_rotorAngle * 0.40f, 0f);
         }
+        if (rig.MainRotor is not null)
+        {
+            if (rig.MainRotor.Visible != showSolid)
+                rig.MainRotor.Visible = showSolid;
+            if (showSolid)
+                rig.MainRotor.Rotation = new Vector3(rig.MainRotorBindRotation.X, -_rotorAngle, 0f);
+        }
+        if (rig.TailRotor is not null)
+        {
+            if (rig.TailRotor.Visible != showSolid)
+                rig.TailRotor.Visible = showSolid;
+            if (showSolid)
+                rig.TailRotor.Rotation = new Vector3(_rotorAngle * 4.5f, 0f, 0f);
+        }
+        if (rig.MainRotorBlur is not null)
+        {
+            if (rig.MainRotorBlur.Visible != showBlur)
+                rig.MainRotorBlur.Visible = showBlur;
+            if (showBlur)
+                rig.MainRotorBlur.Rotation = new Vector3(rig.MainRotorBindRotation.X, -_rotorAngle * 0.40f, 0f);
+        }
+        if (rig.TailRotorBlur is not null)
+        {
+            if (rig.TailRotorBlur.Visible != showBlur)
+                rig.TailRotorBlur.Visible = showBlur;
+            if (showBlur)
+                rig.TailRotorBlur.Rotation = new Vector3(_rotorAngle * 1.40f, 0f, 0f);
+        }
 
         if (MathF.Abs(blurBlend - rig.LastBlurBlend) > 0.005f)
         {
@@ -1390,6 +1446,15 @@ internal sealed class UnitView
         if (rig.RearRamp is not null)
         {
             rig.RearRamp.Rotation = rig.RearRampBindRotation + new Vector3(_rampAngleRad, 0f, 0f);
+        }
+        if (rig.RearDoorLeft is not null || rig.RearDoorRight is not null)
+        {
+            float doorFraction = Math.Clamp(_rampAngleRad / Mathf.DegToRad(42f), 0f, 1f);
+            float doorOpenRad = doorFraction * Mathf.DegToRad(105f);
+            if (rig.RearDoorLeft is not null)
+                rig.RearDoorLeft.Rotation = rig.RearDoorLeftBindRotation + new Vector3(0f, -doorOpenRad, 0f);
+            if (rig.RearDoorRight is not null)
+                rig.RearDoorRight.Rotation = rig.RearDoorRightBindRotation + new Vector3(0f, doorOpenRad, 0f);
         }
     }
 
