@@ -146,6 +146,7 @@ internal static class HelicopterFlightRegressionTests
                 heli.UpdateEffects(0.016);
 
             Require(heli.AreFastRopesVisible, "Fast-rope active CH-47D must display fast ropes.");
+            Require(!heli.IsAltitudeTetherVisible, "Fast-rope active helicopter must hide altitude tether so braided ropes read cleanly.");
             Require(heli.IsDownwashEmitting, "Low-altitude (18m) hover CH-47D must emit rotor downwash dust.");
             Require(heli.RearRampAngleDeg > 35f, $"Fast-rope CH-47D ramp must lower to ~42 deg, got {heli.RearRampAngleDeg:F1} deg.");
 
@@ -155,6 +156,7 @@ internal static class HelicopterFlightRegressionTests
             m113.UpdateEffects(0.016);
 
             Require(!heli.AreFastRopesVisible, "Fast ropes must hide when fast-rope flag clears.");
+            Require(heli.IsAltitudeTetherVisible, "Airborne helicopter must restore subtle altitude tether once fast-roping ends.");
             Require(heli.IsSlingHarnessVisible, "CH-47D with sling load must display 4-leg sling harness.");
             Require(m113.IsSlung && MathF.Abs(m113.Model.Position.Y - 25.0f) < 0.05f,
                 $"Slung M113A1 must elevate to 25.0m, got {m113.Model.Position.Y:F2}.");

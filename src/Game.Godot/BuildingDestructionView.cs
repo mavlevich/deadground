@@ -130,6 +130,7 @@ internal sealed class BuildingDestructionView : IDisposable
     private readonly StaticGeometry _geometry;
     private readonly DebrisPhysicsPool _debrisPool;
     private readonly BuildingDestructionSoundBank _soundBank;
+    private readonly FacadeDamageOverlayPool _facadeDamage;
     private readonly Action<StructureId, float>? _onObservedHeightChanged;
 
     private readonly Mesh _intactLod0Mesh;
@@ -177,6 +178,8 @@ internal sealed class BuildingDestructionView : IDisposable
     internal int ActiveDamagedRigCount { get; private set; }
     internal DebrisPhysicsPool DebrisPool => _debrisPool;
     internal BuildingDestructionSoundBank SoundBank => _soundBank;
+    internal int ActiveShatteredWindowCount => _facadeDamage.ActiveShatteredWindowCount;
+    internal int ActiveBlastScarCount => _facadeDamage.ActiveBlastScarCount;
     internal float[] ObservedMaxYOverrides => _observedMaxYOverrides;
 
     /// <summary>
@@ -210,6 +213,7 @@ internal sealed class BuildingDestructionView : IDisposable
                 if (rig.RubbleNodeA.Visible) calls++;
                 if (rig.RubbleNodeB.Visible) calls++;
             }
+            calls += _facadeDamage.ActiveDrawCallCount;
             return calls;
         }
     }
@@ -247,9 +251,10 @@ internal sealed class BuildingDestructionView : IDisposable
             out Mesh? slabBMesh,
             out Mesh? chunkCMesh);
 
-        _debrisPool = new DebrisPhysicsPool(_root, slabAMesh, slabBMesh, chunkCMesh);
-        _soundBank = new BuildingDestructionSoundBank(_root);
         _panelkaPbrMaterial = LoadedGlbAsset ? CreatePanelkaPbrMaterial() : null;
+        _debrisPool = new DebrisPhysicsPool(_root, slabAMesh, slabBMesh, chunkCMesh, _panelkaPbrMaterial);
+        _soundBank = new BuildingDestructionSoundBank(_root);
+        _facadeDamage = new FacadeDamageOverlayPool(_root, _panelkaPbrMaterial);
 
         // Pre-allocate pooled soft billowy dust/smoke billboards (0 runtime allocs, no hard sphere rims)
         QuadMesh sharedPuffMesh = new() { Size = new Vector2(2.2f, 2.2f) };
@@ -696,6 +701,7 @@ internal sealed class BuildingDestructionView : IDisposable
 
                 if (floorsChanged)
                 {
+                    _facadeDamage.PruneForFloorState(sec.Id, obs.FloorsStanding, obs.FloorBreachMask);
                     float newMaxY = StructureDestructionMath.ComputeCurrentHeight(
                         sec.Bounds.MinY,
                         sec.Bounds.MaxY,
@@ -718,6 +724,7 @@ internal sealed class BuildingDestructionView : IDisposable
                 }
                 else if (breachChanged)
                 {
+                    _facadeDamage.PruneForFloorState(sec.Id, obs.FloorsStanding, obs.FloorBreachMask);
                     ApplySettledVisualState(idx, sec);
                     byte newlyBreached = (byte)(obs.FloorBreachMask & ~prevMask);
                     if (newlyBreached != 0 && (_liveDamageEventThisFrame[idx] || _liveCollapseEventThisFrame[idx]))
@@ -726,6 +733,28 @@ internal sealed class BuildingDestructionView : IDisposable
                         sec.SmolderRemainingSec = MathF.Max(sec.SmolderRemainingSec, 9.0f);
                         sec.SmolderCooldownSec = 0.25f;
                     }
+                }
+
+                if (obs.FloorsStanding == 0)
+                {
+                    _facadeDamage.PruneForFloorState(sec.Id, 0, 0);
+                }
+                else if (obs.Health >= sec.Profile.MaxHealth && obs.FloorBreachMask == 0 && obs.FloorsStanding == sec.Profile.FloorsTotal)
+                {
+                    _facadeDamage.PruneForFloorState(sec.Id, 0, 0);
+                }
+                else if (obs.Health < sec.Profile.MaxHealth)
+                {
+                    _facadeDamage.SyncFromObservedHealth(
+                        sec.Id,
+                        sec.BaseCenter,
+                        sec.YawRad,
+                        sec.FloorScale,
+                        sec.Profile.FloorHeight,
+                        obs.FloorsStanding,
+                        obs.FloorBreachMask,
+                        obs.Health,
+                        sec.Profile.MaxHealth);
                 }
             }
         }
@@ -765,10 +794,61 @@ internal sealed class BuildingDestructionView : IDisposable
 
         if (ev.Kind == CombatEventKind.StructureDamaged)
         {
+            WeaponPresentationKind weaponKind = WeaponPresentation.GetKind(ev.PresentationId);
+            bool heavyHit = weaponKind is WeaponPresentationKind.Cannon
+                or WeaponPresentationKind.RocketArtillery
+                or WeaponPresentationKind.AntiTankRocket
+                or WeaponPresentationKind.None;
+
+            if (ev.StructureId.Value > 0 && _idToSection.TryGetValue(ev.StructureId, out int hitSecIdx))
+            {
+                SectionVisual hitSec = _sections[hitSecIdx];
+                _facadeDamage.RecordImpactDamage(
+                    hitSec.Id,
+                    hitSec.BaseCenter,
+                    hitSec.YawRad,
+                    hitSec.FloorScale,
+                    hitSec.Profile.FloorHeight,
+                    hitSec.ObservedFloorsStanding,
+                    hitSec.ObservedBreachMask,
+                    hitPos,
+                    heavyHit);
+            }
+
             _soundBank.PlayConcreteHit(hitPos);
-            _debrisPool.SpawnBurst(hitPos, outward, spreadRadius: 1.5f, count: 14, minSpeed: 5.0f, maxSpeed: 13.5f, rubbleFloorY: terrainY, includeLargeSlabs: false);
-            SpawnDustPuff(hitPos, outward * 2.8f + Vector3.Up * 1.6f, startScale: 1.4f, endScale: 5.2f, lifetime: 1.6f, peakAlpha: 0.62f);
-            SpawnDustPuff(hitPos + Vector3.Up * 0.8f, outward * 1.4f + Vector3.Up * 2.4f, startScale: 1.1f, endScale: 4.4f, lifetime: 1.4f, peakAlpha: 0.55f);
+            _debrisPool.SpawnBurst(
+                hitPos,
+                outward,
+                spreadRadius: heavyHit ? 2.1f : 1.5f,
+                count: heavyHit ? 22 : 14,
+                minSpeed: 5.2f,
+                maxSpeed: heavyHit ? 14.8f : 12.8f,
+                rubbleFloorY: terrainY,
+                includeLargeSlabs: heavyHit);
+            if (heavyHit)
+            {
+                SpawnDustPuff(
+                    hitPos + outward * 0.25f,
+                    outward * 1.1f + Vector3.Up * 0.6f,
+                    startScale: 1.5f,
+                    endScale: 3.8f,
+                    lifetime: 0.16f,
+                    peakAlpha: 0.85f,
+                    baseColor: CollapseFlashColor,
+                    verticalAccel: 0f,
+                    isFlash: true);
+                SpawnDustPuff(
+                    hitPos + Vector3.Up * 0.6f,
+                    outward * 1.8f + Vector3.Up * 2.6f,
+                    startScale: 1.3f,
+                    endScale: 5.6f,
+                    lifetime: 2.4f,
+                    peakAlpha: 0.56f,
+                    baseColor: DarkFireSmokeColor,
+                    verticalAccel: 0.35f);
+            }
+            SpawnDustPuff(hitPos, outward * 3.1f + Vector3.Up * 1.7f, startScale: 1.5f, endScale: 5.6f, lifetime: 1.8f, peakAlpha: 0.66f);
+            SpawnDustPuff(hitPos + Vector3.Up * 0.8f, outward * 1.5f + Vector3.Up * 2.5f, startScale: 1.2f, endScale: 4.8f, lifetime: 1.5f, peakAlpha: 0.58f);
         }
         else if (ev.Kind == CombatEventKind.StructureFloorCollapsed)
         {
@@ -2307,6 +2387,41 @@ internal sealed class BuildingDestructionView : IDisposable
         return mesh;
     }
 
+    internal bool RecordCqbWindowBurst(StructureId structureId, Vector3 windowWorldPos, Vector3 outNormal, bool isGrenadeFlash)
+    {
+        if (_disposed || !_idToSection.TryGetValue(structureId, out int idx))
+            return false;
+
+        SectionVisual sec = _sections[idx];
+        if (sec.ObservedFloorsStanding == 0)
+            return false;
+
+        bool shattered = _facadeDamage.RecordCqbWindowShatter(
+            sec.Id,
+            sec.BaseCenter,
+            sec.YawRad,
+            sec.FloorScale,
+            sec.Profile.FloorHeight,
+            sec.ObservedFloorsStanding,
+            sec.ObservedBreachMask,
+            windowWorldPos);
+
+        if (shattered || isGrenadeFlash)
+        {
+            _debrisPool.SpawnBurst(
+                windowWorldPos,
+                outNormal,
+                spreadRadius: 0.55f,
+                count: isGrenadeFlash ? 8 : 4,
+                minSpeed: 2.6f,
+                maxSpeed: isGrenadeFlash ? 7.6f : 5.2f,
+                rubbleFloorY: sec.BaseCenter.Y,
+                includeLargeSlabs: false,
+                scaleMultiplier: isGrenadeFlash ? 0.36f : 0.26f);
+        }
+        return shattered;
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -2318,6 +2433,7 @@ internal sealed class BuildingDestructionView : IDisposable
         }
         _fogOverlay = null;
         _fogEnabledHandler = null;
+        _facadeDamage.Dispose();
         _debrisPool.Dispose();
         _soundBank.Dispose();
         if (GodotObject.IsInstanceValid(_root))
