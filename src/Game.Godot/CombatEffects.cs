@@ -1994,6 +1994,36 @@ void fragment() {
         return false;
     }
 
+    internal void EmitCqbWindowBurst(Vector3 windowPos, Vector3 outNormal, bool isGrenadeFlash, bool isSovietBurst)
+    {
+        Vector3 dir = outNormal.LengthSquared() > 1e-4f ? outNormal.Normalized() : Vector3.Back;
+        if (isGrenadeFlash)
+        {
+            SpawnImpact(windowPos + dir * 0.15f, 0f, scaleMultiplier: 0.95f);
+            SpawnSparks(windowPos + dir * 0.15f, 0f, scaleMultiplier: 0.95f);
+            SpawnSmokePuff(windowPos + dir * 0.35f, isImpactSmoke: true, 0f, scaleMultiplier: 0.95f, lifetimeMultiplier: 1.55f);
+            SpawnFlashLight(windowPos + dir * 0.25f, energy: 7.5f, range: 20f, lifetime: 0.20f);
+            if (_rpgImpactVariants.Length > 0)
+            {
+                PlaySound(_rpgImpactVariants[_presentationRng.Next(_rpgImpactVariants.Length)], windowPos, SoundPriority.Cannon, maxDistance: 170f, unitSize: 9f);
+            }
+            return;
+        }
+
+        SpawnMuzzleFlash(windowPos, dir, isMachineGun: true, isRifle: false);
+        SpawnSparks(windowPos + dir * 0.10f, 0f, scaleMultiplier: 0.48f);
+        SpawnFlashLight(windowPos + dir * 0.20f, energy: 3.4f, range: 12f, lifetime: 0.12f);
+        SpawnSmokePuff(windowPos + dir * 0.25f, isImpactSmoke: true, 0f, scaleMultiplier: 0.55f, lifetimeMultiplier: 1.35f);
+        if (isSovietBurst && _ak74Variants.Length > 0)
+        {
+            PlaySound(_ak74Variants[_presentationRng.Next(_ak74Variants.Length)], windowPos, SoundPriority.MachineGunBurst, maxDistance: 210f, unitSize: 11f);
+        }
+        else if (_rifleVariants.Length > 0)
+        {
+            PlaySound(_rifleVariants[_presentationRng.Next(_rifleVariants.Length)], windowPos, SoundPriority.MachineGunBurst, maxDistance: 210f, unitSize: 11f);
+        }
+    }
+
     internal void SpawnDirectShot(Vector3 origin, Vector3 target)
     {
         Vector3 shotDir = (target - origin).LengthSquared() > 0.0001f

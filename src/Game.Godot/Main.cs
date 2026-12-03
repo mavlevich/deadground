@@ -992,6 +992,7 @@ public partial class Main : Node3D
         // Factions are part of the public match setup; the side is known once the session assigns it.
         MatchSetup matchSetup = _matchSetup;
         _unitViews = new UnitViewSet(this, _map, _catalog, () => matchSetup.GetPlayerFaction(_session.AssignedPlayerId), _scenarioGeometry);
+        _unitViews.SetBuildingGarrisonView(_buildingGarrisonView);
         _contactViews = new ContactViewSet(this, _map, _catalog, () => matchSetup.GetHostileFaction(_session.AssignedPlayerId), _scenarioGeometry);
         _wreckViews = new WreckViewSet(this, _map, _catalog, () => matchSetup.GetPlayerFaction(_session.AssignedPlayerId), _scenarioGeometry);
         _wreckViews.AttachFogOfWar(_fogOfWar, new Vector2(_map.Width, _map.Depth));
@@ -1345,6 +1346,7 @@ public partial class Main : Node3D
                     scenarioGeometry.DestructibleBuildings,
                     _garrisonBadgeRoot,
                     OnGarrisonBadgeClicked);
+                _unitViews?.SetBuildingGarrisonView(_buildingGarrisonView);
                 if (_cameraRig is not null)
                 {
                     _buildingDestructionView.UpdateLod(_cameraRig.Size);
@@ -1424,6 +1426,7 @@ public partial class Main : Node3D
         _buildingDestructionView = null;
         _buildingGarrisonView?.Dispose();
         _buildingGarrisonView = null;
+        _unitViews?.SetBuildingGarrisonView(null);
         _hoveredGarrisonStructure = default;
         _pendingAttackGroundMinSeq = 0;
         _pendingAttackGroundMaxSeq = 0;
@@ -1594,7 +1597,7 @@ public partial class Main : Node3D
                 (HasSelectedGarrisonableInfantry() ||
                  HasSelectedTransferableGarrisonInfantry(_hoveredGarrisonStructure) ||
                  _contextActionPanel?.TargetingMode == ContextTargetingMode.EnterBuilding);
-            _buildingGarrisonView.Update(_session.Replica, _unitViews.Selected, _hoveredGarrisonStructure, showEntranceHint, _camera, (float)delta, _unitViews, _contactViews);
+            _buildingGarrisonView.Update(_session.Replica, _unitViews.Selected, _hoveredGarrisonStructure, showEntranceHint, _camera, (float)delta, _unitViews, _contactViews, _combatEffects);
         }
         if (_pendingAttackGroundMaxSeq != 0 &&
             _session.LastCommandResult is { } agResult &&

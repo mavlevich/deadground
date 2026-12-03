@@ -103,6 +103,10 @@ class ChaparralAssetTests(unittest.TestCase):
             "Launch_02",
             "Launch_03",
             "Launch_04",
+            "Missile_01",
+            "Missile_02",
+            "Missile_03",
+            "Missile_04",
         ]
         base_world, _ = bc.node_world_positions(self.lods[0][0])
         base_by_name = _node_map(self.lods[0][0])
@@ -128,6 +132,7 @@ class ChaparralAssetTests(unittest.TestCase):
             self.assertEqual(data["nodes"][parents[by_name["Muzzle"][0]]]["name"], "GunPitch")
             for k in range(1, 5):
                 self.assertEqual(data["nodes"][parents[by_name[f"Launch_0{k}"][0]]]["name"], "GunPitch")
+                self.assertEqual(data["nodes"][parents[by_name[f"Missile_0{k}"][0]]]["name"], "GunPitch")
 
     def test_running_gear_motion_meshes_exist(self):
         for lod_idx, (data, _binary) in enumerate(self.lods):

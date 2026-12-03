@@ -428,8 +428,10 @@ def _build_roof_cap(m, parent, mats):
     _add_box(m, "Roof_CopF", (SECTION_WIDTH + 0.12, 0.04, pt + 0.06), (0.0, ph + 0.02, HALF_D - pt * 0.5 + 0.04), mats["seam"], parent)
     _add_box(m, "Roof_CopB", (SECTION_WIDTH + 0.12, 0.04, pt + 0.06), (0.0, ph + 0.02, -HALF_D + pt * 0.5 - 0.04), mats["seam"], parent)
 
-    _add_box(m, "Roof_AccessBox", (2.20, 0.88, 1.75), (-1.80, 0.50, 0.55), mats["concrete"], parent, tint=0.88)
-    _add_box(m, "Roof_AccessLid", (2.34, 0.10, 1.89), (-1.80, 0.98, 0.55), mats["roof_tar"], parent)
+    # Walk-in Soviet Series 1-464 rooftop stairwell exit penthouse over the staircase shaft (x = -1.80)
+    _add_box(m, "Roof_AccessBox", (2.24, 2.04, 1.86), (-1.80, 1.08, 0.55), mats["concrete"], parent, tint=0.88)
+    _add_box(m, "Roof_AccessLid", (2.46, 0.14, 2.22), (-1.80, 2.17, 0.67), mats["roof_tar"], parent)
+    _add_box(m, "Roof_AccessDoor", (0.96, 1.78, 0.06), (-1.80, 0.99, 1.50), mats["door"], parent)
 
     for i, (vx, vz) in enumerate(((-4.6, -2.3), (2.6, -2.3), (4.2, 2.1))):
         _add_box(m, f"Roof_Vent{i}", (1.40, 0.74, 0.72), (vx, 0.43, vz), mats["concrete"], parent, tint=0.86)
@@ -437,10 +439,10 @@ def _build_roof_cap(m, parent, mats):
         _add_box(m, f"Roof_VentGap{i}", (1.22, 0.16, 0.58), (vx, 0.68, vz), mats["soot"], parent)
 
     mast_x, mast_z = 1.95, -0.40
-    rod(m, "Roof_TvMast", (mast_x, 0.10, mast_z), (mast_x, 2.55, mast_z), 0.032, mats["rail"], parent, sides=6)
-    rod(m, "Roof_TvBoom1", (mast_x - 0.78, 2.28, mast_z), (mast_x + 0.78, 2.28, mast_z), 0.018, mats["rail"], parent, sides=5)
-    rod(m, "Roof_TvBoom2", (mast_x - 0.52, 1.94, mast_z), (mast_x + 0.52, 1.94, mast_z), 0.018, mats["rail"], parent, sides=5)
-    rod(m, "Roof_TvCross", (mast_x, 2.28, mast_z - 0.56), (mast_x, 2.28, mast_z + 0.56), 0.018, mats["rail"], parent, sides=5)
+    rod(m, "Roof_TvMast", (mast_x, 0.10, mast_z), (mast_x, 2.55, mast_z), 0.032, mats["rail"], parent, sides=4)
+    rod(m, "Roof_TvBoom1", (mast_x - 0.78, 2.28, mast_z), (mast_x + 0.78, 2.28, mast_z), 0.018, mats["rail"], parent, sides=4)
+    rod(m, "Roof_TvBoom2", (mast_x - 0.52, 1.94, mast_z), (mast_x + 0.52, 1.94, mast_z), 0.018, mats["rail"], parent, sides=4)
+    rod(m, "Roof_TvCross", (mast_x, 2.28, mast_z - 0.56), (mast_x, 2.28, mast_z + 0.56), 0.018, mats["rail"], parent, sides=4)
 
 
 def _add_ruin_hollow_window_wall(m, prefix, x0, x1, z_pos, wall_h, win_cx, win_w, win_y0, win_y1, face_sign, mats, parent):
@@ -696,7 +698,8 @@ def _build_intact_lod1(m, parent, mats):
     _add_box(m, "Lod1_ParB", (SECTION_WIDTH + 0.08, ROOF_PARAPET_HEIGHT, 0.30), (0.0, total_h + ROOF_PARAPET_HEIGHT * 0.5, -HALF_D + 0.11), mats["concrete"], parent, tint=0.92)
     _add_box(m, "Lod1_ParL", (0.30, ROOF_PARAPET_HEIGHT, SECTION_DEPTH - 0.30), (-HALF_W + 0.11, total_h + ROOF_PARAPET_HEIGHT * 0.5, 0.0), mats["concrete"], parent, tint=0.90)
     _add_box(m, "Lod1_ParR", (0.30, ROOF_PARAPET_HEIGHT, SECTION_DEPTH - 0.30), (HALF_W - 0.11, total_h + ROOF_PARAPET_HEIGHT * 0.5, 0.0), mats["concrete"], parent, tint=0.90)
-    _add_box(m, "Lod1_Penthouse", (2.20, 0.90, 1.75), (-1.80, total_h + 0.45, 0.55), mats["concrete"], parent, tint=0.88)
+    _add_box(m, "Lod1_Penthouse", (2.24, 2.10, 1.88), (-1.80, total_h + 1.05, 0.55), mats["concrete"], parent, tint=0.88)
+    _add_box(m, "Lod1_PenthouseDoor", (0.94, 1.76, 0.06), (-1.80, total_h + 0.96, 1.50), mats["door"], parent)
     _add_box(m, "Lod1_VentA", (1.40, 0.76, 0.72), (-4.6, total_h + 0.38, -2.3), mats["concrete"], parent, tint=0.86)
     _add_box(m, "Lod1_VentB", (1.40, 0.76, 0.72), (2.6, total_h + 0.38, -2.3), mats["concrete"], parent, tint=0.86)
 

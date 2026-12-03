@@ -37,6 +37,7 @@ internal sealed class UnitView
         internal Node3D? BarrelRecoil;
         internal Node3D? Muzzle;
         internal Node3D[] LaunchTubes = [];
+        internal Node3D[] RailMissiles = [];
         internal AnimationPlayer? AnimPlayer;
         internal Vector3 BarrelBindPosition;
         internal GeometryInstance3D[] LeftMotion = [];
@@ -75,6 +76,7 @@ internal sealed class UnitView
     private Vector3 _turretRotation;
     private float _gunPitchRad;
     private int _nextLaunchTubeCursor;
+    private int _lastAmmunition = -1;
     private bool _hasAim;
     private float _leftTrackTravel;
     private float _rightTrackTravel;
@@ -163,6 +165,20 @@ internal sealed class UnitView
     internal float GunPitchRad => _gunPitchRad;
     internal Node3D? GunPitchNode => ActiveRig.GunPitch;
     internal int LaunchTubeCount => ActiveRig.LaunchTubes.Length;
+    internal int RailMissileCount => ActiveRig.RailMissiles.Length;
+    internal int VisibleRailMissileCount
+    {
+        get
+        {
+            Node3D[] missiles = ActiveRig.RailMissiles;
+            int visible = 0;
+            for (int i = 0; i < missiles.Length; i++)
+            {
+                if (missiles[i].Visible) visible++;
+            }
+            return visible;
+        }
+    }
     internal GpuParticles3D? LeftDust => _dust[0];
     internal float DustSpeed => _dustSpeed;
     internal void SetDustSpeedForTesting(float speed)
@@ -664,6 +680,7 @@ internal sealed class UnitView
             RearDoorRight = lod.FindChild("RearDoorRight", recursive: true, owned: false) as Node3D,
         };
         rig.LaunchTubes = FindLaunchTubes(rig.GunPitch ?? lod);
+        rig.RailMissiles = FindRailMissiles(rig.GunPitch ?? lod);
         rig.BarrelBindPosition = rig.BarrelRecoil?.Position ?? Vector3.Zero;
         rig.MainRotorBindRotation = rig.MainRotor?.Rotation ?? Vector3.Zero;
         rig.RearRampBindRotation = rig.RearRamp?.Rotation ?? Vector3.Zero;
@@ -869,6 +886,43 @@ internal sealed class UnitView
         return found.Count > 0 ? [.. found] : [];
     }
 
+    private static Node3D[] FindRailMissiles(Node root)
+    {
+        List<Node3D> found = [];
+        for (int i = 1; i <= 16; i++)
+        {
+            string name = i < 10 ? $"Missile_0{i}" : $"Missile_{i}";
+            if (root.FindChild(name, recursive: true, owned: false) is Node3D missile)
+            {
+                found.Add(missile);
+            }
+        }
+        return found.Count > 0 ? [.. found] : [];
+    }
+
+    internal void UpdateAmmunition(int ammunition)
+    {
+        if (_lastAmmunition == ammunition)
+            return;
+        _lastAmmunition = ammunition;
+        ApplyRailMissileVisibility(ActiveRig);
+    }
+
+    private void ApplyRailMissileVisibility(Rig rig)
+    {
+        Node3D[] missiles = rig.RailMissiles;
+        if (missiles.Length == 0 || _lastAmmunition < 0)
+            return;
+        int ready = _lastAmmunition <= 0 ? 0 : ((_lastAmmunition - 1) % missiles.Length) + 1;
+        int expended = missiles.Length - ready;
+        for (int i = 0; i < missiles.Length; i++)
+        {
+            bool visible = i >= expended;
+            if (missiles[i].Visible != visible)
+                missiles[i].Visible = visible;
+        }
+    }
+
     private Rig ActiveRig => _rigs[_activeLod]!;
 
     private Node3D LodNode(int lod) => _visual?.GetOrCreateLod(lod) ?? Model;
@@ -888,6 +942,7 @@ internal sealed class UnitView
         if (_muzzle is null && rig.Muzzle is not null) _muzzle = rig.Muzzle;
         if (_hasAim && rig.Turret is not null)
             rig.Turret.Rotation = _turretRotation;
+        ApplyRailMissileVisibility(rig);
         if (rig.GunPitch is not null)
             rig.GunPitch.Rotation = new Vector3(_gunPitchRad, 0f, 0f);
         if (rig.BarrelRecoil is not null)

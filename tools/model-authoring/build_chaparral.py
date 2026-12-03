@@ -769,8 +769,8 @@ def build_launcher_cradle(m, pitch, mats, lod):
             # Clean outboard end cap fairing on each wing beam
             m.add_box("LaunchWingCap", (0.04, 0.15, 0.34), (sign * 1.35, -0.09, -0.08), steel, pitch)
 
-    # Four extruded M54 launch rails + missile launch shoes + 4x exposed MIM-72 Sidewinder SAMs
-    for _launch_name, cx, cy in MISSILE_SLOTS:
+    # Four extruded M54 launch rails + missile launch shoes + 4x individually toggleable MIM-72 SAM nodes
+    for idx, (_launch_name, cx, cy) in enumerate(MISSILE_SLOTS):
         # Extruded aluminum launch rail running underneath the missile body (sleek M54 profile)
         m.add_box("LaunchRailBeam", (0.072, 0.070, 2.02), (cx, cy - 0.132, -0.58), paint_dark, pitch, tint=0.92)
         if lod < 2:
@@ -781,8 +781,9 @@ def build_launcher_cradle(m, pitch, mats, lod):
                 m.add_box("RailEndCap", (0.085, 0.095, 0.032), (cx, cy - 0.12, 0.44), steel, pitch)
                 m.add_box("UmbilicalBox", (0.038, 0.052, 0.18), (cx, cy - 0.155, -0.14), steel, pitch)
 
-        # Exposed MIM-72 Sidewinder SAM seated on top of the rail
-        _build_mim72_missile(m, cx, cy, mats, pitch, lod)
+        # Exposed MIM-72 Sidewinder SAM under its own Missile_0k node so the client can hide expended missiles
+        missile_node = m.node(f"Missile_0{idx + 1}", (cx, cy, 0.0), pitch)
+        _build_mim72_missile(m, 0.0, 0.0, mats, missile_node, lod)
 
 
 # ----------------------------------------------------------------------------

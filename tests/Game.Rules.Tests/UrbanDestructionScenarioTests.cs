@@ -530,4 +530,70 @@ public sealed class UrbanDestructionScenarioTests
         Assert.False(finalFs.FastRopePending);
         Assert.False(finalFs.FastRopeActive);
     }
+
+    [Fact]
+    public void CqbAssault_TwoAttackersCannotClearTenEntrenchedDefenders()
+    {
+        UnitCatalog catalog = ColdWarContent.LoadCatalog();
+        StaticGeometry geometry = UrbanDestructionPlaygroundScenario.CreateStaticGeometry(catalog: catalog);
+        OpsRules rules = new(geometry, catalog, new NavigationTuning(CellSize: 2.0f));
+        WorldState world = new(geometry.HeightMap);
+
+        UnitDefinition sovietDef = catalog.RequireDefinition("soviet_rifleman");
+        ushort sovietIdx = catalog.RequireDefinitionIndex("soviet_rifleman");
+        int sovietAmmo = catalog.GetAmmoCapacity(sovietDef);
+        UnitDefinition usDef = catalog.RequireDefinition("us_rifleman");
+        ushort usIdx = catalog.RequireDefinitionIndex("us_rifleman");
+        int usAmmo = catalog.GetAmmoCapacity(usDef);
+
+        StructureId targetSection = new(106);
+        Vector2 sectionCenter = new(522.7f, 465.2f);
+
+        using Simulation sim = new(world, rules, matchSeed: 4755UL);
+        foreach (DestructibleBuildingSpec spec in geometry.DestructibleBuildings)
+        {
+            StructureDestructionProfile prof = spec.Profile;
+            sim.BuildingDestruction!.RegisterStructure(world, spec.Id, in prof);
+        }
+
+        // Entrench 10 US defenders inside section 106 first so team 2 is the building holder
+        EntityId[] defenders = new EntityId[10];
+        for (int i = 0; i < defenders.Length; i++)
+        {
+            defenders[i] = world.CreateUnit(2, usIdx, sectionCenter, usDef.Speed, usDef.MaxHealth, usAmmo, 0f);
+            Assert.True(sim.Garrison!.TryPlaceInitialGarrison(world, defenders[i], targetSection, GarrisonSlotKind.Interior));
+        }
+
+        // Insert 2 Soviet breachers onto the roof to storm the defended stairwell
+        EntityId[] attackers = new EntityId[2];
+        for (int i = 0; i < attackers.Length; i++)
+        {
+            attackers[i] = world.CreateUnit(1, sovietIdx, sectionCenter, sovietDef.Speed, sovietDef.MaxHealth, sovietAmmo, 0f);
+            Assert.True(sim.Garrison!.TryCommitFastRopeRoofEntry(world, attackers[i], targetSection));
+        }
+
+        // Defender advantage: entrenched incumbents take reduced damage relative to breaching attackers
+        float defenderDamageTaken = sim.Garrison!.GetCqbDamageMultiplier(world, attackers[0], defenders[0]);
+        float attackerDamageTaken = sim.Garrison.GetCqbDamageMultiplier(world, defenders[0], attackers[0]);
+        Assert.True(
+            defenderDamageTaken < attackerDamageTaken,
+            $"Entrenched defenders must take less CQB damage than breaching attackers, got def={defenderDamageTaken:F3} atk={attackerDamageTaken:F3}.");
+
+        for (int t = 0; t < 240; t++) sim.Step();
+
+        int survivingAttackers = 0;
+        int survivingDefenders = 0;
+        ReadOnlySpan<EntityId> occs = sim.Garrison!.GetOccupants(targetSection);
+        for (int i = 0; i < occs.Length; i++)
+        {
+            if (world.TryGetUnit(occs[i], out UnitState u))
+            {
+                if (u.Owner == 1) survivingAttackers++;
+                else if (u.Owner == 2) survivingDefenders++;
+            }
+        }
+
+        Assert.Equal(0, survivingAttackers);
+        Assert.True(survivingDefenders >= 8, $"10 entrenched defenders must easily repel 2 breachers, got {survivingDefenders} survivors.");
+    }
 }

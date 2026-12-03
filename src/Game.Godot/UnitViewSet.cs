@@ -26,6 +26,7 @@ internal sealed class UnitViewSet(Node3D parent, HeightMap map, Func<ushort, int
     internal bool RangeIndicatorsVisible => _rangeIndicatorsVisible;
     private Basis _healthBarBasis;
     private bool _hasHealthBarBasis;
+    private BuildingGarrisonView? _garrisonView;
     private static readonly Lazy<UnitCatalog> DefaultCatalog = new(() => PrototypeScenario.LoadCatalog());
 
     public UnitViewSet(Node3D parent, HeightMap map, UnitCatalog catalog, Func<string?>? factionProvider = null, StaticGeometry? geometry = null)
@@ -34,6 +35,8 @@ internal sealed class UnitViewSet(Node3D parent, HeightMap map, Func<ushort, int
     {
         _catalog = catalog;
     }
+
+    internal void SetBuildingGarrisonView(BuildingGarrisonView? garrisonView) => _garrisonView = garrisonView;
 
     private static HashSet<EntityId>[] CreateControlGroups()
     {
@@ -238,6 +241,7 @@ internal sealed class UnitViewSet(Node3D parent, HeightMap map, Func<ushort, int
             }
             int maxHealth = _maxHealthProvider?.Invoke(unit.Definition) ?? GetDefaultMaxHealth(unit.Definition);
             view.UpdateHealth(unit.Health, maxHealth);
+            view.UpdateAmmunition(unit.Ammunition);
             if (!view.Root.Visible)
             {
                 view.Root.Visible = true;
@@ -293,10 +297,21 @@ internal sealed class UnitViewSet(Node3D parent, HeightMap map, Func<ushort, int
         bool leftRope = (unit.Id.Value & 1u) == 0u;
         if (bestHeli.TryGetFastRopeWorldEndpoints(leftRope, out Vector3 ropeTop, out Vector3 ropeBottom))
         {
-            float landingY = unit.GarrisonSlotKind == GarrisonSlotKind.Roof
-                ? ropeBottom.Y
-                : (geometry is not null ? geometry.GetSurfaceHeight(unit.Position, unit.SupportSurface) : map.GetHeight(unit.Position.X, unit.Position.Y));
-            Vector3 landingTarget = new(unit.Position.X, landingY, unit.Position.Y);
+            Vector3 landingTarget;
+            if (unit.GarrisonSlotKind == GarrisonSlotKind.Roof &&
+                unit.GarrisonStructureId != default &&
+                _garrisonView is not null &&
+                _garrisonView.TryGetRoofAccessDoorWorldPos(unit.GarrisonStructureId, (int)(unit.Id.Value % 6u), out Vector3 doorSpot, out _))
+            {
+                landingTarget = new Vector3(doorSpot.X, ropeBottom.Y, doorSpot.Z);
+            }
+            else
+            {
+                float landingY = unit.GarrisonSlotKind == GarrisonSlotKind.Roof
+                    ? ropeBottom.Y
+                    : (geometry is not null ? geometry.GetSurfaceHeight(unit.Position, unit.SupportSurface) : map.GetHeight(unit.Position.X, unit.Position.Y));
+                landingTarget = new Vector3(unit.Position.X, landingY, unit.Position.Y);
+            }
             soldierView.StartFastRopeDescent(ropeTop, ropeBottom, landingTarget, bestHeli.Heading);
         }
     }
