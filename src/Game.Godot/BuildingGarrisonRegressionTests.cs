@@ -191,8 +191,12 @@ internal static class BuildingGarrisonRegressionTests
             Require(!roofSoldierView.IsFastRoping && roofSoldierView.Root.Position.DistanceTo(roofSpot) < 0.05f,
                 "Soldier must complete fast-rope slide and step off to roof position.");
 
-            // 6. Roof Fast-Rope preview metadata & elevated roof-deck zone circle
+            // 6. Roof Fast-Rope preview metadata, neighbor-blocked blind end-wall filtering, and elevated roof-deck zone circle
             StructureId section106 = new(106);
+            Require(view.GetUnblockedFiringPortCount(section106) == 8,
+                $"Middle section 106 must block both touching end walls (expected 8 unblocked exterior balcony ports, got {view.GetUnblockedFiringPortCount(section106)}).");
+            Require(view.GetUnblockedFiringPortCount(section101) == 10,
+                $"End section 101 must keep its exterior end-wall ports open (expected 10 unblocked ports, got {view.GetUnblockedFiringPortCount(section101)}).");
             Require(view.TryGetRoofFastRopeInfo(section106, out NumericsVector2 roofCenter, out float roofHeight, out byte roofFloors, out int roofCap),
                 "Section 106 must expose rooftop fast-rope info.");
             Require(roofFloors == 5 && roofCap >= 4 && roofHeight > 13.0f && roofHeight < 14.5f,

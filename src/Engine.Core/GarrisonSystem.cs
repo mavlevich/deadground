@@ -15,9 +15,11 @@ public sealed class GarrisonSystem : ISimulationSystem
     public const float AdjacencyMaxGapMeters = 2.5f;
     public const float AdjacencyMinOverlapMeters = 2.0f;
     public const int AdjacentTransferTicks = 4;
-    public const int FastRopeRoofHoldTicks = 38;
+    public const int FastRopeRoofHoldTicks = 36;
     public const float CqbSameBandDamageMultiplier = 0.20f;
-    public const float CqbCrossBandDamageMultiplier = 0.10f;
+    public const float CqbCrossBandDamageMultiplier = 0.12f;
+    public const float CqbSameBandHitChanceMultiplier = 0.82f;
+    public const float CqbCrossBandHitChanceMultiplier = 0.55f;
     public const float CqbEntrenchedDefenderDamageTakenScale = 0.88f;
     public const float CqbBreachingAttackerDamageTakenScale = 1.08f;
     private const float FootClearanceRadius = 0.45f;
@@ -323,6 +325,17 @@ public sealed class GarrisonSystem : ISimulationSystem
                 return baseMult * stanceScale;
             }
             return baseMult;
+        }
+        return 1.0f;
+    }
+
+    public float GetCqbHitChanceMultiplier(WorldState world, EntityId attackerId, EntityId targetId)
+    {
+        if (world.TryGetGarrison(attackerId, out StructureId sA, out GarrisonSlotKind slotA) &&
+            world.TryGetGarrison(targetId, out StructureId sB, out GarrisonSlotKind slotB) &&
+            sA == sB)
+        {
+            return slotA == slotB ? CqbSameBandHitChanceMultiplier : CqbCrossBandHitChanceMultiplier;
         }
         return 1.0f;
     }
