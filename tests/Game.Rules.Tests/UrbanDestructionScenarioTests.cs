@@ -596,4 +596,26 @@ public sealed class UrbanDestructionScenarioTests
         Assert.Equal(0, survivingAttackers);
         Assert.True(survivingDefenders >= 8, $"10 entrenched defenders must easily repel 2 breachers, got {survivingDefenders} survivors.");
     }
+
+    [Fact]
+    public void RoofFastRopeDropPoint_ClearsPenthouseBox_AndStaysInsideSectionBounds()
+    {
+        StaticGeometry geometry = UrbanDestructionPlaygroundScenario.CreateStaticGeometry();
+        using Simulation sim = UrbanDestructionPlaygroundScenario.CreateSimulation(geometry, matchSeed: 4760UL);
+
+        StructureId section106 = new(106);
+        OpaqueStructure bounds = geometry.Structures.First(s => s.Id == section106);
+        Vector2 geometricCenter = new((bounds.MinX + bounds.MaxX) * 0.5f, (bounds.MinZ + bounds.MaxZ) * 0.5f);
+
+        Assert.True(sim.Garrison!.TryFindBuildingContaining(geometricCenter, out StructureId foundId, out Vector2 dropXZ, out float roofHeight));
+        Assert.Equal(section106, foundId);
+        Assert.True(roofHeight >= 13.0f);
+        Assert.InRange(dropXZ.X, bounds.MinX + 1.5f, bounds.MaxX - 1.5f);
+        Assert.InRange(dropXZ.Y, bounds.MinZ + 1.5f, bounds.MaxZ - 1.5f);
+
+        // Penthouse sits at local (-1.80, +0.55) -> for section 106 (yaw = -PI/2), offset is (-0.55, -1.80)
+        Vector2 penthouseCenter = geometricCenter + new Vector2(-0.55f, -1.80f);
+        float clearance = Vector2.Distance(dropXZ, penthouseCenter);
+        Assert.True(clearance >= 3.0f, $"Roof fast-rope drop point must clear the stairwell penthouse by >= 3.0 m, got {clearance:F2} m.");
+    }
 }

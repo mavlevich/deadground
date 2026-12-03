@@ -47,6 +47,7 @@ public sealed class GarrisonSystem : ISimulationSystem
         public float YawRad;
         public BuildingGarrisonProfile Profile = null!;
         public Vector2 CenterXZ;
+        public Vector2 RoofFastRopeDropXZ;
         public Vector2 RawEntranceWorldPos;
         public Vector2 EntranceWorldPos;
         public Vector2 OutwardDir;
@@ -145,6 +146,16 @@ public sealed class GarrisonSystem : ISimulationSystem
                 worldOffset.Y);
         }
 
+        // Place the rooftop fast-rope hover point on the open bitumen deck beside the roof
+        // stairwell penthouse (local +2.30, +1.25) so twin ropes never clip the penthouse box
+        // and troopers sprint cleanly across flat roof straight to the green steel door.
+        Vector2 roofDropOffset = GarrisonMath.RotateLocalDirection(yawRad, 2.30f, 1.25f);
+        float marginX = MathF.Min(2.2f, MathF.Max(0.4f, (bounds.MaxX - bounds.MinX) * 0.25f));
+        float marginZ = MathF.Min(2.2f, MathF.Max(0.4f, (bounds.MaxZ - bounds.MinZ) * 0.25f));
+        Vector2 roofFastRopeDropXZ = new(
+            Math.Clamp(centerXZ.X + roofDropOffset.X, bounds.MinX + marginX, bounds.MaxX - marginX),
+            Math.Clamp(centerXZ.Y + roofDropOffset.Y, bounds.MinZ + marginZ, bounds.MaxZ - marginZ));
+
         BuildingEntry entry = new()
         {
             Id = structureId,
@@ -153,6 +164,7 @@ public sealed class GarrisonSystem : ISimulationSystem
             YawRad = yawRad,
             Profile = profile,
             CenterXZ = centerXZ,
+            RoofFastRopeDropXZ = roofFastRopeDropXZ,
             RawEntranceWorldPos = rawEntrance,
             EntranceWorldPos = entrance,
             OutwardDir = outward,
@@ -193,7 +205,7 @@ public sealed class GarrisonSystem : ISimulationSystem
                 position.Y >= e.Bounds.MinZ && position.Y <= e.Bounds.MaxZ)
             {
                 structureId = e.Id;
-                centerXZ = e.CenterXZ;
+                centerXZ = e.RoofFastRopeDropXZ;
                 roofHeightAboveGround = MathF.Max(0f, e.Bounds.MaxY - e.Bounds.MinY);
                 return true;
             }

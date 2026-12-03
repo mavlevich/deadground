@@ -1597,7 +1597,7 @@ public partial class Main : Node3D
                 (HasSelectedGarrisonableInfantry() ||
                  HasSelectedTransferableGarrisonInfantry(_hoveredGarrisonStructure) ||
                  _contextActionPanel?.TargetingMode == ContextTargetingMode.EnterBuilding);
-            _buildingGarrisonView.Update(_session.Replica, _unitViews.Selected, _hoveredGarrisonStructure, showEntranceHint, _camera, (float)delta, _unitViews, _contactViews, _combatEffects);
+            _buildingGarrisonView.Update(_session.Replica, _unitViews.Selected, _hoveredGarrisonStructure, showEntranceHint, _camera, (float)delta, _unitViews, _contactViews, _combatEffects, _buildingDestructionView);
         }
         if (_pendingAttackGroundMaxSeq != 0 &&
             _session.LastCommandResult is { } agResult &&

@@ -268,10 +268,10 @@ internal sealed class UnitView
             _altitudeTether = new MeshInstance3D
             {
                 Name = "AltitudeTether",
-                Mesh = new BoxMesh { Size = new Vector3(0.32f, 1.0f, 0.32f) },
+                Mesh = new BoxMesh { Size = new Vector3(0.08f, 1.0f, 0.08f) },
                 MaterialOverride = new StandardMaterial3D
                 {
-                    AlbedoColor = new Color(0.70f, 0.90f, 1.0f, 0.55f),
+                    AlbedoColor = new Color(0.72f, 0.88f, 1.0f, 0.22f),
                     Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
                     ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
                     DisableFog = true
@@ -284,12 +284,12 @@ internal sealed class UnitView
             _groundFootprintRing = new MeshInstance3D
             {
                 Name = "GroundFootprintRing",
-                Mesh = new TorusMesh { InnerRadius = 4.9f, OuterRadius = 5.35f, Rings = 32, RingSegments = 8 },
+                Mesh = new TorusMesh { InnerRadius = 5.05f, OuterRadius = 5.30f, Rings = 32, RingSegments = 8 },
                 Scale = new Vector3(1f, 0.14f, 1f),
                 Position = new Vector3(0f, 0.18f, 0f),
                 MaterialOverride = new StandardMaterial3D
                 {
-                    AlbedoColor = new Color(0.68f, 0.90f, 1.0f, 0.48f),
+                    AlbedoColor = new Color(0.68f, 0.88f, 1.0f, 0.30f),
                     Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
                     ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
                     DisableFog = true
@@ -1324,28 +1324,7 @@ internal sealed class UnitView
         _flightFlags = flags;
         _hasSlingLoad = hasSlingLoad;
 
-        if (altChanged)
-        {
-            Model.Position = _modelBindPosition + new Vector3(0f, _altitude, 0f) + _fallbackRecoilOffset;
-            float baseBarHeight = IsHelicopter ? 6.5f : (IsInfantry ? 2.1f : 3.4f);
-            _healthBarRoot.Position = new Vector3(0f, baseBarHeight + _altitude, 0f);
-            bool showAirMarkers = _altitude > 0.35f;
-            if (_altitudeTether is not null)
-            {
-                if (_altitudeTether.Visible != showAirMarkers)
-                    _altitudeTether.Visible = showAirMarkers;
-                if (showAirMarkers)
-                {
-                    _altitudeTether.Scale = new Vector3(1f, _altitude, 1f);
-                    _altitudeTether.Position = new Vector3(0f, _altitude * 0.5f, 0f);
-                }
-            }
-            if (_groundFootprintRing is not null && _groundFootprintRing.Visible != showAirMarkers)
-            {
-                _groundFootprintRing.Visible = showAirMarkers;
-            }
-        }
-
+        bool showRopes = _fastRopeRoot?.Visible == true;
         if (altChanged || flagsChanged)
         {
             if (_fastRopeRoot is not null)
@@ -1360,7 +1339,7 @@ internal sealed class UnitView
                 {
                     _fastRopeLingerTimer = 0f;
                 }
-                bool showRopes = (activeRopes || _fastRopeLingerTimer > 0f) && _altitude > 1.0f;
+                showRopes = (activeRopes || _fastRopeLingerTimer > 0f) && _altitude > 1.0f;
                 if (_fastRopeRoot.Visible != showRopes)
                     _fastRopeRoot.Visible = showRopes;
                 if (showRopes && _fastRopeLeft is not null && _fastRopeRight is not null)
@@ -1384,6 +1363,29 @@ internal sealed class UnitView
                     _fastRopeRight.Scale = new Vector3(1f, ropeHeight, 1f);
                     _fastRopeRight.Position = rearOffset + sideOffset + new Vector3(0f, ropeCenterY, 0f);
                 }
+            }
+
+            if (altChanged)
+            {
+                Model.Position = _modelBindPosition + new Vector3(0f, _altitude, 0f) + _fallbackRecoilOffset;
+                float baseBarHeight = IsHelicopter ? 6.5f : (IsInfantry ? 2.1f : 3.4f);
+                _healthBarRoot.Position = new Vector3(0f, baseBarHeight + _altitude, 0f);
+            }
+            bool showAirMarkers = _altitude > 0.35f;
+            bool showTether = showAirMarkers && !showRopes;
+            if (_altitudeTether is not null)
+            {
+                if (_altitudeTether.Visible != showTether)
+                    _altitudeTether.Visible = showTether;
+                if (showTether)
+                {
+                    _altitudeTether.Scale = new Vector3(1f, _altitude, 1f);
+                    _altitudeTether.Position = new Vector3(0f, _altitude * 0.5f, 0f);
+                }
+            }
+            if (_groundFootprintRing is not null && _groundFootprintRing.Visible != showAirMarkers)
+            {
+                _groundFootprintRing.Visible = showAirMarkers;
             }
 
             if (_slingHarnessRoot is not null)
@@ -1641,6 +1643,12 @@ internal sealed class UnitView
                 if (_fastRopeLingerTimer <= 0f && _fastRopeRoot is not null && _fastRopeRoot.Visible)
                 {
                     _fastRopeRoot.Visible = false;
+                    if (_altitudeTether is not null && _altitude > 0.35f)
+                    {
+                        _altitudeTether.Visible = true;
+                        _altitudeTether.Scale = new Vector3(1f, _altitude, 1f);
+                        _altitudeTether.Position = new Vector3(0f, _altitude * 0.5f, 0f);
+                    }
                 }
             }
             float targetRampRad = rampOpen ? Mathf.DegToRad(42f) : 0f;

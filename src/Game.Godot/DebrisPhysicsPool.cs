@@ -52,7 +52,7 @@ internal sealed class DebrisPhysicsPool : IDisposable
     internal int AwakeCount { get; private set; }
     internal int SleepingCount => ActiveCount - AwakeCount;
 
-    internal DebrisPhysicsPool(Node3D parent, Mesh? slabAMesh, Mesh? slabBMesh, Mesh? chunkCMesh, int localSeed = 14641)
+    internal DebrisPhysicsPool(Node3D parent, Mesh? slabAMesh, Mesh? slabBMesh, Mesh? chunkCMesh, Material? sharedMaterial = null, int localSeed = 14641)
     {
         ArgumentNullException.ThrowIfNull(parent);
         _localRng = new Random(localSeed);
@@ -87,6 +87,7 @@ internal sealed class DebrisPhysicsPool : IDisposable
             {
                 Name = kind switch { 0 => "DebrisSlabA", 1 => "DebrisSlabB", _ => "DebrisChunkC" },
                 Multimesh = mm,
+                MaterialOverride = sharedMaterial,
                 CustomAabb = PoolCustomAabb,
                 CastShadow = kind == 0 ? GeometryInstance3D.ShadowCastingSetting.On : GeometryInstance3D.ShadowCastingSetting.Off
             };
@@ -104,7 +105,8 @@ internal sealed class DebrisPhysicsPool : IDisposable
         float minSpeed,
         float maxSpeed,
         float rubbleFloorY,
-        bool includeLargeSlabs = true)
+        bool includeLargeSlabs = true,
+        float scaleMultiplier = 1.0f)
     {
         if (_disposed || count <= 0)
             return;
@@ -207,7 +209,7 @@ internal sealed class DebrisPhysicsPool : IDisposable
                 ((float)_localRng.NextDouble() * 2f - 1f) * spinScale,
                 ((float)_localRng.NextDouble() * 2f - 1f) * spinScale);
 
-            p.Scale = 0.72f + (float)_localRng.NextDouble() * 0.52f;
+            p.Scale = (0.72f + (float)_localRng.NextDouble() * 0.52f) * MathF.Max(0.15f, scaleMultiplier);
             p.HalfExtentY = kind switch { 0 => 0.14f, 1 => 0.17f, _ => 0.22f } * p.Scale;
             p.FloorMinY = rubbleFloorY;
             p.Age = 0f;

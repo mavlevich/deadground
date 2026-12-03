@@ -63,6 +63,8 @@ internal static class BuildingDestructionRegressionTests
             Require(view.ContainsStructure(targetId), "Expected section 102 registered in BuildingDestructionView.");
             Require(view.IntactBatchedCount == specs.Count, $"All {specs.Count} undamaged sections must be batched in intact MultiMesh.");
             Require(view.ActiveDamagedRigCount == 0, "Zero damaged floor rigs should be active while all sections are intact.");
+            Require(view.ActiveShatteredWindowCount == 0 && view.ActiveBlastScarCount == 0,
+                "Undamaged panelkas must have zero shattered-window or blast-scar overlays.");
             Require(view.ActiveDrawCallEstimate == 1, $"All intact sections must render in 1 MultiMesh draw call, got {view.ActiveDrawCallEstimate}.");
 
             // Verify LOD switching across zoom tiers
@@ -77,17 +79,46 @@ internal static class BuildingDestructionRegressionTests
             ClientReplica replica = new();
             byte[] snapBuf = new byte[WireProtocol.MaxMessageSize];
 
+            // 0. Pre-breach cannon hit (all 5 floors still standing, breachMask == 0): must shatter windows & add blast scar
+            StructureObservation preBreachObs = new(targetId, FloorsStanding: 5, FloorBreachMask: 0, Health: 270);
+            CombatEventObservation preBreachEvent = CombatEventObservation.ForStructure(
+                eventId: 1,
+                serverTick: 5,
+                kind: CombatEventKind.StructureDamaged,
+                presentationId: WeaponPresentation.MakeId(WeaponPresentationKind.Cannon, 0),
+                origin: new NumericsVector3(494f, 4f, 415f),
+                target: new NumericsVector3(494f, 8.2f, 512f),
+                structureId: targetId);
+            int len0 = WireProtocol.WriteSnapshot(snapBuf, 1, 5, default, default, [preBreachEvent], default, default, default, default, [preBreachObs]);
+            Require(replica.TryApply(snapBuf.AsSpan(0, len0)), "Pre-breach damage snapshot must apply.");
+            view.Update(replica, 0.05f);
+            Require(view.ActiveShatteredWindowCount >= 2,
+                $"Tank HE hit before floor breach must shatter facade windows, got {view.ActiveShatteredWindowCount}.");
+            Require(view.ActiveBlastScarCount >= 1,
+                $"Tank HE hit before floor breach must place a concrete blast scar, got {view.ActiveBlastScarCount}.");
+            Require(view.DebrisPool.ActiveCount > 0, "Pre-breach StructureDamaged event must eject flying concrete chunks.");
+
+            // CQB window shatter check (0 B steady-state allocation)
+            view.RecordCqbWindowBurst(targetId, new Vector3(490f, 13.5f, 512f), Vector3.Forward, isGrenadeFlash: true);
+            long cqbAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 10; f++)
+            {
+                view.RecordCqbWindowBurst(targetId, new Vector3(490f, 13.5f, 512f), Vector3.Forward, isGrenadeFlash: false);
+            }
+            long cqbAlloc = GC.GetAllocatedBytesForCurrentThread() - cqbAllocBefore;
+            Require(cqbAlloc == 0L, $"RecordCqbWindowBurst steady-state must allocate 0 bytes, got {cqbAlloc}.");
+
             // 1. Floor 1 breached (5 floors still standing) + live StructureDamaged event
             StructureObservation breachedObs = new(targetId, FloorsStanding: 5, FloorBreachMask: 0b00010, Health: 220);
             CombatEventObservation dmgEvent = CombatEventObservation.ForStructure(
-                eventId: 1,
+                eventId: 2,
                 serverTick: 10,
                 kind: CombatEventKind.StructureDamaged,
-                presentationId: 1,
+                presentationId: WeaponPresentation.MakeId(WeaponPresentationKind.Cannon, 0),
                 origin: new NumericsVector3(494f, 4f, 415f),
                 target: new NumericsVector3(494f, 5.5f, 512f),
                 structureId: targetId);
-            int len1 = WireProtocol.WriteSnapshot(snapBuf, 1, 10, default, default, [dmgEvent], default, default, default, default, [breachedObs]);
+            int len1 = WireProtocol.WriteSnapshot(snapBuf, 2, 10, default, default, [dmgEvent], default, default, default, default, [breachedObs]);
             Require(replica.TryApply(snapBuf.AsSpan(0, len1)), "Breached snapshot must apply.");
             view.Update(replica, 0.05f);
             Require(view.DebrisPool.ActiveCount > 0, "StructureDamaged event must spawn cosmetic debris particles.");
@@ -97,14 +128,14 @@ internal static class BuildingDestructionRegressionTests
             // 2. Partial collapse down to 2 floors + live StructureFloorCollapsed event
             StructureObservation partialObs = new(targetId, FloorsStanding: 2, FloorBreachMask: 0b00010, Health: 120);
             CombatEventObservation floorEvent = CombatEventObservation.ForStructure(
-                eventId: 2,
+                eventId: 3,
                 serverTick: 20,
                 kind: CombatEventKind.StructureFloorCollapsed,
                 presentationId: 1,
                 origin: new NumericsVector3(494f, 4f, 415f),
                 target: new NumericsVector3(494f, 8.2f, 518f),
                 structureId: targetId);
-            int len2 = WireProtocol.WriteSnapshot(snapBuf, 2, 20, default, default, [floorEvent], default, default, default, default, [partialObs]);
+            int len2 = WireProtocol.WriteSnapshot(snapBuf, 3, 20, default, default, [floorEvent], default, default, default, default, [partialObs]);
             Require(replica.TryApply(snapBuf.AsSpan(0, len2)), "Partial collapse snapshot must apply.");
             view.Update(replica, 0.05f);
             Require(view.IsSectionAnimatingCollapse(targetId), "Live StructureFloorCollapsed event must start collapse animation.");
@@ -115,16 +146,18 @@ internal static class BuildingDestructionRegressionTests
             // 3. Full collapse to rubble (0 floors) + live StructureCollapsed event
             StructureObservation collapsedObs = new(targetId, FloorsStanding: 0, FloorBreachMask: 0, Health: 0);
             CombatEventObservation fullEvent = CombatEventObservation.ForStructure(
-                eventId: 3,
+                eventId: 4,
                 serverTick: 30,
                 kind: CombatEventKind.StructureCollapsed,
                 presentationId: 1,
                 origin: new NumericsVector3(494f, 4f, 415f),
                 target: new NumericsVector3(494f, 3.5f, 518f),
                 structureId: targetId);
-            int len3 = WireProtocol.WriteSnapshot(snapBuf, 3, 30, default, default, [fullEvent], default, default, default, default, [collapsedObs]);
+            int len3 = WireProtocol.WriteSnapshot(snapBuf, 4, 30, default, default, [fullEvent], default, default, default, default, [collapsedObs]);
             Require(replica.TryApply(snapBuf.AsSpan(0, len3)), "Full collapse snapshot must apply.");
             view.Update(replica, 0.05f);
+            Require(view.ActiveShatteredWindowCount == 0 && view.ActiveBlastScarCount == 0,
+                $"Collapsed rubble section must prune all facade window/blast overlays, got win={view.ActiveShatteredWindowCount} scar={view.ActiveBlastScarCount}.");
             Require(view.IsSectionAnimatingCollapse(targetId), "Live StructureCollapsed event must start full collapse animation.");
             Require(heightCallbackCount == 2, $"Expected 2 height callbacks after full collapse, got {heightCallbackCount}.");
             float expectedRubbleMaxY = UrbanDestructionPlaygroundScenario.BaseHeight + UrbanDestructionPlaygroundScenario.RubbleHeight;
@@ -418,7 +451,7 @@ internal static class BuildingDestructionRegressionTests
             }
             int snapLen = WireProtocol.WriteSnapshot(snapBuf, 1, 10, default, default, events, default, default, default, default, obsList);
             Require(replica.TryApply(snapBuf.AsSpan(0, snapLen)), "120-section collapse snapshot must apply.");
-            view.Update(replica, 0.016f);
+            for (int w = 0; w < 10; w++) view.Update(replica, 0.016f);
 
             const int measuredFrames = 60;
             double[] frameMs = new double[measuredFrames];

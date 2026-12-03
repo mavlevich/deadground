@@ -485,7 +485,8 @@ internal sealed class BuildingGarrisonView : IDisposable
         float deltaSeconds = 0.016f,
         UnitViewSet? unitViews = null,
         ContactViewSet? contactViews = null,
-        CombatEffects? combatEffects = null)
+        CombatEffects? combatEffects = null,
+        BuildingDestructionView? destructionView = null)
     {
         if (_disposed) return;
 
@@ -699,6 +700,10 @@ internal sealed class BuildingGarrisonView : IDisposable
                     bool isGrenade = (e.CqbVfxStep % 4) == 0;
                     bool isSovietBurst = (e.CqbVfxStep & 1) == 0;
                     combatEffects.EmitCqbWindowBurst(winPos, outNorm, isGrenade, isSovietBurst);
+                    if (destructionView is not null && (isGrenade || (e.CqbVfxStep % 3) == 0))
+                    {
+                        destructionView.RecordCqbWindowBurst(e.Id, winPos, outNorm, isGrenade);
+                    }
 
                     // Return-fire burst from an adjacent window on alternating steps for unmistakable two-way CQB
                     if (!isGrenade && e.FiringPorts.Length > 2 && (e.CqbVfxStep & 1) == 1)
