@@ -15,9 +15,9 @@ public sealed class GarrisonSystem : ISimulationSystem
     public const float AdjacencyMaxGapMeters = 2.5f;
     public const float AdjacencyMinOverlapMeters = 2.0f;
     public const int AdjacentTransferTicks = 4;
-    public const int FastRopeRoofHoldTicks = 56;
-    public const float CqbSameBandDamageMultiplier = 0.45f;
-    public const float CqbCrossBandDamageMultiplier = 0.35f;
+    public const int FastRopeRoofHoldTicks = 38;
+    public const float CqbSameBandDamageMultiplier = 0.20f;
+    public const float CqbCrossBandDamageMultiplier = 0.10f;
     public const float CqbEntrenchedDefenderDamageTakenScale = 0.88f;
     public const float CqbBreachingAttackerDamageTakenScale = 1.08f;
     private const float FootClearanceRadius = 0.45f;

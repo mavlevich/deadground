@@ -586,29 +586,27 @@ internal sealed class FacadeDamageOverlayPool : IDisposable
         SurfaceTool st = new();
         st.Begin(Mesh.PrimitiveType.Triangles);
 
-        Color sootVoid = new(0.022f, 0.021f, 0.020f);
-        Color sootLintel = new(0.044f, 0.041f, 0.038f);
-        Color splinterWood = new(0.32f, 0.28f, 0.23f);
-        Color brokenConcrete = new(0.46f, 0.44f, 0.41f);
-        Color glassShard = new(0.11f, 0.14f, 0.18f);
+        Color sootVoid = new(0.018f, 0.018f, 0.018f);
+        Color sootLintel = new(0.040f, 0.038f, 0.036f);
+        Color splinterWood = new(0.16f, 0.14f, 0.12f);
+        Color brokenConcrete = new(0.42f, 0.40f, 0.38f);
+        Color glassShard = new(0.08f, 0.10f, 0.13f);
 
         // Main blackened blown-out rectangular window hollow
         AddQuad(st, new Vector3(-0.48f, -0.46f, 0.020f), new Vector3(0.48f, -0.46f, 0.020f),
             new Vector3(0.48f, 0.46f, 0.020f), new Vector3(-0.48f, 0.46f, 0.020f), Vector3.Back, sootVoid);
 
-        // Subtle low-profile charred lintel scorch band (flat urban blast smudge, no tall gothic peak)
+        // Subtle low-profile charred lintel scorch band (flat urban blast smudge)
         AddQuad(st, new Vector3(-0.46f, 0.46f, 0.014f), new Vector3(0.46f, 0.46f, 0.014f),
-            new Vector3(0.38f, 0.62f, 0.014f), new Vector3(-0.40f, 0.60f, 0.014f), Vector3.Back, sootLintel);
+            new Vector3(0.38f, 0.60f, 0.014f), new Vector3(-0.40f, 0.58f, 0.014f), Vector3.Back, sootLintel);
 
-        // Jagged splintered wooden casement remnants & broken pane corners jutting into the void
-        AddTri(st, new Vector3(-0.48f, 0.46f, 0.036f), new Vector3(-0.14f, 0.46f, 0.036f),
-            new Vector3(-0.45f, 0.16f, 0.036f), Vector3.Back, glassShard);
-        AddTri(st, new Vector3(0.48f, -0.46f, 0.036f), new Vector3(0.48f, -0.08f, 0.036f),
-            new Vector3(0.16f, -0.44f, 0.036f), Vector3.Back, glassShard);
-        AddTri(st, new Vector3(-0.48f, -0.46f, 0.038f), new Vector3(-0.28f, -0.46f, 0.038f),
-            new Vector3(-0.46f, -0.22f, 0.038f), Vector3.Back, splinterWood);
-        AddQuad(st, new Vector3(-0.04f, -0.46f, 0.038f), new Vector3(0.03f, -0.46f, 0.038f),
-            new Vector3(0.01f, -0.06f, 0.038f), new Vector3(-0.05f, -0.14f, 0.038f), Vector3.Back, splinterWood);
+        // Subtle dark broken corner glass & splintered frame teeth along edges only (keep center void clean)
+        AddTri(st, new Vector3(-0.48f, 0.46f, 0.036f), new Vector3(-0.22f, 0.46f, 0.036f),
+            new Vector3(-0.46f, 0.22f, 0.036f), Vector3.Back, glassShard);
+        AddTri(st, new Vector3(0.48f, -0.46f, 0.036f), new Vector3(0.48f, -0.18f, 0.036f),
+            new Vector3(0.24f, -0.44f, 0.036f), Vector3.Back, glassShard);
+        AddTri(st, new Vector3(-0.48f, -0.46f, 0.038f), new Vector3(-0.30f, -0.46f, 0.038f),
+            new Vector3(-0.46f, -0.26f, 0.038f), Vector3.Back, splinterWood);
 
         // Chipped concrete sill spall along bottom edge
         AddQuad(st, new Vector3(-0.50f, -0.54f, 0.032f), new Vector3(0.50f, -0.54f, 0.032f),

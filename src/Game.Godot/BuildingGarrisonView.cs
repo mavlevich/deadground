@@ -32,6 +32,7 @@ internal sealed class BuildingGarrisonView : IDisposable
         public Vector3 Position;
         public float YawRad;
         public int LastSeenFrame;
+        public byte DoorStage;
         public bool Active;
     }
 
@@ -80,6 +81,7 @@ internal sealed class BuildingGarrisonView : IDisposable
         public NumericsVector2 CenterXZ;
         public NumericsVector2 EntranceWorldPos;
         public NumericsVector2 RoofAccessDoorWorldXZ;
+        public NumericsVector2 RoofAccessInteriorWorldXZ;
         public NumericsVector2 RoofAccessDoorOutwardXZ;
         public float RoofAccessDoorApproachYaw;
         public float GroundY;
@@ -213,12 +215,12 @@ internal sealed class BuildingGarrisonView : IDisposable
                 NumericsVector2 normal = GarrisonMath.RotateLocalDirection(spec.YawRad, fp.NormalX, fp.NormalZ);
                 // Real soldier GLB models face -Z, so outward yaw is atan2(-nx, -nz)
                 float yaw = MathF.Atan2(-normal.X, -normal.Y);
-                // Stand slightly recessed behind the window plane so shoulders/rifle read cleanly at the sill
-                // while wall-occluded parts glow softly via X-Ray overlay
+                // Stand recessed inside the room behind the window plane so the full tactical X-Ray
+                // silhouette renders cleanly inside the building without limbs clipping outside walls
                 worldFiringPorts[p] = new WorldFiringPort(
-                    wp.X - normal.X * 0.30f,
+                    wp.X - normal.X * 0.62f,
                     fp.LocalY,
-                    wp.Z - normal.Y * 0.30f,
+                    wp.Z - normal.Y * 0.62f,
                     yaw,
                     normal.X,
                     normal.Y);
@@ -240,7 +242,8 @@ internal sealed class BuildingGarrisonView : IDisposable
             }
 
             // Walk-in rooftop stairwell exit penthouse door sits at Godot local (-1.80, +1.50) facing +Z
-            NumericsVector2 roofDoorOffset = GarrisonMath.RotateLocalDirection(spec.YawRad, -1.80f, 2.45f);
+            NumericsVector2 roofDoorOffset = GarrisonMath.RotateLocalDirection(spec.YawRad, -1.80f, 2.35f);
+            NumericsVector2 roofInteriorOffset = GarrisonMath.RotateLocalDirection(spec.YawRad, -1.80f, 0.85f);
             NumericsVector2 roofDoorOutward = GarrisonMath.RotateLocalDirection(spec.YawRad, 0f, 1f);
             float roofDoorApproachYaw = MathF.Atan2(roofDoorOutward.X, roofDoorOutward.Y);
 
@@ -253,6 +256,7 @@ internal sealed class BuildingGarrisonView : IDisposable
                 CenterXZ = centerXZ,
                 EntranceWorldPos = entrance,
                 RoofAccessDoorWorldXZ = centerXZ + roofDoorOffset,
+                RoofAccessInteriorWorldXZ = centerXZ + roofInteriorOffset,
                 RoofAccessDoorOutwardXZ = roofDoorOutward,
                 RoofAccessDoorApproachYaw = roofDoorApproachYaw,
                 GroundY = groundY,
@@ -667,6 +671,7 @@ internal sealed class BuildingGarrisonView : IDisposable
                     ownXRayMode,
                     dt,
                     unitViews,
+                    destructionView,
                     ref figCount,
                     ref xrayCount);
             }
@@ -730,6 +735,7 @@ internal sealed class BuildingGarrisonView : IDisposable
                     isContested,
                     dt,
                     contactViews,
+                    destructionView,
                     ref figCount);
             }
 
@@ -821,6 +827,7 @@ internal sealed class BuildingGarrisonView : IDisposable
         GarrisonXRayMode xrayMode,
         float dt,
         UnitViewSet? unitViews,
+        BuildingDestructionView? destructionView,
         ref int figCount,
         ref int xrayCount)
     {
@@ -880,8 +887,22 @@ internal sealed class BuildingGarrisonView : IDisposable
             float floorY = (isContested && ((k + cqbShift) & 1) == 1) ? lowerFloorBaseY : topFloorBaseY;
             Vector3 targetPos = new(wp.WorldX, floorY + 0.08f, wp.WorldZ);
             float targetYaw = e.OwnInteriorHasAim[k] ? e.OwnInteriorAimYaws[k] : wp.YawRad;
+            if (destructionView is not null)
+            {
+                Vector3 winWorldPos = new(wp.WorldX + wp.NormalX * 0.35f, floorY + wp.LocalY, wp.WorldZ + wp.NormalZ * 0.35f);
+                destructionView.RecordOccupiedWindow(e.Id, winWorldPos);
+            }
 
-            ResolveSmoothedOwnPose(unitId, targetPos, targetYaw, dt, out Vector3 posePos, out float poseYaw, out bool isRunning);
+            ResolveSmoothedOwnInteriorPose(
+                e,
+                unitId,
+                targetPos,
+                targetYaw,
+                dt,
+                out Vector3 posePos,
+                out float poseYaw,
+                out bool isRunning,
+                out bool stillApproachingRoofDoor);
             bool unitSelected = selectedUnits is not null && selectedUnits.Contains(unitId);
             if (unitViews is not null && unitViews.Views.TryGetValue(unitId, out UnitView? view))
             {
@@ -889,13 +910,13 @@ internal sealed class BuildingGarrisonView : IDisposable
                     posePos,
                     poseYaw,
                     isRunning,
-                    isAiming: e.OwnInteriorHasAim[k] || e.HasThreatWatchDir || isContested,
-                    isRoof: false,
+                    isAiming: !stillApproachingRoofDoor && (e.OwnInteriorHasAim[k] || e.HasThreatWatchDir || isContested),
+                    isRoof: stillApproachingRoofDoor,
                     unitSelected,
-                    xrayMode);
+                    stillApproachingRoofDoor ? GarrisonXRayMode.None : xrayMode);
             }
             figCount++;
-            xrayCount++;
+            if (!stillApproachingRoofDoor) xrayCount++;
         }
     }
 
@@ -957,6 +978,7 @@ internal sealed class BuildingGarrisonView : IDisposable
         bool isContested,
         float dt,
         ContactViewSet? contactViews,
+        BuildingDestructionView? destructionView,
         ref int figCount)
     {
         int count = Math.Min(e.HostileCurrentInteriorCount, MaxScratchUnitsPerBuilding);
@@ -983,8 +1005,12 @@ internal sealed class BuildingGarrisonView : IDisposable
         if (portCount == 0) return;
 
         float topFloorBaseY = e.Bounds.MinY + (e.ObservedFloorsStanding - 1) * e.DestructionProfile.FloorHeight;
+        float lowerFloorBaseY = e.ObservedFloorsStanding >= 2
+            ? e.Bounds.MinY + (e.ObservedFloorsStanding - 2) * e.DestructionProfile.FloorHeight
+            : topFloorBaseY;
         int stride = count <= 4 && portCount >= 12 ? 3 : 1;
         int maskLimit = Math.Min(portCount, _portUsedMask.Length);
+        int cqbShift = isContested ? (int)(_cqbPulseTime / 1.9f) + 1 : 0;
 
         for (int k = 0; k < count; k++)
         {
@@ -992,16 +1018,22 @@ internal sealed class BuildingGarrisonView : IDisposable
             ref readonly ContactObservation c = ref contacts[contactIdx];
             int chosenIdx = SelectWindowPort(
                 e,
-                k,
+                k + cqbShift,
                 stride,
                 maskLimit,
-                hasAim: e.HostileInteriorHasAim[k],
+                hasAim: !isContested && e.HostileInteriorHasAim[k],
                 aimYaw: e.HostileInteriorAimYaws[k],
                 useThreatWatchFallback: false);
 
             WorldFiringPort wp = e.FiringPorts[chosenIdx];
-            Vector3 pos = new(wp.WorldX, topFloorBaseY + 0.08f, wp.WorldZ);
+            float floorY = (isContested && ((k + cqbShift) & 1) == 1) ? lowerFloorBaseY : topFloorBaseY;
+            Vector3 pos = new(wp.WorldX, floorY + 0.08f, wp.WorldZ);
             float yaw = wp.YawRad;
+            if (destructionView is not null)
+            {
+                Vector3 winWorldPos = new(wp.WorldX + wp.NormalX * 0.35f, floorY + wp.LocalY, wp.WorldZ + wp.NormalZ * 0.35f);
+                destructionView.RecordOccupiedWindow(e.Id, winWorldPos);
+            }
             if (contactViews is not null && contactViews.Views.TryGetValue(c.Id, out ContactView? view))
             {
                 view.ApplyGarrisonPresentation(c, pos, yaw, isAiming: true, isSelected: false, dt, isCqbContested: isContested);
@@ -1100,6 +1132,111 @@ internal sealed class BuildingGarrisonView : IDisposable
 
         if (chosenIdx < maskLimit) _portUsedMask[chosenIdx] = true;
         return chosenIdx;
+    }
+
+    /// <summary>
+    /// Routes soldiers transitioning from the rooftop into the interior strictly through the
+    /// rooftop stairwell penthouse doorway (never clipping straight through the flat roof slab).
+    /// While running across the roof into the green steel door, the soldier stays a real
+    /// exposed model; once inside the enclosed stairwell shaft they drop cleanly to the floor
+    /// below and run to their firing window as a clean full-body X-Ray silhouette.
+    /// </summary>
+    private void ResolveSmoothedOwnInteriorPose(
+        BuildingVisualEntry e,
+        EntityId unitId,
+        Vector3 targetPos,
+        float targetYaw,
+        float dt,
+        out Vector3 outPos,
+        out float outYaw,
+        out bool isRunningInside,
+        out bool stillApproachingRoofDoor)
+    {
+        stillApproachingRoofDoor = false;
+        int foundIdx = -1;
+        for (int i = 0; i < MaxTrackedOwnFigures; i++)
+        {
+            if (_trackedOwnFigures[i].Active && _trackedOwnFigures[i].UnitId == unitId)
+            {
+                foundIdx = i;
+                break;
+            }
+        }
+
+        if (foundIdx >= 0)
+        {
+            ref TrackedOwnFigure tr = ref _trackedOwnFigures[foundIdx];
+            float roofY = e.Bounds.MaxY;
+            if (tr.Position.Y >= roofY - 0.35f && targetPos.Y < roofY - 0.65f)
+            {
+                float step = InteriorRunSpeedMetersPerSec * MathF.Max(dt, 0f);
+
+                // Stage 1: Move across the open roof deck to the threshold strictly in front of the green door
+                // so soldiers never cut through the side or back walls of the stairwell penthouse.
+                if (tr.DoorStage == 0)
+                {
+                    float toThreshX = e.RoofAccessDoorWorldXZ.X - tr.Position.X;
+                    float toThreshZ = e.RoofAccessDoorWorldXZ.Y - tr.Position.Z;
+                    tr.DoorStage = (toThreshX * toThreshX + toThreshZ * toThreshZ) > 0.60f * 0.60f ? (byte)1 : (byte)2;
+                }
+
+                if (tr.DoorStage == 1)
+                {
+                    float dx = e.RoofAccessDoorWorldXZ.X - tr.Position.X;
+                    float dz = e.RoofAccessDoorWorldXZ.Y - tr.Position.Z;
+                    float dist = MathF.Sqrt(dx * dx + dz * dz);
+                    if (dist > MathF.Max(0.45f, step))
+                    {
+                        tr.LastSeenFrame = _frameCounter;
+                        tr.Position = new Vector3(
+                            tr.Position.X + (dx / dist) * step,
+                            roofY + 0.04f,
+                            tr.Position.Z + (dz / dist) * step);
+                        tr.YawRad = MathF.Atan2(-dx, -dz);
+                        outPos = tr.Position;
+                        outYaw = tr.YawRad;
+                        isRunningInside = true;
+                        stillApproachingRoofDoor = true;
+                        return;
+                    }
+                    tr.Position = new Vector3(e.RoofAccessDoorWorldXZ.X, roofY + 0.04f, e.RoofAccessDoorWorldXZ.Y);
+                    tr.DoorStage = 2;
+                }
+
+                // Stage 2: Step straight through the green steel doorway into the enclosed stairwell shaft
+                {
+                    float dx = e.RoofAccessInteriorWorldXZ.X - tr.Position.X;
+                    float dz = e.RoofAccessInteriorWorldXZ.Y - tr.Position.Z;
+                    float dist = MathF.Sqrt(dx * dx + dz * dz);
+                    if (dist > MathF.Max(0.35f, step))
+                    {
+                        tr.LastSeenFrame = _frameCounter;
+                        tr.Position = new Vector3(
+                            tr.Position.X + (dx / dist) * step,
+                            roofY + 0.04f,
+                            tr.Position.Z + (dz / dist) * step);
+                        tr.YawRad = MathF.Atan2(-dx, -dz);
+                        outPos = tr.Position;
+                        outYaw = tr.YawRad;
+                        isRunningInside = true;
+                        stillApproachingRoofDoor = true;
+                        return;
+                    }
+                }
+
+                // Entered stairwell shaft -> descend vertically inside the shaft onto the interior floor
+                tr.DoorStage = 0;
+                tr.Position = new Vector3(e.RoofAccessInteriorWorldXZ.X, targetPos.Y, e.RoofAccessInteriorWorldXZ.Y);
+            }
+            else if (MathF.Abs(tr.Position.Y - targetPos.Y) > 0.35f)
+            {
+                tr.DoorStage = 0;
+                // Snap interior floor-to-floor stairwell transitions cleanly so silhouettes never float between slabs
+                tr.Position = new Vector3(tr.Position.X, targetPos.Y, tr.Position.Z);
+            }
+        }
+
+        ResolveSmoothedOwnPose(unitId, targetPos, targetYaw, dt, out outPos, out outYaw, out isRunningInside);
     }
 
     private void ResolveSmoothedOwnPose(

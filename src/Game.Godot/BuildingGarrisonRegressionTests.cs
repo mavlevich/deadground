@@ -349,6 +349,7 @@ internal static class BuildingGarrisonRegressionTests
         try
         {
             using BuildingGarrisonView view = new(host3D, geometry, geometry.DestructibleBuildings);
+            using BuildingDestructionView destructionView = new(host3D, geometry, geometry.DestructibleBuildings);
 
             Require(
                 view.TryGetRoofAccessDoorWorldPos(section101, 0, out Vector3 doorPos, out _),
@@ -362,6 +363,23 @@ internal static class BuildingGarrisonRegressionTests
 
             ClientReplica replica = new();
             byte[] snapBuf = new byte[WireProtocol.MaxMessageSize];
+            HashSet<EntityId> selected = [];
+
+            // Fog-of-War check: LastKnown hostile must never open/break windows
+            ContactObservation hiddenHostile = new(
+                new ContactId(201),
+                ContactState.LastKnown,
+                ContactClassification.Infantry,
+                usRifleIdx,
+                new NumericsVector2((bounds.Min.X + bounds.Max.X) * 0.5f, (bounds.Min.Z + bounds.Max.Z) * 0.5f),
+                LastSeenTick: 5,
+                GarrisonStructureId: section101,
+                GarrisonSlotKind: GarrisonSlotKind.Interior);
+            ApplySnapshot(replica, snapBuf, seq: 1, tick: 5, [], [hiddenHostile]);
+            view.Update(replica, selected, default, showEntranceHint: false, camera: null, deltaSeconds: 0.05f, combatEffects: effects, destructionView: destructionView);
+            Require(destructionView.ActiveShatteredWindowCount == 0,
+                $"Unobserved LastKnown hostile must not open windows (FoW safety), got {destructionView.ActiveShatteredWindowCount}.");
+
             OwnUnitObservation ownUnit = new(
                 Id: new EntityId(101),
                 Definition: sovietRifleIdx,
@@ -379,16 +397,17 @@ internal static class BuildingGarrisonRegressionTests
                 LastSeenTick: 10,
                 GarrisonStructureId: section101,
                 GarrisonSlotKind: GarrisonSlotKind.Interior);
-            ApplySnapshot(replica, snapBuf, seq: 1, tick: 10, [ownUnit], [hostile]);
+            ApplySnapshot(replica, snapBuf, seq: 2, tick: 10, [ownUnit], [hostile]);
 
-            HashSet<EntityId> selected = [];
-
-            // Warmup JIT and trigger multiple CQB window bursts (including grenade flash)
+            // Warmup JIT and trigger occupied window openings + multiple CQB window bursts (including grenade flash)
             for (int w = 0; w < 24; w++)
             {
-                view.Update(replica, selected, default, showEntranceHint: false, camera: null, deltaSeconds: 0.08f, combatEffects: effects);
+                view.Update(replica, selected, default, showEntranceHint: false, camera: null, deltaSeconds: 0.08f, combatEffects: effects, destructionView: destructionView);
                 effects.Update(0.08);
             }
+
+            Require(destructionView.ActiveShatteredWindowCount >= 2,
+                $"Garrisoned soldiers occupying windows must open/break their firing windows, got {destructionView.ActiveShatteredWindowCount}.");
 
             bool sawActiveVfx = false;
             for (int i = 0; i < effects.MuzzleFlashes.Length; i++)
@@ -407,10 +426,10 @@ internal static class BuildingGarrisonRegressionTests
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int f = 0; f < 60; f++)
             {
-                view.Update(replica, selected, default, showEntranceHint: false, camera: null, deltaSeconds: 0.05f, combatEffects: effects);
+                view.Update(replica, selected, default, showEntranceHint: false, camera: null, deltaSeconds: 0.05f, combatEffects: effects, destructionView: destructionView);
             }
             long alloc = GC.GetAllocatedBytesForCurrentThread() - before;
-            Require(alloc == 0L, $"Contested CQB window VFX emission must allocate 0 bytes in steady state, got {alloc}.");
+            Require(alloc == 0L, $"Contested CQB window VFX and occupied-window updates must allocate 0 bytes in steady state, got {alloc}.");
         }
         finally
         {
