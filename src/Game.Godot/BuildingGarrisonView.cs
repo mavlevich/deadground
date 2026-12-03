@@ -33,6 +33,20 @@ internal sealed class BuildingGarrisonView : IDisposable
         public float YawRad;
         public int LastSeenFrame;
         public byte DoorStage;
+        public StructureId AssignedStructure;
+        public byte AssignedFloorOffset;
+        public sbyte AssignedPortIdx;
+        public bool HasPose;
+        public bool Active;
+    }
+
+    private struct TrackedHostileSlot
+    {
+        public ContactId ContactId;
+        public StructureId AssignedStructure;
+        public byte AssignedFloorOffset;
+        public sbyte AssignedPortIdx;
+        public int LastSeenFrame;
         public bool Active;
     }
 
@@ -158,6 +172,7 @@ internal sealed class BuildingGarrisonView : IDisposable
     private readonly BuildingVisualEntry[] _entries;
     private readonly bool[] _portUsedMask = new bool[MaxMaskedPortsPerFloor * MaxMaskedFloorRows];
     private readonly TrackedOwnFigure[] _trackedOwnFigures = new TrackedOwnFigure[MaxTrackedOwnFigures];
+    private readonly TrackedHostileSlot[] _trackedHostileSlots = new TrackedHostileSlot[MaxTrackedOwnFigures];
     private readonly int _entryCount;
     private int _frameCounter;
     private float _cqbPulseTime;
@@ -696,8 +711,13 @@ internal sealed class BuildingGarrisonView : IDisposable
                 ? GarrisonXRayMode.Cqb
                 : ((isSelected || isHovered) ? GarrisonXRayMode.Selected : GarrisonXRayMode.Idle);
 
-            // Clear per-building (floor, window) mask once so own and hostile soldiers never stack on the same sill
+            // Clear per-building (floor, window) mask once, then pre-reserve all valid sticky slots so
+            // existing soldiers never jump floors or windows when teammates/enemies enter or die.
             for (int m = 0; m < _portUsedMask.Length; m++) _portUsedMask[m] = false;
+            if (e.ObservedFloorsStanding > 0 && e.FiringPorts.Length > 0)
+            {
+                ReserveStickyInteriorSlots(e, contacts, isContested);
+            }
 
             bool hasCamDir = false;
             float camDirX = 0f;
@@ -841,13 +861,25 @@ internal sealed class BuildingGarrisonView : IDisposable
             }
         }
 
-        // Prune stale tracked own figures that exited buildings or died
+        // Prune stale tracked own figures and hostile window slots that exited buildings or died
         for (int t = 0; t < MaxTrackedOwnFigures; t++)
         {
             if (_trackedOwnFigures[t].Active && _trackedOwnFigures[t].LastSeenFrame != _frameCounter)
             {
                 _trackedOwnFigures[t].Active = false;
+                _trackedOwnFigures[t].HasPose = false;
                 _trackedOwnFigures[t].UnitId = default;
+                _trackedOwnFigures[t].AssignedStructure = default;
+                _trackedOwnFigures[t].AssignedFloorOffset = 0;
+                _trackedOwnFigures[t].AssignedPortIdx = -1;
+            }
+            if (_trackedHostileSlots[t].Active && _trackedHostileSlots[t].LastSeenFrame != _frameCounter)
+            {
+                _trackedHostileSlots[t].Active = false;
+                _trackedHostileSlots[t].ContactId = default;
+                _trackedHostileSlots[t].AssignedStructure = default;
+                _trackedHostileSlots[t].AssignedFloorOffset = 0;
+                _trackedHostileSlots[t].AssignedPortIdx = -1;
             }
         }
 
@@ -911,6 +943,7 @@ internal sealed class BuildingGarrisonView : IDisposable
                     ? e.OwnInteriorAimYaws[k]
                     : MathF.Atan2(-MathF.Cos(angle), -MathF.Sin(angle));
 
+                ClearStickyOwnSlot(unitId);
                 ResolveSmoothedOwnPose(unitId, targetPos, targetYaw, dt, out Vector3 posePos, out float poseYaw, out bool isRunning);
                 bool unitSelected = selectedUnits is not null && selectedUnits.Contains(unitId);
                 if (unitViews is not null && unitViews.Views.TryGetValue(unitId, out UnitView? view))
@@ -927,31 +960,38 @@ internal sealed class BuildingGarrisonView : IDisposable
         if (portCount == 0) return;
 
         int floorSpan = Math.Min(3, (int)e.ObservedFloorsStanding);
-        int stride = 1;
         int maskLimit = Math.Min(portCount, MaxMaskedPortsPerFloor);
-        // During active CQB, shift assault troopers across upper-floor rooms every ~2.2s so
-        // real indoor room-clearing movement and Run animations play continuously.
-        int cqbShift = isContested ? (int)(_cqbPulseTime / 2.2f) : 0;
 
         for (int k = 0; k < count; k++)
         {
             EntityId unitId = e.OwnInteriorIds[k];
-            int floorOffset = isContested
-                ? 1 + ((k + cqbShift) % floorSpan)
-                : 1 + (k % Math.Min(2, floorSpan));
-            int floorSlot = Math.Clamp(floorOffset - 1, 0, MaxMaskedFloorRows - 1);
-            int chosenIdx = SelectWindowPort(
-                e,
-                k + cqbShift,
-                stride,
-                maskLimit,
-                floorSlot,
-                hasAim: !isContested && e.OwnInteriorHasAim[k],
-                aimYaw: e.OwnInteriorAimYaws[k],
-                useThreatWatchFallback: !isContested,
-                hasCamDir: hasCamDir,
-                camDirX: camDirX,
-                camDirZ: camDirZ);
+            bool hasExteriorAim = !isContested && e.OwnInteriorHasAim[k];
+            float exteriorAimYaw = e.OwnInteriorAimYaws[k];
+
+            int floorOffset;
+            int chosenIdx;
+            if (TryGetValidStickyOwnSlot(e, unitId, floorSpan, hasExteriorAim, exteriorAimYaw, out floorOffset, out chosenIdx))
+            {
+                // Keep soldier anchored in their assigned room/window with zero floor-hopping
+            }
+            else
+            {
+                int stableSeed = (int)((uint)unitId.Value * 2654435761u >> 16);
+                SelectStickyWindowAndFloor(
+                    e,
+                    stableSeed,
+                    floorSpan,
+                    maskLimit,
+                    hasExteriorAim,
+                    exteriorAimYaw,
+                    useThreatWatchFallback: !isContested,
+                    hasCamDir,
+                    camDirX,
+                    camDirZ,
+                    out floorOffset,
+                    out chosenIdx);
+                SaveStickyOwnSlot(unitId, e.Id, (byte)floorOffset, (sbyte)chosenIdx);
+            }
 
             WorldFiringPort wp = e.FiringPorts[chosenIdx];
             float floorY = e.Bounds.MinY + (e.ObservedFloorsStanding - floorOffset) * e.DestructionProfile.FloorHeight;
@@ -1025,6 +1065,7 @@ internal sealed class BuildingGarrisonView : IDisposable
                     : (e.HasThreatWatchDir ? MathF.Atan2(-e.ThreatWatchDirX, -e.ThreatWatchDirZ) : rp.YawRad);
             }
 
+            ClearStickyOwnSlot(unitId);
             ResolveSmoothedOwnPose(unitId, targetPos, targetYaw, dt, out Vector3 posePos, out float poseYaw, out bool isRunning);
             bool unitSelected = selectedUnits is not null && selectedUnits.Contains(unitId);
             if (unitViews is not null && unitViews.Views.TryGetValue(unitId, out UnitView? view))
@@ -1078,30 +1119,39 @@ internal sealed class BuildingGarrisonView : IDisposable
         if (portCount == 0) return;
 
         int floorSpan = Math.Min(3, (int)e.ObservedFloorsStanding);
-        int stride = 1;
         int maskLimit = Math.Min(portCount, MaxMaskedPortsPerFloor);
-        int cqbShift = isContested ? (int)(_cqbPulseTime / 2.4f) + 1 : 0;
 
         for (int k = 0; k < count; k++)
         {
             int contactIdx = e.HostileInteriorContactIndices[k];
             ref readonly ContactObservation c = ref contacts[contactIdx];
-            int floorOffset = isContested
-                ? 1 + ((k + cqbShift + 1) % floorSpan)
-                : 1 + (k % Math.Min(2, floorSpan));
-            int floorSlot = Math.Clamp(floorOffset - 1, 0, MaxMaskedFloorRows - 1);
-            int chosenIdx = SelectWindowPort(
-                e,
-                k + cqbShift,
-                stride,
-                maskLimit,
-                floorSlot,
-                hasAim: !isContested && e.HostileInteriorHasAim[k],
-                aimYaw: e.HostileInteriorAimYaws[k],
-                useThreatWatchFallback: false,
-                hasCamDir: hasCamDir,
-                camDirX: camDirX,
-                camDirZ: camDirZ);
+            bool hasExteriorAim = !isContested && e.HostileInteriorHasAim[k];
+            float exteriorAimYaw = e.HostileInteriorAimYaws[k];
+
+            int floorOffset;
+            int chosenIdx;
+            if (TryGetValidStickyHostileSlot(e, c.Id, floorSpan, hasExteriorAim, exteriorAimYaw, out floorOffset, out chosenIdx))
+            {
+                // Keep spotted defender anchored in their assigned window without floor teleporting
+            }
+            else
+            {
+                int stableSeed = (int)((uint)c.Id.Value * 2246822519u >> 16) + 1;
+                SelectStickyWindowAndFloor(
+                    e,
+                    stableSeed,
+                    floorSpan,
+                    maskLimit,
+                    hasExteriorAim,
+                    exteriorAimYaw,
+                    useThreatWatchFallback: false,
+                    hasCamDir,
+                    camDirX,
+                    camDirZ,
+                    out floorOffset,
+                    out chosenIdx);
+                SaveStickyHostileSlot(c.Id, e.Id, (byte)floorOffset, (sbyte)chosenIdx);
+            }
 
             WorldFiringPort wp = e.FiringPorts[chosenIdx];
             float floorY = e.Bounds.MinY + (e.ObservedFloorsStanding - floorOffset) * e.DestructionProfile.FloorHeight;
@@ -1195,26 +1245,222 @@ internal sealed class BuildingGarrisonView : IDisposable
         return start;
     }
 
-    private int SelectWindowPort(
+    private void ReserveStickyInteriorSlots(
         BuildingVisualEntry e,
-        int unitSlotIndex,
-        int stride,
+        ReadOnlySpan<ContactObservation> contacts,
+        bool isContested)
+    {
+        int floorSpan = Math.Min(3, (int)e.ObservedFloorsStanding);
+        int maskLimit = Math.Min(e.FiringPorts.Length, MaxMaskedPortsPerFloor);
+
+        int ownCount = Math.Min(e.OwnInteriorCount, MaxScratchUnitsPerBuilding);
+        for (int k = 0; k < ownCount; k++)
+        {
+            EntityId unitId = e.OwnInteriorIds[k];
+            bool hasExteriorAim = !isContested && e.OwnInteriorHasAim[k];
+            if (TryGetValidStickyOwnSlot(e, unitId, floorSpan, hasExteriorAim, e.OwnInteriorAimYaws[k], out int floorOffset, out int portIdx) &&
+                portIdx < maskLimit)
+            {
+                int floorSlot = Math.Clamp(floorOffset - 1, 0, MaxMaskedFloorRows - 1);
+                _portUsedMask[floorSlot * MaxMaskedPortsPerFloor + portIdx] = true;
+            }
+        }
+
+        int hostileCount = Math.Min(e.HostileCurrentInteriorCount, MaxScratchUnitsPerBuilding);
+        for (int k = 0; k < hostileCount; k++)
+        {
+            int contactIdx = e.HostileInteriorContactIndices[k];
+            ref readonly ContactObservation c = ref contacts[contactIdx];
+            bool hasExteriorAim = !isContested && e.HostileInteriorHasAim[k];
+            if (TryGetValidStickyHostileSlot(e, c.Id, floorSpan, hasExteriorAim, e.HostileInteriorAimYaws[k], out int floorOffset, out int portIdx) &&
+                portIdx < maskLimit)
+            {
+                int floorSlot = Math.Clamp(floorOffset - 1, 0, MaxMaskedFloorRows - 1);
+                _portUsedMask[floorSlot * MaxMaskedPortsPerFloor + portIdx] = true;
+            }
+        }
+    }
+
+    private bool TryGetValidStickyOwnSlot(
+        BuildingVisualEntry e,
+        EntityId unitId,
+        int floorSpan,
+        bool hasExteriorAim,
+        float exteriorAimYaw,
+        out int floorOffset,
+        out int portIdx)
+    {
+        for (int i = 0; i < MaxTrackedOwnFigures; i++)
+        {
+            ref TrackedOwnFigure tr = ref _trackedOwnFigures[i];
+            if (!tr.Active || tr.UnitId != unitId) continue;
+            if (IsStickySlotValid(e, tr.AssignedStructure, tr.AssignedFloorOffset, tr.AssignedPortIdx, floorSpan, hasExteriorAim, exteriorAimYaw))
+            {
+                tr.LastSeenFrame = _frameCounter;
+                floorOffset = tr.AssignedFloorOffset;
+                portIdx = tr.AssignedPortIdx;
+                return true;
+            }
+            break;
+        }
+        floorOffset = 1;
+        portIdx = -1;
+        return false;
+    }
+
+    private bool TryGetValidStickyHostileSlot(
+        BuildingVisualEntry e,
+        ContactId contactId,
+        int floorSpan,
+        bool hasExteriorAim,
+        float exteriorAimYaw,
+        out int floorOffset,
+        out int portIdx)
+    {
+        for (int i = 0; i < MaxTrackedOwnFigures; i++)
+        {
+            ref TrackedHostileSlot tr = ref _trackedHostileSlots[i];
+            if (!tr.Active || tr.ContactId != contactId) continue;
+            if (IsStickySlotValid(e, tr.AssignedStructure, tr.AssignedFloorOffset, tr.AssignedPortIdx, floorSpan, hasExteriorAim, exteriorAimYaw))
+            {
+                tr.LastSeenFrame = _frameCounter;
+                floorOffset = tr.AssignedFloorOffset;
+                portIdx = tr.AssignedPortIdx;
+                return true;
+            }
+            break;
+        }
+        floorOffset = 1;
+        portIdx = -1;
+        return false;
+    }
+
+    private static bool IsStickySlotValid(
+        BuildingVisualEntry e,
+        StructureId assignedStructure,
+        byte assignedFloorOffset,
+        sbyte assignedPortIdx,
+        int floorSpan,
+        bool hasExteriorAim,
+        float exteriorAimYaw)
+    {
+        if (assignedStructure != e.Id || assignedFloorOffset < 1 || assignedFloorOffset > floorSpan)
+            return false;
+        if (assignedPortIdx < 0 || assignedPortIdx >= e.FiringPorts.Length)
+            return false;
+        if (e.PortBlockedByNeighbor[assignedPortIdx])
+            return false;
+        if (hasExteriorAim)
+        {
+            float aimX = -MathF.Sin(exteriorAimYaw);
+            float aimZ = -MathF.Cos(exteriorAimYaw);
+            WorldFiringPort wp = e.FiringPorts[assignedPortIdx];
+            if (wp.NormalX * aimX + wp.NormalZ * aimZ < 0.25f)
+                return false;
+        }
+        return true;
+    }
+
+    private void SaveStickyOwnSlot(EntityId unitId, StructureId structId, byte floorOffset, sbyte portIdx)
+    {
+        int freeIdx = -1;
+        for (int i = 0; i < MaxTrackedOwnFigures; i++)
+        {
+            if (_trackedOwnFigures[i].Active && _trackedOwnFigures[i].UnitId == unitId)
+            {
+                _trackedOwnFigures[i].AssignedStructure = structId;
+                _trackedOwnFigures[i].AssignedFloorOffset = floorOffset;
+                _trackedOwnFigures[i].AssignedPortIdx = portIdx;
+                _trackedOwnFigures[i].LastSeenFrame = _frameCounter;
+                return;
+            }
+            if (freeIdx < 0 && !_trackedOwnFigures[i].Active)
+            {
+                freeIdx = i;
+            }
+        }
+        if (freeIdx >= 0)
+        {
+            _trackedOwnFigures[freeIdx] = new TrackedOwnFigure
+            {
+                UnitId = unitId,
+                AssignedStructure = structId,
+                AssignedFloorOffset = floorOffset,
+                AssignedPortIdx = portIdx,
+                LastSeenFrame = _frameCounter,
+                HasPose = false,
+                Active = true
+            };
+        }
+    }
+
+    private void ClearStickyOwnSlot(EntityId unitId)
+    {
+        for (int i = 0; i < MaxTrackedOwnFigures; i++)
+        {
+            if (_trackedOwnFigures[i].Active && _trackedOwnFigures[i].UnitId == unitId)
+            {
+                _trackedOwnFigures[i].AssignedStructure = default;
+                _trackedOwnFigures[i].AssignedFloorOffset = 0;
+                _trackedOwnFigures[i].AssignedPortIdx = -1;
+                return;
+            }
+        }
+    }
+
+    private void SaveStickyHostileSlot(ContactId contactId, StructureId structId, byte floorOffset, sbyte portIdx)
+    {
+        int freeIdx = -1;
+        for (int i = 0; i < MaxTrackedOwnFigures; i++)
+        {
+            if (_trackedHostileSlots[i].Active && _trackedHostileSlots[i].ContactId == contactId)
+            {
+                _trackedHostileSlots[i].AssignedStructure = structId;
+                _trackedHostileSlots[i].AssignedFloorOffset = floorOffset;
+                _trackedHostileSlots[i].AssignedPortIdx = portIdx;
+                _trackedHostileSlots[i].LastSeenFrame = _frameCounter;
+                return;
+            }
+            if (freeIdx < 0 && !_trackedHostileSlots[i].Active)
+            {
+                freeIdx = i;
+            }
+        }
+        if (freeIdx >= 0)
+        {
+            _trackedHostileSlots[freeIdx] = new TrackedHostileSlot
+            {
+                ContactId = contactId,
+                AssignedStructure = structId,
+                AssignedFloorOffset = floorOffset,
+                AssignedPortIdx = portIdx,
+                LastSeenFrame = _frameCounter,
+                Active = true
+            };
+        }
+    }
+
+    private void SelectStickyWindowAndFloor(
+        BuildingVisualEntry e,
+        int stableSeed,
+        int floorSpan,
         int maskLimit,
-        int floorSlot,
         bool hasAim,
         float aimYaw,
         bool useThreatWatchFallback,
-        bool hasCamDir = false,
-        float camDirX = 0f,
-        float camDirZ = 0f)
+        bool hasCamDir,
+        float camDirX,
+        float camDirZ,
+        out int floorOffset,
+        out int chosenPortIdx)
     {
         int portCount = e.FiringPorts.Length;
-        int rowOffset = floorSlot * MaxMaskedPortsPerFloor;
-        int chosenIdx = -1;
+        int startFloorIdx = ((stableSeed % floorSpan) + floorSpan) % floorSpan;
+        int startPortIdx = (((stableSeed / Math.Max(1, floorSpan)) % portCount) + portCount) % portCount;
+
         bool hasDesiredDir = false;
         float aimX = 0f;
         float aimZ = 0f;
-
         if (hasAim)
         {
             aimX = -MathF.Sin(aimYaw);
@@ -1228,61 +1474,86 @@ internal sealed class BuildingGarrisonView : IDisposable
             hasDesiredDir = true;
         }
 
+        // Pass 1: Look across all floors for an unblocked, unoccupied port matching desired exterior aim
         if (hasDesiredDir)
         {
+            int bestFloor = -1;
+            int bestPort = -1;
             float bestDot = float.NegativeInfinity;
-            for (int p = 0; p < portCount; p++)
+            for (int fStep = 0; fStep < floorSpan; fStep++)
             {
+                int floorSlot = (startFloorIdx + fStep) % floorSpan;
+                int rowOffset = floorSlot * MaxMaskedPortsPerFloor;
+                for (int pStep = 0; pStep < portCount; pStep++)
+                {
+                    int p = (startPortIdx + pStep) % portCount;
+                    if (e.PortBlockedByNeighbor[p]) continue;
+                    if (p < maskLimit && _portUsedMask[rowOffset + p]) continue;
+                    WorldFiringPort cand = e.FiringPorts[p];
+                    float dot = cand.NormalX * aimX + cand.NormalZ * aimZ;
+                    if (dot > bestDot + 1e-4f)
+                    {
+                        bestDot = dot;
+                        bestFloor = floorSlot;
+                        bestPort = p;
+                    }
+                }
+            }
+            if (bestPort >= 0)
+            {
+                if (bestPort < maskLimit) _portUsedMask[bestFloor * MaxMaskedPortsPerFloor + bestPort] = true;
+                floorOffset = bestFloor + 1;
+                chosenPortIdx = bestPort;
+                return;
+            }
+        }
+
+        // Pass 2: Prefer an unblocked, unoccupied camera-facing window on any floor in floorSpan so
+        // silhouettes sit inside visible facade windows instead of projecting over the roof from the far wall.
+        if (hasCamDir)
+        {
+            for (int fStep = 0; fStep < floorSpan; fStep++)
+            {
+                int floorSlot = (startFloorIdx + fStep) % floorSpan;
+                int rowOffset = floorSlot * MaxMaskedPortsPerFloor;
+                for (int pStep = 0; pStep < portCount; pStep++)
+                {
+                    int p = (startPortIdx + pStep) % portCount;
+                    if (e.PortBlockedByNeighbor[p]) continue;
+                    if (p < maskLimit && _portUsedMask[rowOffset + p]) continue;
+                    WorldFiringPort cand = e.FiringPorts[p];
+                    if (cand.NormalX * camDirX + cand.NormalZ * camDirZ > 0.30f)
+                    {
+                        if (p < maskLimit) _portUsedMask[rowOffset + p] = true;
+                        floorOffset = floorSlot + 1;
+                        chosenPortIdx = p;
+                        return;
+                    }
+                }
+            }
+        }
+
+        // Pass 3: Any unblocked, unoccupied window across all floors
+        for (int fStep = 0; fStep < floorSpan; fStep++)
+        {
+            int floorSlot = (startFloorIdx + fStep) % floorSpan;
+            int rowOffset = floorSlot * MaxMaskedPortsPerFloor;
+            for (int pStep = 0; pStep < portCount; pStep++)
+            {
+                int p = (startPortIdx + pStep) % portCount;
                 if (e.PortBlockedByNeighbor[p]) continue;
                 if (p < maskLimit && _portUsedMask[rowOffset + p]) continue;
-                WorldFiringPort cand = e.FiringPorts[p];
-                float dot = cand.NormalX * aimX + cand.NormalZ * aimZ;
-                if (dot > bestDot + 1e-4f)
-                {
-                    bestDot = dot;
-                    chosenIdx = p;
-                }
+                if (p < maskLimit) _portUsedMask[rowOffset + p] = true;
+                floorOffset = floorSlot + 1;
+                chosenPortIdx = p;
+                return;
             }
         }
 
-        // When no specific exterior firing direction is active (e.g. indoor CQB), prefer unblocked
-        // windows on the camera-facing facade so room silhouettes read inside visible windows rather
-        // than projecting onto the roof from the far wall.
-        if (chosenIdx < 0 && hasCamDir)
-        {
-            int startIdx = ((unitSlotIndex * stride) % portCount + portCount) % portCount;
-            for (int step = 0; step < portCount; step++)
-            {
-                int candIdx = (startIdx + step) % portCount;
-                if (e.PortBlockedByNeighbor[candIdx]) continue;
-                if (candIdx < maskLimit && _portUsedMask[rowOffset + candIdx]) continue;
-                WorldFiringPort cand = e.FiringPorts[candIdx];
-                if (cand.NormalX * camDirX + cand.NormalZ * camDirZ > 0.30f)
-                {
-                    chosenIdx = candIdx;
-                    break;
-                }
-            }
-        }
-
-        if (chosenIdx < 0)
-        {
-            int startIdx = ((unitSlotIndex * stride) % portCount + portCount) % portCount;
-            for (int step = 0; step < portCount; step++)
-            {
-                int candIdx = (startIdx + step) % portCount;
-                if (e.PortBlockedByNeighbor[candIdx]) continue;
-                if (candIdx >= maskLimit || !_portUsedMask[rowOffset + candIdx])
-                {
-                    chosenIdx = candIdx;
-                    break;
-                }
-            }
-            if (chosenIdx < 0) chosenIdx = startIdx;
-        }
-
-        if (chosenIdx < maskLimit) _portUsedMask[rowOffset + chosenIdx] = true;
-        return chosenIdx;
+        // Fallback if building is packed past capacity
+        floorOffset = startFloorIdx + 1;
+        chosenPortIdx = startPortIdx;
+        if (chosenPortIdx < maskLimit) _portUsedMask[startFloorIdx * MaxMaskedPortsPerFloor + chosenPortIdx] = true;
     }
 
     /// <summary>
@@ -1307,7 +1578,7 @@ internal sealed class BuildingGarrisonView : IDisposable
         int foundIdx = -1;
         for (int i = 0; i < MaxTrackedOwnFigures; i++)
         {
-            if (_trackedOwnFigures[i].Active && _trackedOwnFigures[i].UnitId == unitId)
+            if (_trackedOwnFigures[i].Active && _trackedOwnFigures[i].HasPose && _trackedOwnFigures[i].UnitId == unitId)
             {
                 foundIdx = i;
                 break;
@@ -1424,6 +1695,8 @@ internal sealed class BuildingGarrisonView : IDisposable
                     Position = targetPos,
                     YawRad = targetYaw,
                     LastSeenFrame = _frameCounter,
+                    AssignedPortIdx = -1,
+                    HasPose = true,
                     Active = true
                 };
             }
@@ -1435,6 +1708,16 @@ internal sealed class BuildingGarrisonView : IDisposable
 
         ref TrackedOwnFigure tr = ref _trackedOwnFigures[foundIdx];
         tr.LastSeenFrame = _frameCounter;
+        if (!tr.HasPose)
+        {
+            tr.Position = targetPos;
+            tr.YawRad = targetYaw;
+            tr.HasPose = true;
+            outPos = targetPos;
+            outYaw = targetYaw;
+            isRunningInside = false;
+            return;
+        }
         Vector3 delta = targetPos - tr.Position;
         float dist = delta.Length();
 
