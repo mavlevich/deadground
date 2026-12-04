@@ -210,18 +210,28 @@ public static class UrbanDestructionPlaygroundScenario
         ushort mi8Idx = catalog.RequireDefinitionIndex("mi8mt");
         int mi8Ammo = catalog.GetAmmoCapacity(mi8Def);
 
-        // Player 1 (Soviet) facing +Z toward the central panelka block
+        // Player 1 (Soviet) facing +Z toward the central panelka block.
+        // Start courtyard vehicles and ground fireteam on ReturnFire so they do not auto-shell the
+        // garrisoned ambush sections before the player orders a building demolition or rooftop CQB assault.
         const float facingPlusZ = MathF.PI;
-        world.CreateUnit(1, t62Idx, SovietT62WestPos, t62Def.Speed, t62Def.MaxHealth, t62Ammo, facingPlusZ);
-        world.CreateUnit(1, t62Idx, SovietT62EastPos, t62Def.Speed, t62Def.MaxHealth, t62Ammo, facingPlusZ);
-        world.CreateUnit(1, brdmIdx, SovietBrdm2Pos, brdmDef.Speed, brdmDef.MaxHealth, brdmAmmo, facingPlusZ);
-        world.CreateUnit(1, bm21Idx, SovietBm21Pos, bm21Def.Speed, bm21Def.MaxHealth, bm21Ammo, facingPlusZ);
+        EntityId t62West = world.CreateUnit(1, t62Idx, SovietT62WestPos, t62Def.Speed, t62Def.MaxHealth, t62Ammo, facingPlusZ);
+        EntityId t62East = world.CreateUnit(1, t62Idx, SovietT62EastPos, t62Def.Speed, t62Def.MaxHealth, t62Ammo, facingPlusZ);
+        EntityId brdm2 = world.CreateUnit(1, brdmIdx, SovietBrdm2Pos, brdmDef.Speed, brdmDef.MaxHealth, brdmAmmo, facingPlusZ);
+        EntityId bm21 = world.CreateUnit(1, bm21Idx, SovietBm21Pos, bm21Def.Speed, bm21Def.MaxHealth, bm21Ammo, facingPlusZ);
+        world.SetFireStance(t62West, FireStance.ReturnFire);
+        world.SetFireStance(t62East, FireStance.ReturnFire);
+        world.SetFireStance(brdm2, FireStance.ReturnFire);
+        world.SetFireStance(bm21, FireStance.ReturnFire);
 
         // Player 1 Soviet urban assault fireteam (3x AK-74 riflemen + 1x RPG-7 gunner) in the courtyard
-        world.CreateUnit(1, sovietRifleIdx, new Vector2(488.0f, 472.0f), sovietRifleDef.Speed, sovietRifleDef.MaxHealth, sovietRifleAmmo, facingPlusZ);
-        world.CreateUnit(1, sovietRifleIdx, new Vector2(496.0f, 472.0f), sovietRifleDef.Speed, sovietRifleDef.MaxHealth, sovietRifleAmmo, facingPlusZ);
-        world.CreateUnit(1, sovietRpgIdx, new Vector2(504.0f, 472.0f), sovietRpgDef.Speed, sovietRpgDef.MaxHealth, sovietRpgAmmo, facingPlusZ);
-        world.CreateUnit(1, sovietRifleIdx, new Vector2(512.0f, 472.0f), sovietRifleDef.Speed, sovietRifleDef.MaxHealth, sovietRifleAmmo, facingPlusZ);
+        EntityId ft1 = world.CreateUnit(1, sovietRifleIdx, new Vector2(488.0f, 472.0f), sovietRifleDef.Speed, sovietRifleDef.MaxHealth, sovietRifleAmmo, facingPlusZ);
+        EntityId ft2 = world.CreateUnit(1, sovietRifleIdx, new Vector2(496.0f, 472.0f), sovietRifleDef.Speed, sovietRifleDef.MaxHealth, sovietRifleAmmo, facingPlusZ);
+        EntityId ft3 = world.CreateUnit(1, sovietRpgIdx, new Vector2(504.0f, 472.0f), sovietRpgDef.Speed, sovietRpgDef.MaxHealth, sovietRpgAmmo, facingPlusZ);
+        EntityId ft4 = world.CreateUnit(1, sovietRifleIdx, new Vector2(512.0f, 472.0f), sovietRifleDef.Speed, sovietRifleDef.MaxHealth, sovietRifleAmmo, facingPlusZ);
+        world.SetFireStance(ft1, FireStance.ReturnFire);
+        world.SetFireStance(ft2, FireStance.ReturnFire);
+        world.SetFireStance(ft3, FireStance.ReturnFire);
+        world.SetFireStance(ft4, FireStance.ReturnFire);
 
         // Player 1 Soviet Mi-8MT assault transport staged on the south pad with 4 embarked Soviet troops ready for rooftop Fast-Rope
         Vector2 mi8Pos = new(548.0f, 368.0f);

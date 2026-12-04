@@ -1014,6 +1014,12 @@ internal sealed class BuildingGarrisonView : IDisposable
                 out bool isRunning,
                 out bool stillApproachingRoofDoor);
             bool unitSelected = selectedUnits is not null && selectedUnits.Contains(unitId);
+            if (isContested && !isRunning && !stillApproachingRoofDoor)
+            {
+                ComputeCqbWindowPeekOffset(unitId.Value, _cqbPulseTime, wp, out Vector3 peekOffset, out float peekYawDelta);
+                posePos += peekOffset;
+                poseYaw += peekYawDelta;
+            }
             if (unitViews is not null && unitViews.Views.TryGetValue(unitId, out UnitView? view))
             {
                 view.ApplyGarrisonPresentation(
@@ -1162,6 +1168,12 @@ internal sealed class BuildingGarrisonView : IDisposable
                 Vector3 winWorldPos = new(wp.WorldX + wp.NormalX * 0.60f, floorY + wp.LocalY, wp.WorldZ + wp.NormalZ * 0.60f);
                 destructionView.RecordOccupiedWindow(e.Id, winWorldPos);
             }
+            if (isContested)
+            {
+                ComputeCqbWindowPeekOffset(c.Id.Value, _cqbPulseTime, wp, out Vector3 peekOffset, out float peekYawDelta);
+                pos += peekOffset;
+                yaw += peekYawDelta;
+            }
             if (contactViews is not null && contactViews.Views.TryGetValue(c.Id, out ContactView? view))
             {
                 view.ApplyGarrisonPresentation(c, pos, yaw, isAiming: true, isSelected: false, dt, isCqbContested: isContested);
@@ -1243,6 +1255,29 @@ internal sealed class BuildingGarrisonView : IDisposable
             if (!e.PortBlockedByNeighbor[idx]) return idx;
         }
         return start;
+    }
+
+    private static void ComputeCqbWindowPeekOffset(
+        uint entitySeed,
+        float pulseTime,
+        WorldFiringPort wp,
+        out Vector3 offset,
+        out float yawDelta)
+    {
+        // Subtle per-soldier cover peek/crouch cycle strictly within the assigned window (~3.4-4.3s period)
+        float period = 3.4f + (entitySeed % 5u) * 0.22f;
+        float phase = (pulseTime / period) * MathF.Tau + entitySeed * 1.37f;
+        float lean = MathF.Sin(phase) * 0.14f;
+        float crouchRaw = MathF.Max(0f, MathF.Sin(phase * 0.85f + 1.1f) - 0.35f) / 0.65f;
+        float crouch = crouchRaw * crouchRaw;
+        float tx = -wp.NormalZ;
+        float tz = wp.NormalX;
+        float recess = crouch * 0.12f;
+        offset = new Vector3(
+            tx * lean - wp.NormalX * recess,
+            -crouch * 0.18f,
+            tz * lean - wp.NormalZ * recess);
+        yawDelta = MathF.Sin(phase * 1.3f + 0.5f) * 0.26f;
     }
 
     private void ReserveStickyInteriorSlots(
