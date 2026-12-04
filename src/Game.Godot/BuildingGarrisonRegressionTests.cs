@@ -169,16 +169,18 @@ internal static class BuildingGarrisonRegressionTests
                 "Spotted CQB hostile interior contact must enable red CQB X-Ray silhouette.");
             Require(view.GetBadgeTextForTesting(0) == "CQB 2 v 1", $"Expected 'CQB 2 v 1' badge, got '{view.GetBadgeTextForTesting(0)}'.");
 
-            // 5a. Sticky CQB floor/window assignment: soldiers must NEVER jump floors over time or when a teammate dies
+            // 5a. Sticky CQB floor/window assignment: soldiers stay anchored in their assigned window (subtle <=0.30m peek/crouch only)
             Vector3 own2PosStart = unitViews.Views[own2.Id].Root.Position;
             Vector3 hostilePosStart = contactViews.Views[hostileCqb.Id].Root.Position;
             for (int step = 0; step < 8; step++)
             {
                 view.Update(replica, selected, default, showEntranceHint: false, cam, 0.85f, unitViews, contactViews);
             }
-            Require(unitViews.Views[own2.Id].Root.Position.DistanceTo(own2PosStart) < 0.05f,
+            Require(unitViews.Views[own2.Id].Root.Position.DistanceTo(own2PosStart) < 0.35f &&
+                    MathF.Abs(unitViews.Views[own2.Id].Root.Position.Y - own2PosStart.Y) < 0.25f,
                 $"Own CQB silhouette must stay anchored in its assigned window over time, drifted from {own2PosStart} to {unitViews.Views[own2.Id].Root.Position}.");
-            Require(contactViews.Views[hostileCqb.Id].Root.Position.DistanceTo(hostilePosStart) < 0.05f,
+            Require(contactViews.Views[hostileCqb.Id].Root.Position.DistanceTo(hostilePosStart) < 0.35f &&
+                    MathF.Abs(contactViews.Views[hostileCqb.Id].Root.Position.Y - hostilePosStart.Y) < 0.25f,
                 $"Hostile CQB silhouette must stay anchored in its assigned window over time, drifted from {hostilePosStart} to {contactViews.Views[hostileCqb.Id].Root.Position}.");
 
             // Remove own1 (index 0) -> own2 shifts from index 1 to index 0, yet must keep its exact same window & floor
@@ -186,9 +188,11 @@ internal static class BuildingGarrisonRegressionTests
             unitViews.Sync(replica, 6, externalGarrisonVisuals: true);
             contactViews.Sync(replica, 6, 0.1f, externalGarrisonVisuals: true);
             view.Update(replica, selected, default, showEntranceHint: false, cam, 0.05f, unitViews, contactViews);
-            Require(unitViews.Views[own2.Id].Root.Position.DistanceTo(own2PosStart) < 0.05f,
+            Require(unitViews.Views[own2.Id].Root.Position.DistanceTo(own2PosStart) < 0.35f &&
+                    MathF.Abs(unitViews.Views[own2.Id].Root.Position.Y - own2PosStart.Y) < 0.25f,
                 $"Remaining CQB soldier must not jump floors/windows when another soldier leaves or dies (start={own2PosStart}, after={unitViews.Views[own2.Id].Root.Position}).");
-            Require(contactViews.Views[hostileCqb.Id].Root.Position.DistanceTo(hostilePosStart) < 0.05f,
+            Require(contactViews.Views[hostileCqb.Id].Root.Position.DistanceTo(hostilePosStart) < 0.35f &&
+                    MathF.Abs(contactViews.Views[hostileCqb.Id].Root.Position.Y - hostilePosStart.Y) < 0.25f,
                 $"Hostile CQB defender must not jump floors/windows when an attacker leaves or dies (start={hostilePosStart}, after={contactViews.Views[hostileCqb.Id].Root.Position}).");
 
             // 5b. Own soldier on roof must NEVER show orange/teal X-Ray tint, and fast-rope descent slides smoothly down rope
