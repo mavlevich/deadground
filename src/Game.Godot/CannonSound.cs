@@ -11,6 +11,7 @@ internal static class CannonSound
     internal const int SampleRate = 44100;
     internal const float Duration = 3.0f;
     internal const float BurstDuration = 1.0f;
+    internal const float VulcanBurstDuration = 1.15f;
     internal const float RifleDuration = 0.6f;
     internal const float Ak74Duration = 0.72f;
     internal const float RpgLaunchDuration = 0.92f;
@@ -44,6 +45,119 @@ internal static class CannonSound
             Stereo = false,
             Data = data
         };
+    }
+
+    internal static AudioStreamWav CreateVulcanBurstStream(int seed)
+    {
+        float[] samples = RenderVulcanBurst(seed);
+        byte[] data = new byte[samples.Length * 2];
+        for (int i = 0; i < samples.Length; i++)
+        {
+            short pcm = (short)MathF.Round(samples[i] * 32767f);
+            data[i * 2] = (byte)(pcm & 0xFF);
+            data[i * 2 + 1] = (byte)((pcm >> 8) & 0xFF);
+        }
+        return new AudioStreamWav
+        {
+            Format = AudioStreamWav.FormatEnum.Format16Bits,
+            MixRate = SampleRate,
+            Stereo = false,
+            Data = data
+        };
+    }
+
+    // M168 20 mm 6-barrel Vulcan Gatling burst (~3,000 RPM = 50 Hz acoustic pulse train):
+    // 28 overlapping 20 mm muzzle blasts at 20 ms intervals produce the unmistakable low ripping
+    // "BRRRRRRT" buzz, sharp supersonic crack, brief electric rotor coast-down, and dry echoes.
+    internal static float[] RenderVulcanBurst(int seed)
+    {
+        int count = (int)(SampleRate * VulcanBurstDuration);
+        Random rand = new(seed);
+        float[] dry = new float[count];
+
+        const int shotCount = 28;
+        const float shotInterval = 0.020f; // 50 Hz = 3,000 RPM
+        const float burstEnd = shotCount * shotInterval;
+
+        float hp = 0f, hpPrev = 0f;
+        float bark1 = 0f, bark2 = 0f;
+        float sub1 = 0f, sub2 = 0f;
+        float rotorPhase = 0f;
+
+        for (int i = 0; i < count; i++)
+        {
+            float t = (float)i / SampleRate;
+            float white = (float)rand.NextDouble() * 2f - 1f;
+
+            hp = 0.86f * (hp + white - hpPrev);
+            hpPrev = white;
+
+            float kBark = Coefficient(480f + 720f * MathF.Exp(-t / 0.35f));
+            bark1 += (white - bark1) * kBark;
+            bark2 += (bark1 - bark2) * kBark;
+
+            float kSub = Coefficient(165f);
+            sub1 += (white - sub1) * kSub;
+            sub2 += (sub1 - sub2) * kSub;
+
+            float signal = 0f;
+            if (t < burstEnd + 0.09f)
+            {
+                int firstShot = Math.Max(0, (int)((t - 0.075f) / shotInterval));
+                int lastShot = Math.Min(shotCount - 1, (int)(t / shotInterval));
+                for (int s = firstShot; s <= lastShot; s++)
+                {
+                    float dt = t - s * shotInterval;
+                    if (dt < 0f || dt >= 0.075f) continue;
+
+                    // Crisp 20 mm supersonic crack + punchy low-mid barrel blast
+                    float crack = hp * MathF.Exp(-dt / 0.0042f) * 1.10f;
+                    float muzzleBark = bark2 * MathF.Exp(-dt / 0.015f) * 1.95f;
+                    float subThump = sub2 * MathF.Exp(-dt / 0.022f) * 1.45f;
+                    // Characteristic 50 Hz / 100 Hz rotary buzz harmonic
+                    float pulse = MathF.Sin(MathF.Tau * 100f * dt) * MathF.Exp(-dt / 0.014f) * 0.42f;
+                    signal += crack + muzzleBark + subThump + pulse;
+                }
+            }
+
+            // Brief electric rotary drive coast-down whine right after burst cutoff
+            if (t >= burstEnd - 0.04f && t < burstEnd + 0.24f)
+            {
+                float wd = MathF.Max(0f, t - burstEnd);
+                float rotorFreq = 290f - 140f * MathF.Min(1f, wd / 0.24f);
+                rotorPhase += MathF.Tau * rotorFreq / SampleRate;
+                float whineEnv = MathF.Exp(-wd / 0.11f) * 0.14f;
+                signal += MathF.Sin(rotorPhase) * whineEnv;
+            }
+
+            dry[i] = signal;
+        }
+
+        float[] output = (float[])dry.Clone();
+        (float Delay, float Gain, float Cutoff)[] vulcanEchoes =
+        [
+            (0.17f, 0.22f, 920f),
+            (0.39f, 0.11f, 520f),
+        ];
+        foreach ((float delay, float gain, float cutoff) in vulcanEchoes)
+        {
+            int offset = (int)(delay * SampleRate);
+            float ek = Coefficient(cutoff);
+            float e1 = 0f, e2 = 0f;
+            for (int i = 0; i + offset < count; i++)
+            {
+                e1 += (dry[i] - e1) * ek;
+                e2 += (e1 - e2) * ek;
+                output[i + offset] += e2 * gain;
+            }
+        }
+
+        int fade = (int)(0.12f * SampleRate);
+        for (int i = count - fade; i < count; i++)
+            output[i] *= (float)(count - i) / fade;
+
+        NormalizeSoftClip(output, driveFactor: 1.55f, targetPeak: Peak * 0.92f);
+        return output;
     }
 
     internal static AudioStreamWav CreateRifleStream(int seed)

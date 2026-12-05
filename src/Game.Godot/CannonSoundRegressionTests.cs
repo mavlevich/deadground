@@ -11,6 +11,7 @@ internal static class CannonSoundRegressionTests
     {
         CheckRender();
         CheckBurstRender();
+        CheckVulcanBurstRender();
         CheckAk74Render();
         CheckRpgRenders();
         CheckGroundImpactRender();
@@ -88,6 +89,25 @@ internal static class CannonSoundRegressionTests
 
         for (int i = a.Length - 100; i < a.Length; i++)
             Require(MathF.Abs(a[i]) < 0.01f, "Burst sound must end in silence, without a click.");
+    }
+
+    private static void CheckVulcanBurstRender()
+    {
+        float[] a = CannonSound.RenderVulcanBurst(42);
+        float[] b = CannonSound.RenderVulcanBurst(42);
+        Require(a.Length == (int)(CannonSound.SampleRate * CannonSound.VulcanBurstDuration), "Vulcan burst sound has the wrong length.");
+
+        float peak = 0f;
+        bool same = true;
+        for (int i = 0; i < a.Length; i++)
+        {
+            peak = MathF.Max(peak, MathF.Abs(a[i]));
+            same &= a[i] == b[i];
+        }
+        Require(same, "The same seed must give the same Vulcan burst sound.");
+        Require(peak <= CannonSound.Peak + 1e-4f && peak > CannonSound.Peak * 0.8f, $"Vulcan burst peak {peak} is out of range.");
+        for (int i = a.Length - 100; i < a.Length; i++)
+            Require(MathF.Abs(a[i]) < 0.01f, "Vulcan burst sound must end in silence, without a click.");
     }
 
     private static void CheckGroundImpactRender()

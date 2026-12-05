@@ -35,6 +35,7 @@ internal sealed class UnitView
         internal Node3D? Turret;
         internal Node3D? GunPitch;
         internal Node3D? BarrelRecoil;
+        internal Node3D? BarrelSpin;
         internal Node3D? Muzzle;
         internal Node3D[] LaunchTubes = [];
         internal Node3D[] RailMissiles = [];
@@ -75,6 +76,8 @@ internal sealed class UnitView
     private bool _dustCreated;
     private Vector3 _turretRotation;
     private float _gunPitchRad;
+    private float _barrelSpinAngle;
+    private float _barrelSpinVelocity;
     private int _nextLaunchTubeCursor;
     private int _lastAmmunition = -1;
     private bool _hasAim;
@@ -164,6 +167,8 @@ internal sealed class UnitView
     internal float RockAngle => _rockAngle;
     internal float GunPitchRad => _gunPitchRad;
     internal Node3D? GunPitchNode => ActiveRig.GunPitch;
+    internal Node3D? BarrelSpinNode => ActiveRig.BarrelSpin;
+    internal float BarrelSpinAngle => _barrelSpinAngle;
     internal int LaunchTubeCount => ActiveRig.LaunchTubes.Length;
     internal int RailMissileCount => ActiveRig.RailMissiles.Length;
     internal int VisibleRailMissileCount
@@ -665,6 +670,7 @@ internal sealed class UnitView
             Turret = lod.FindChild("TurretYaw", recursive: true, owned: false) as Node3D,
             GunPitch = lod.FindChild("GunPitch", recursive: true, owned: false) as Node3D,
             BarrelRecoil = lod.FindChild("BarrelRecoil", recursive: true, owned: false) as Node3D,
+            BarrelSpin = lod.FindChild("BarrelSpin", recursive: true, owned: false) as Node3D,
             Muzzle = lod.FindChild("Muzzle", recursive: true, owned: false) as Node3D,
             AnimPlayer = lod.FindChild("AnimationPlayer", recursive: true, owned: false) as AnimationPlayer,
             FrontRotor = lod.FindChild("FrontRotor", recursive: true, owned: false) as Node3D,
@@ -1196,8 +1202,24 @@ internal sealed class UnitView
 
     internal Vector3 TurretRotation => ActiveRig.Turret?.Rotation ?? _turret?.Rotation ?? Vector3.Zero;
 
-    public void ApplyRecoil(Vector3 shotDirection, bool isMachineGun = false, bool isRifle = false, bool isAntiTankRocket = false)
+    public void ApplyRecoil(
+        Vector3 shotDirection,
+        bool isMachineGun = false,
+        bool isRifle = false,
+        bool isAntiTankRocket = false,
+        bool isRotaryAutocannon = false)
     {
+        if (isRotaryAutocannon)
+        {
+            // Kick the 6-barrel Vulcan cluster to high firing RPM with subtle hull-free micro-kick
+            _barrelSpinVelocity = 44.0f;
+            if (_barrelRecoil is not null)
+            {
+                _recoilAmount = 0.03f;
+                SetBarrelRecoil(_recoilAmount);
+            }
+            return;
+        }
         if (IsInfantry || isRifle || isAntiTankRocket)
         {
             float flatLenSq = shotDirection.X * shotDirection.X + shotDirection.Z * shotDirection.Z;
@@ -1268,6 +1290,19 @@ internal sealed class UnitView
         {
             _infantryRecoilKick = Mathf.MoveToward(_infantryRecoilKick, 0f, dt * 0.65f);
             ApplyHullPose();
+        }
+        if (_barrelSpinVelocity > 0.01f)
+        {
+            _barrelSpinAngle = Mathf.Wrap(_barrelSpinAngle + _barrelSpinVelocity * dt, 0f, Mathf.Tau);
+            _barrelSpinVelocity = Mathf.MoveToward(_barrelSpinVelocity, 0f, dt * 26.0f);
+            Vector3 spinRot = new(0f, 0f, _barrelSpinAngle);
+            foreach (Rig? rig in _rigs)
+            {
+                if (rig?.BarrelSpin is not null)
+                {
+                    rig.BarrelSpin.Rotation = spinRot;
+                }
+            }
         }
         UpdateRock(dt);
     }

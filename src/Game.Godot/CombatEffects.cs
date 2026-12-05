@@ -62,6 +62,7 @@ internal partial class CombatEffects : Node3D
     private static readonly StringName TracerTintParam = "tracer_tint";
     private static readonly Vector3 CannonTracerTint = new(1.08f, 0.98f, 0.84f);
     private static readonly Vector3 MgTracerTint = new(1.06f, 0.80f, 0.46f);
+    private static readonly Vector3 VulcanTracerTint = new(1.15f, 0.46f, 0.14f);
     private static readonly Vector3 SovietRifleTracerTint = new(0.66f, 1.06f, 0.50f);
     private static readonly Vector3 NatoRifleTracerTint = new(1.12f, 0.56f, 0.34f);
 
@@ -288,6 +289,9 @@ internal partial class CombatEffects : Node3D
     public const int MgBurstVariantCount = 3;
     private readonly AudioStreamWav[] _mgBurstVariants = new AudioStreamWav[MgBurstVariantCount];
     internal AudioStreamWav[] MgBurstVariants => _mgBurstVariants;
+    public const int VulcanBurstVariantCount = 3;
+    private readonly AudioStreamWav[] _vulcanBurstVariants = new AudioStreamWav[VulcanBurstVariantCount];
+    internal AudioStreamWav[] VulcanBurstVariants => _vulcanBurstVariants;
     public const int RifleVariantCount = 3;
     private readonly AudioStreamWav[] _rifleVariants = new AudioStreamWav[RifleVariantCount];
     internal AudioStreamWav[] RifleVariants => _rifleVariants;
@@ -492,17 +496,20 @@ void vertex() {
     v_local = VERTEX;
 }
 void fragment() {
-    float radial = 1.0 - clamp(length(v_local.xy) * 2.3, 0.0, 1.0);
-    radial = pow(radial, 2.2);
+    // On each long side face of the unit box, one of |x| or |y| is 0.5 while the other runs 0..0.5
+    // from the streak centerline to its edge; using min(|x|,|y|) lights the entire glowing streak length.
+    float edgeDist = min(abs(v_local.x), abs(v_local.y)) * 2.0;
+    float radial = 1.0 - clamp(edgeDist, 0.0, 1.0);
+    radial = pow(radial, 1.8);
     float along = clamp(0.5 - v_local.z, 0.0, 1.0);
-    float tail = pow(along, 0.85);
-    float core = pow(radial, 2.6) * pow(along, 0.40);
+    float tail = pow(along, 0.75);
+    float core = pow(radial, 2.2) * pow(along, 0.35);
     // Natural daylight tracer pyrotechnic glow: crisp warm-white core with caliber/faction sheath tint
     vec3 sheath = vec3(1.85, 0.92, 0.34) * tracer_tint;
     vec3 tip = mix(vec3(3.6, 3.25, 2.25), vec3(3.4, 3.4, 2.6) * tracer_tint, 0.32);
     vec3 col = mix(sheath, tip, core);
     ALBEDO = col;
-    ALPHA = radial * tail * 0.88;
+    ALPHA = radial * tail * 0.90;
 }
 """
         };
@@ -1227,6 +1234,8 @@ void fragment() {
             _cannonVariants[i] = CannonSound.CreateStream(1337 + i);
         for (int i = 0; i < MgBurstVariantCount; i++)
             _mgBurstVariants[i] = CannonSound.CreateBurstStream(2000 + i * 17);
+        for (int i = 0; i < VulcanBurstVariantCount; i++)
+            _vulcanBurstVariants[i] = CannonSound.CreateVulcanBurstStream(2500 + i * 23);
         for (int i = 0; i < RifleVariantCount; i++)
             _rifleVariants[i] = CannonSound.CreateRifleStream(3000 + i * 29);
         for (int i = 0; i < Ak74VariantCount; i++)
@@ -1459,11 +1468,14 @@ void fragment() {
                 bool isRifle = WeaponPresentation.IsRifle(ev.PresentationId);
                 bool isSovietRifle = WeaponPresentation.IsSovietRifle(ev.PresentationId);
                 bool isMg = WeaponPresentation.IsMachineGun(ev.PresentationId);
+                bool isRotary = WeaponPresentation.IsRotaryAutocannon(ev.PresentationId);
                 bool isRpg = WeaponPresentation.IsAntiTankRocket(ev.PresentationId);
                 float distance = origin.DistanceTo(target);
                 float flightDuration = isRpg
                     ? ComputeRpgFlightDuration(distance)
-                    : Mathf.Clamp(distance / TracerSpeed, MinTracerDuration, MaxTracerDuration);
+                    : (isRotary
+                        ? Mathf.Clamp(distance / 260f, 0.14f, 0.62f)
+                        : Mathf.Clamp(distance / TracerSpeed, MinTracerDuration, MaxTracerDuration));
 
                 // If entire shot sequence including impact has expired, discard
                 if (ageSeconds >= flightDuration + SmokePuffLifetime)
@@ -1492,7 +1504,7 @@ void fragment() {
                     }
                     if (!shooter.IsInfantry && ageSeconds < 0.10f)
                     {
-                        shooter.ApplyRecoil(shotDir, isMachineGun: isMg, isRifle: isRifle, isAntiTankRocket: isRpg);
+                        shooter.ApplyRecoil(shotDir, isMachineGun: isMg, isRifle: isRifle, isAntiTankRocket: isRpg, isRotaryAutocannon: isRotary);
                     }
                 }
                 else if (contactViews is not null)
@@ -1572,14 +1584,18 @@ void fragment() {
                 if (ageSeconds < MuzzleFlashLifetime)
                 {
                     SpawnMuzzleFlash(origin, shotDir, isMachineGun: isMg, isRifle: isRifle, elapsedOffset: ageSeconds);
-                    if (!isRifle && !isMg)
+                    if (isRotary)
+                    {
+                        SpawnFlashLight(origin, energy: 3.4f, range: 16f, lifetime: 0.18f);
+                    }
+                    else if (!isRifle && !isMg)
                     {
                         SpawnFlashLight(origin, energy: 6.0f, range: 24f, lifetime: 0.16f);
                         OnBlastImpulse?.Invoke(origin, 0.16f);
                     }
                 }
 
-                if (!isRifle && !isMg && ageSeconds < GunParticlesMaxEventAge)
+                if (!isRifle && !isMg && !isRotary && ageSeconds < GunParticlesMaxEventAge)
                 {
                     SpawnGunParticles(origin, shotDir, ageSeconds);
                 }
@@ -1591,19 +1607,28 @@ void fragment() {
 
                 if (ageSeconds < flightDuration)
                 {
-                    if (isMg)
+                    if (isRotary)
+                    {
+                        SpawnVulcanTracerBurst(origin, target, flightDuration, ageSeconds);
+                        // Queue lead + follow-up 20 mm HEI-T impact bursts across the burst envelope
+                        QueuePendingImpact(target, shotDir, ev.Result, flightDuration - ageSeconds, isMachineGun: true, isRifle: false);
+                        QueuePendingImpact(target + new Vector3(0.35f, 0.15f, -0.25f), shotDir, ev.Result, flightDuration - ageSeconds + 0.14f, isMachineGun: true, isRifle: false);
+                    }
+                    else if (isMg)
                     {
                         SpawnMachineGunTracerBurst(origin, target, flightDuration, ageSeconds);
+                        QueuePendingImpact(target, shotDir, ev.Result, flightDuration - ageSeconds, isMachineGun: true, isRifle: false);
                     }
                     else if (isRifle)
                     {
                         SpawnRifleTracerBurst(origin, target, flightDuration, isSovietRifle ? 0.095f : 0.075f, ageSeconds, isSovietRifle);
+                        QueuePendingImpact(target, shotDir, ev.Result, flightDuration - ageSeconds, isMachineGun: false, isRifle: true);
                     }
                     else
                     {
                         SpawnTracer(origin, target, flightDuration, isMachineGun: false, isRifle: false, elapsedOffset: ageSeconds);
+                        QueuePendingImpact(target, shotDir, ev.Result, flightDuration - ageSeconds, isMachineGun: false, isRifle: false);
                     }
-                    QueuePendingImpact(target, shotDir, ev.Result, flightDuration - ageSeconds, isMachineGun: isMg, isRifle: isRifle);
                 }
                 else
                 {
@@ -1612,22 +1637,31 @@ void fragment() {
                     {
                         if (ev.Result == HitResult.Deflected)
                         {
-                            TriggerRicochetFeedback(target, shotDir, hitElapsed, isMachineGun: isMg || isRifle);
+                            TriggerRicochetFeedback(target, shotDir, hitElapsed, isMachineGun: isMg || isRifle || isRotary);
                         }
                         else if (ev.Result == HitResult.Miss)
                         {
-                            TriggerGroundImpactFeedback(target, hitElapsed, isMachineGun: isMg, isRifle: isRifle);
+                            TriggerGroundImpactFeedback(target, hitElapsed, isMachineGun: isMg || isRotary, isRifle: isRifle);
                         }
                         else
                         {
-                            TriggerImpactFeedback(target, shotDir, hitElapsed, isMachineGun: isMg, isRifle: isRifle);
+                            TriggerImpactFeedback(target, shotDir, hitElapsed, isMachineGun: isMg || isRotary, isRifle: isRifle);
                         }
                     }
                 }
 
                 if (ageSeconds < 0.15f)
                 {
-                    if (isSovietRifle)
+                    if (isRotary)
+                    {
+                        PlaySound(
+                            _vulcanBurstVariants[_presentationRng.Next(VulcanBurstVariantCount)],
+                            origin,
+                            SoundPriority.Cannon,
+                            maxDistance: 420f,
+                            unitSize: 26f);
+                    }
+                    else if (isSovietRifle)
                     {
                         PlaySound(_ak74Variants[_presentationRng.Next(Ak74VariantCount)], origin, SoundPriority.MachineGunBurst);
                     }
@@ -2441,6 +2475,48 @@ void fragment() {
         mid = (front + back) * 0.5f;
     }
 
+    private void SpawnVulcanTracerBurst(Vector3 origin, Vector3 target, float flightDuration, float elapsedOffset)
+    {
+        // High-density 10-round staggered 20 mm HEI-T Vulcan ribbon (~3,000 RPM blazing stream)
+        const int burstRounds = 10;
+        const float roundSpacingSeconds = 0.032f;
+
+        Vector3 dir = target - origin;
+        float dist = dir.Length();
+        if (dist < 0.1f) return;
+        Vector3 fwd = dir / dist;
+        Vector3 upRef = MathF.Abs(fwd.Y) > 0.96f ? Vector3.Right : Vector3.Up;
+        Vector3 side = fwd.Cross(upRef).Normalized();
+        Vector3 perpUp = side.Cross(fwd).Normalized();
+        float spreadRadius = Mathf.Clamp(dist * 0.006f, 0.30f, 1.45f);
+
+        for (int r = 0; r < burstRounds; r++)
+        {
+            float startDelay = r * roundSpacingSeconds - elapsedOffset;
+            float roundElapsed = startDelay < 0f ? -startDelay : 0f;
+            float pendingDelay = startDelay > 0f ? startDelay : 0f;
+
+            Vector3 roundTarget = target;
+            if (r > 0)
+            {
+                float sx = ((float)_presentationRng.NextDouble() * 2f - 1f) * spreadRadius;
+                float sy = ((float)_presentationRng.NextDouble() * 2f - 1f) * (spreadRadius * 0.72f);
+                roundTarget = target + side * sx + perpUp * sy;
+            }
+
+            SpawnTracer(
+                origin,
+                roundTarget,
+                flightDuration,
+                isMachineGun: false,
+                isRifle: false,
+                elapsedOffset: roundElapsed,
+                delay: pendingDelay,
+                isSovietRifle: false,
+                isRotaryAutocannon: true);
+        }
+    }
+
     private void SpawnMachineGunTracerBurst(Vector3 origin, Vector3 target, float flightDuration, float elapsedOffset)
     {
         // Emit a crisp 3-round staggered tracer stream so machine-gun fire reads unmistakably
@@ -2535,7 +2611,8 @@ void fragment() {
         bool isRifle = false,
         float elapsedOffset = 0f,
         float delay = 0f,
-        bool isSovietRifle = false)
+        bool isSovietRifle = false,
+        bool isRotaryAutocannon = false)
     {
         float distance = origin.DistanceTo(target);
         if (distance < 0.1f) return;
@@ -2551,12 +2628,18 @@ void fragment() {
         tracer.TotalDuration = flightDuration;
         tracer.ElapsedTime = elapsedOffset;
         tracer.DelayRemaining = delay;
-        tracer.Thickness = isRifle ? TracerThickness * 0.35f : (isMachineGun ? TracerThickness * 0.48f : TracerThickness);
-        tracer.StreakLength = isRifle ? Mathf.Min(0.9f, distance * 0.8f) : (isMachineGun ? Mathf.Min(2.4f, distance * 0.8f) : Mathf.Min(TracerLength, distance * 0.8f));
+        tracer.Thickness = isRotaryAutocannon
+            ? TracerThickness * 0.85f
+            : (isRifle ? TracerThickness * 0.35f : (isMachineGun ? TracerThickness * 0.48f : TracerThickness));
+        tracer.StreakLength = isRotaryAutocannon
+            ? Mathf.Min(5.8f, distance * 0.8f)
+            : (isRifle ? Mathf.Min(0.9f, distance * 0.8f) : (isMachineGun ? Mathf.Min(2.4f, distance * 0.8f) : Mathf.Min(TracerLength, distance * 0.8f)));
 
-        Vector3 tint = isRifle
-            ? (isSovietRifle ? SovietRifleTracerTint : NatoRifleTracerTint)
-            : (isMachineGun ? MgTracerTint : CannonTracerTint);
+        Vector3 tint = isRotaryAutocannon
+            ? VulcanTracerTint
+            : (isRifle
+                ? (isSovietRifle ? SovietRifleTracerTint : NatoRifleTracerTint)
+                : (isMachineGun ? MgTracerTint : CannonTracerTint));
         tracer.Mesh.SetInstanceShaderParameter(TracerTintParam, tint);
 
         if (delay > 0f)
@@ -2571,8 +2654,8 @@ void fragment() {
             out Vector3 mid, out float segLen, out Vector3 front);
 
         tracer.Mesh.Position = mid;
-        tracer.Mesh.Scale = new Vector3(tracer.Thickness, tracer.Thickness, Mathf.Max(0.1f, segLen));
         tracer.Mesh.LookAt(front + tracer.Direction * 5f, Vector3.Up);
+        tracer.Mesh.Scale = new Vector3(tracer.Thickness, tracer.Thickness, Mathf.Max(0.1f, segLen));
         tracer.Mesh.Visible = true;
     }
 
@@ -3519,11 +3602,11 @@ void fragment() {
                 out Vector3 mid, out float segLen, out Vector3 front);
 
             tracer.Mesh.Position = mid;
-            tracer.Mesh.Scale = new Vector3(tracer.Thickness, tracer.Thickness, Mathf.Max(0.1f, segLen));
             if (segLen > 0.001f)
             {
                 tracer.Mesh.LookAt(front + tracer.Direction * 5f, Vector3.Up);
             }
+            tracer.Mesh.Scale = new Vector3(tracer.Thickness, tracer.Thickness, Mathf.Max(0.1f, segLen));
             tracer.Mesh.Visible = true;
         }
     }
