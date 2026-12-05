@@ -1235,7 +1235,7 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                 {
                     if (HasLineOfSightToTarget(attacker, weapon, targetUnit, world, out Vector3 hitPoint, out Vector3 muzzlePos))
                     {
-                        if (weapon.IsGuidedMissile)
+                        if (weapon.IsGuidedMissile || WeaponPresentation.IsRotaryAutocannon(weapon.PresentationId))
                         {
                             UpdateGuidedLauncherPitch(world, attacker.Id, muzzlePos, hitPoint);
                         }
@@ -1472,7 +1472,7 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                     ActiveAttackersCount++;
                     world.TryGetUnit(cs.TargetEntityId, out UnitState targetUnit);
                     TurnWeaponToward(ref cs, in profile, attacker.Moving, attacker.Position, targetUnit.Position);
-                    if (weapon.IsGuidedMissile)
+                    if (weapon.IsGuidedMissile || WeaponPresentation.IsRotaryAutocannon(weapon.PresentationId))
                     {
                         UpdateGuidedLauncherPitch(world, attacker.Id, currentMuzzlePos, currentHitPoint);
                     }
@@ -1513,7 +1513,7 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                 else
                 {
                     ReturnTurretToFront(ref cs, profile.TurretTraverseRate);
-                    if (weapon.IsGuidedMissile)
+                    if (weapon.IsGuidedMissile || WeaponPresentation.IsRotaryAutocannon(weapon.PresentationId))
                     {
                         UpdateGuidedLauncherPitch(world, attacker.Id, Vector3.Zero, null);
                     }

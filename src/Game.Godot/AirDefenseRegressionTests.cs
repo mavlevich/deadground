@@ -17,9 +17,100 @@ internal static class AirDefenseRegressionTests
         CheckStrela10VisualAndRig(scene);
         CheckChaparralVisualRigAndEnemyContact(scene);
         CheckChaparralRailMissileDepletion(scene);
+        CheckM163VadsVisualRigBarrelSpinAndTracerBurst(scene);
         CheckGuidedMissileFlareAndAirburstEffects(scene);
         CheckFlareContextPanelAndSelectionCard(scene);
         CheckStrela10EnemyContactPresentation(scene);
+    }
+
+    private static void CheckM163VadsVisualRigBarrelSpinAndTracerBurst(Node3D scene)
+    {
+        Node3D parent = new();
+        scene.AddChild(parent);
+        try
+        {
+            VehicleVisual? visual = VehicleVisualCatalog.InstantiateVisual("m163_vads", "us", initialCameraSize: 30f);
+            Require(visual is not null, "visuals.json failed to instantiate m163_vads.");
+            parent.AddChild(visual!.Root);
+            Require(visual.LodCount == 3, $"Expected 3 LODs for m163_vads, got {visual.LodCount}.");
+
+            Node3D lod0 = visual.GetOrCreateLod(0);
+            Require(lod0.FindChild("TurretYaw", recursive: true, owned: false) is Node3D, "M163 VADS LOD0 missing TurretYaw.");
+            Require(lod0.FindChild("GunPitch", recursive: true, owned: false) is Node3D, "M163 VADS LOD0 missing GunPitch.");
+            Require(lod0.FindChild("BarrelSpin", recursive: true, owned: false) is Node3D, "M163 VADS LOD0 missing BarrelSpin.");
+            Require(lod0.FindChild("Muzzle", recursive: true, owned: false) is Node3D, "M163 VADS LOD0 missing Muzzle.");
+
+            bool foundPaint = false;
+            bool foundMarkings = false;
+            bool foundMotion = false;
+            foreach (Node node in lod0.FindChildren("*", "MeshInstance3D", recursive: true, owned: false))
+            {
+                Mesh mesh = ((MeshInstance3D)node).Mesh;
+                foundMotion |= node.Name.ToString().Contains("_Motion_", StringComparison.Ordinal);
+                for (int s = 0; s < mesh.GetSurfaceCount(); s++)
+                {
+                    Material mat = mesh.SurfaceGetMaterial(s);
+                    if (mat.ResourceName.EndsWith("_Paint", StringComparison.Ordinal))
+                    {
+                        ShaderMaterial? shader = mat as ShaderMaterial;
+                        Require(shader is not null, "M163 VADS paint must use weathering shader.");
+                        float paintMetallic = shader!.GetShaderParameter("metallic_value").AsSingle();
+                        Require(Mathf.IsEqualApprox(paintMetallic, 0f, 0.001f),
+                            $"M163 VADS paint must be dielectric, got metallic_value={paintMetallic:F3}.");
+                        foundPaint = true;
+                    }
+                    else if (mat.ResourceName.EndsWith("_Markings", StringComparison.Ordinal))
+                    {
+                        Require(mat is StandardMaterial3D { AlbedoTexture: not null }, "M163 VADS markings lost texture.");
+                        foundMarkings = true;
+                    }
+                }
+            }
+            Require(foundPaint && foundMarkings && foundMotion, "M163 VADS LOD0 missing paint, markings, or running-gear motion.");
+
+            // Verify UnitView GunPitch elevation, BarrelSpin rotation, and 8-round 20 mm Vulcan tracer burst
+            UnitCatalog catalog = ColdWarContent.LoadCatalog();
+            HeightMap map = AirDefensePlaygroundScenario.CreateHeightMap();
+            UnitViewSet unitViews = new(parent, map, catalog);
+            CombatEffects fx = new(map);
+            parent.AddChild(fx);
+
+            UnitView vadsView = new("m163_vads", "us", "anti_air");
+            parent.AddChild(vadsView.Root);
+            vadsView.UpdatePosition(new Vector3(100f, 4f, 100f));
+            vadsView.SetGunPitch(0.55f);
+            Require(vadsView.GunPitchNode is not null && MathF.Abs(vadsView.GunPitchNode!.Rotation.X - 0.55f) < 0.001f,
+                "M163 VADS GunPitch node must elevate to +0.55 rad.");
+            Require(vadsView.BarrelSpinNode is not null, "M163 VADS UnitView must expose BarrelSpinNode.");
+            unitViews.Views[new EntityId(77)] = vadsView;
+
+            ushort rotaryPresId = WeaponPresentation.MakeId(WeaponPresentationKind.RotaryAutocannon, 1);
+            CombatEventObservation burst = new(
+                EventId: 7701,
+                ServerTick: 10,
+                Kind: CombatEventKind.ShotFired,
+                PresentationId: rotaryPresId,
+                Origin: new NumericsVector3(100f, 6.5f, 100f),
+                Target: new NumericsVector3(100f, 46.5f, 360f),
+                ShooterUnitId: new EntityId(77),
+                Result: HitResult.Penetrated);
+            fx.ProcessEvents([burst], unitViews);
+            vadsView.UpdateRecoil(0.05);
+            Require(MathF.Abs(vadsView.BarrelSpinAngle) > 0.5f && MathF.Abs(vadsView.BarrelSpinNode!.Rotation.Z - vadsView.BarrelSpinAngle) < 0.001f,
+                $"M163 VADS 6-barrel cluster must spin on RotaryAutocannon fire, got angle={vadsView.BarrelSpinAngle:F3}.");
+
+            int activeTracers = 0;
+            for (int i = 0; i < fx.Tracers.Length; i++)
+            {
+                if (fx.Tracers[i].Active) activeTracers++;
+            }
+            Require(activeTracers == 10, $"M163 VADS Vulcan burst must emit 10 staggered 20 mm tracers, got {activeTracers}.");
+            unitViews.Views.Remove(new EntityId(77));
+        }
+        finally
+        {
+            parent.QueueFree();
+        }
     }
 
     private static void CheckChaparralVisualRigAndEnemyContact(Node3D scene)

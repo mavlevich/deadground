@@ -386,6 +386,35 @@
       "missile_max_flight_ticks": 360,
       "missile_motor_burn_ticks": 140,
       "structural_damage": 32
+    },
+    {
+      "id": "autocannon_20mm_m168",
+      "range": 1600.0,
+      "reload_seconds": 0.90,
+      "damage": 24,
+      "ammo_capacity": 2100,
+      "muzzle_height": 2.45,
+      "presentation_id": "autocannon_20mm_m168",
+      "presentation_kind": "rotary_autocannon",
+      "penetration_near": 38.0,
+      "penetration_far": 16.0,
+      "penetration_near_range": 0.0,
+      "penetration_far_range": 1600.0,
+      "rounds_per_burst": 30,
+      "accuracy_curve": [
+        { "range": 250.0, "hit_probability": 0.92 },
+        { "range": 600.0, "hit_probability": 0.78 },
+        { "range": 1100.0, "hit_probability": 0.56 },
+        { "range": 1600.0, "hit_probability": 0.38 }
+      ],
+      "dispersion_mils": 3.0,
+      "target_movement_penalty": 0.10,
+      "moving_accuracy_multiplier": 0.50,
+      "ranging_bonus": 0.08,
+      "max_ranging_bonus": 0.24,
+      "can_target_air": true,
+      "max_air_target_altitude": 220.0,
+      "structural_damage": 18
     }
   ],
   "units": [
@@ -924,6 +953,37 @@
       "cargo_weight_kg": 13000.0,
       "can_internal_load": false,
       "can_sling_load": false
+    },
+    {
+      "id": "m163_vads",
+      "name": "M163 VADS",
+      "faction": "us",
+      "classification": "anti_air",
+      "speed_road": 18.0,
+      "speed_offroad": 9.0,
+      "reverse_speed": 3.0,
+      "water_speed": 1.6,
+      "sensor_range": 2200.0,
+      "visual_signature": 0.90,
+      "eye_height": 2.5,
+      "target_points": [0.9, 2.45],
+      "radius": 1.45,
+      "collision_radius": 2.9,
+      "height": 2.73,
+      "max_health": 60,
+      "weapon": "autocannon_20mm_m168",
+      "turret_traverse_rate": 85.0,
+      "turn_rate": 40.0,
+      "can_pivot": true,
+      "min_turn_radius": 0.0,
+      "acceleration": 2.5,
+      "deceleration": 4.6,
+      "armor_front": 32.0,
+      "armor_side": 25.0,
+      "armor_rear": 18.0,
+      "cargo_weight_kg": 12300.0,
+      "can_internal_load": false,
+      "can_sling_load": true
     }
   ],
   "buildings": [

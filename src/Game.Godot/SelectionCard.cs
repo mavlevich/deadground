@@ -917,6 +917,7 @@ internal sealed partial class SelectionCard : PanelContainer
         "rocket_122mm_9m22u" => "122mm 9M22U Rockets",
         "sam_9m37" => "9M37M IR SAM",
         "sam_mim72c" => "MIM-72C IR SAM",
+        "autocannon_20mm_m168" => "20mm M168 Vulcan",
         _ => id
     };
 

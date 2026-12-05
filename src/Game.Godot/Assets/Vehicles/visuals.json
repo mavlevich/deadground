@@ -233,6 +233,16 @@
     "track_gauge": 2.16,
     "track_wrap": 1174.736350624473
   },
+  "m163_vads": {
+    "scene": "res://Assets/Vehicles/M163Vads/m163_vads.glb",
+    "lods": [
+      "res://Assets/Vehicles/M163Vads/m163_vads_lod1.glb",
+      "res://Assets/Vehicles/M163Vads/m163_vads_lod2.glb"
+    ],
+    "scale": 1.0,
+    "track_gauge": 2.16,
+    "track_wrap": 931.3564275895867
+  },
   "contact_anti_air": {
     "scene": "res://Assets/Vehicles/Strela10/strela10_lod1.glb",
     "lods": [

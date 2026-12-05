@@ -195,4 +195,106 @@ public sealed class AirDefenseScenarioTests
         Assert.Equal(simA.World.Count, simB.World.Count);
         Assert.Equal(simA.World.GuidedMissileCount, simB.World.GuidedMissileCount);
     }
+
+    [Fact]
+    public void M163Vads_ElevatesAndDownsAirborneMi8_ShredsLightArmor_AndBouncesOffFrontalTank()
+    {
+        UnitCatalog catalog = ColdWarContent.LoadCatalog();
+        UnitDefinition vadsDef = catalog.RequireDefinition("m163_vads");
+        ushort vadsIdx = catalog.RequireDefinitionIndex("m163_vads");
+        int vadsAmmo = catalog.GetAmmoCapacity(vadsDef);
+
+        UnitDefinition mi8Def = catalog.RequireDefinition("mi8mt");
+        ushort mi8Idx = catalog.RequireDefinitionIndex("mi8mt");
+        UnitDefinition btrDef = catalog.RequireDefinition("btr70");
+        ushort btrIdx = catalog.RequireDefinitionIndex("btr70");
+        UnitDefinition t62Def = catalog.RequireDefinition("t62");
+        ushort t62Idx = catalog.RequireDefinitionIndex("t62");
+
+        Assert.Equal("us", vadsDef.Faction);
+        Assert.Equal("anti_air", vadsDef.Classification);
+        Assert.True(vadsDef.CanSlingLoad, "M163 VADS (12.3 t) must be eligible for CH-47D external sling-load.");
+
+        OpsCombatCatalog combatCatalog = new(catalog);
+        Assert.True(combatCatalog.TryGetProfile(vadsIdx, out UnitCombatProfile vadsProfile));
+        Assert.NotNull(vadsProfile.Weapon);
+        Assert.True(WeaponPresentation.IsRotaryAutocannon(vadsProfile.Weapon!.PresentationId));
+        Assert.True(vadsProfile.Weapon.CanTargetAir && !vadsProfile.Weapon.AirTargetsOnly);
+        Assert.True(vadsProfile.Weapon.GetPenetrationAt(200f) > 20f, "20 mm Vulcan must shred BTR-70/BRDM-2 armor.");
+        Assert.True(vadsProfile.Weapon.GetPenetrationAt(0f) < 60f, "20 mm Vulcan must bounce off frontal T-62 armor.");
+
+        // Live deterministic duel: M163 VADS pitches up toward hovering airborne Mi-8MT and downs it with 20 mm bursts
+        HeightMap map = AirDefensePlaygroundScenario.CreateHeightMap();
+        StaticGeometry geometry = new(map, []);
+        OpsRules rules = new(geometry, catalog, new NavigationTuning(CellSize: 4.0f));
+        WorldState world = new(map);
+
+        EntityId vadsId = world.CreateUnit(1, vadsIdx, new Vector2(400f, 400f), vadsDef.Speed, vadsDef.MaxHealth, vadsAmmo);
+        EntityId mi8Id = world.CreateUnit(2, mi8Idx, new Vector2(400f, 750f), mi8Def.Speed > 0f ? mi8Def.Speed : 18.0f, mi8Def.MaxHealth, 0);
+        world.SetFireStance(mi8Id, FireStance.HoldFire);
+
+        EntityId btrId = world.CreateUnit(2, btrIdx, new Vector2(400f, 620f), btrDef.SpeedRoad, btrDef.MaxHealth, 0);
+        world.SetFireStance(btrId, FireStance.HoldFire);
+        EntityId t62Id = world.CreateUnit(2, t62Idx, new Vector2(520f, 400f), t62Def.SpeedRoad, t62Def.MaxHealth, 0, MathF.PI * 0.5f);
+        world.SetFireStance(t62Id, FireStance.HoldFire);
+
+        using Simulation sim = new(world, rules, matchSeed: 16301UL);
+        if (world.TryGetFlightState(mi8Id, out WorldState.UnitFlightState mi8Fs))
+        {
+            world.SetFlightState(mi8Id, mi8Fs with
+            {
+                Phase = FlightPhase.Airborne,
+                DesiredBand = AltitudeBand.High,
+                Altitude = 55f
+            });
+        }
+        PlayerKnowledge p1 = new(1);
+        sim.Step();
+        sim.UpdateKnowledge(p1);
+
+        ContactId mi8Contact = default;
+        ContactId btrContact = default;
+        foreach (ContactObservation c in p1.Contacts)
+        {
+            if (c.Classification == ContactClassification.Helicopter) mi8Contact = c.Id;
+            else if (c.Classification == ContactClassification.Apc) btrContact = c.Id;
+        }
+        Assert.NotEqual(default, mi8Contact);
+        Assert.NotEqual(default, btrContact);
+
+        // Target airborne Mi-8MT first
+        Assert.True(sim.TryEnqueue(1, new AttackCommand(1u, sim.Tick, vadsId, mi8Contact)));
+        float maxPitchSeen = 0f;
+        bool mi8Downed = false;
+        for (int t = 0; t < 260; t++)
+        {
+            sim.Step();
+            if (sim.World.TryGetArtilleryState(vadsId, out WorldState.UnitArtilleryState art))
+            {
+                maxPitchSeen = MathF.Max(maxPitchSeen, art.GunPitchRad);
+            }
+            if (!sim.World.TryGetUnit(mi8Id, out _) ||
+                (sim.World.TryGetFlightState(mi8Id, out WorldState.UnitFlightState fs) && fs.Phase == FlightPhase.Crashing))
+            {
+                mi8Downed = true;
+                break;
+            }
+        }
+        Assert.True(maxPitchSeen > 0.12f, $"M163 VADS must pitch its Vulcan barrels up toward airborne Mi-8MT, maxPitch={maxPitchSeen:F3}.");
+        Assert.True(mi8Downed, "M163 VADS 20 mm Vulcan must shoot down airborne Mi-8MT within 13 seconds.");
+
+        // Next engage light-armored BTR-70 and verify Vulcan kills it cleanly
+        Assert.True(sim.TryEnqueue(1, new AttackCommand(2u, sim.Tick, vadsId, btrContact)));
+        bool btrDestroyed = false;
+        for (int t = 0; t < 220; t++)
+        {
+            sim.Step();
+            if (!sim.World.TryGetUnit(btrId, out _))
+            {
+                btrDestroyed = true;
+                break;
+            }
+        }
+        Assert.True(btrDestroyed, "M163 VADS 20 mm Vulcan must shred light-armored BTR-70.");
+    }
 }
