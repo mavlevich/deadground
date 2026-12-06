@@ -415,32 +415,32 @@
     },
     {
       "id": "autocannon_20mm_m168",
-      "range": 1600.0,
-      "reload_seconds": 0.90,
-      "damage": 24,
+      "range": 1200.0,
+      "reload_seconds": 1.05,
+      "damage": 18,
       "ammo_capacity": 2100,
       "muzzle_height": 2.45,
       "presentation_id": "autocannon_20mm_m168",
       "presentation_kind": "rotary_autocannon",
       "penetration_near": 38.0,
-      "penetration_far": 16.0,
+      "penetration_far": 18.0,
       "penetration_near_range": 0.0,
-      "penetration_far_range": 1600.0,
+      "penetration_far_range": 1200.0,
       "rounds_per_burst": 30,
       "accuracy_curve": [
-        { "range": 250.0, "hit_probability": 0.92 },
-        { "range": 600.0, "hit_probability": 0.78 },
-        { "range": 1100.0, "hit_probability": 0.56 },
-        { "range": 1600.0, "hit_probability": 0.38 }
+        { "range": 250.0, "hit_probability": 0.90 },
+        { "range": 550.0, "hit_probability": 0.72 },
+        { "range": 900.0, "hit_probability": 0.42 },
+        { "range": 1200.0, "hit_probability": 0.24 }
       ],
-      "dispersion_mils": 3.0,
-      "target_movement_penalty": 0.10,
+      "dispersion_mils": 4.2,
+      "target_movement_penalty": 0.20,
       "moving_accuracy_multiplier": 0.50,
-      "ranging_bonus": 0.08,
-      "max_ranging_bonus": 0.24,
+      "ranging_bonus": 0.05,
+      "max_ranging_bonus": 0.15,
       "can_target_air": true,
       "max_air_target_altitude": 220.0,
-      "structural_damage": 18
+      "structural_damage": 16
     }
   ],
   "units": [

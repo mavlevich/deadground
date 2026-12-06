@@ -101,6 +101,7 @@ string[] validScenarios =
     "helicopter-playground",
     "artillery-playground",
     "air-defense-playground",
+    "sead-playground",
     "urban-destruction-playground",
     "proving-ground"
 ];
@@ -135,6 +136,7 @@ StaticGeometry? scenarioGeometry = scenario switch
     "helicopter-playground" => HelicopterPlaygroundScenario.CreateStaticGeometry(),
     "artillery-playground" => ArtilleryPlaygroundScenario.CreateStaticGeometry(),
     "air-defense-playground" => AirDefensePlaygroundScenario.CreateStaticGeometry(),
+    "sead-playground" => SeadPlaygroundScenario.CreateStaticGeometry(),
     "urban-destruction-playground" => UrbanDestructionPlaygroundScenario.CreateStaticGeometry(),
     "proving-ground" => ProvingGroundScenario.CreateStaticGeometry(),
     "prototype" => null,
@@ -163,6 +165,7 @@ MatchSetup setup = scenario switch
     "helicopter-playground" => HelicopterPlaygroundScenario.CreateMatchSetup(scenarioGeometry!),
     "artillery-playground" => ArtilleryPlaygroundScenario.CreateMatchSetup(scenarioGeometry!),
     "air-defense-playground" => AirDefensePlaygroundScenario.CreateMatchSetup(scenarioGeometry!),
+    "sead-playground" => SeadPlaygroundScenario.CreateMatchSetup(scenarioGeometry!),
     "urban-destruction-playground" => UrbanDestructionPlaygroundScenario.CreateMatchSetup(scenarioGeometry!),
     "proving-ground" => ProvingGroundScenario.CreateMatchSetup(scenarioGeometry!),
     "prototype" => PrototypeScenario.CreateMatchSetup(map),
@@ -203,6 +206,7 @@ Simulation CreateSimulation(ulong seed = 0)
         "helicopter-playground" => HelicopterPlaygroundScenario.CreateSimulation(scenarioGeometry!, matchSeed: effectiveSeed),
         "artillery-playground" => ArtilleryPlaygroundScenario.CreateSimulation(scenarioGeometry!, matchSeed: effectiveSeed),
         "air-defense-playground" => AirDefensePlaygroundScenario.CreateSimulation(scenarioGeometry!, matchSeed: effectiveSeed),
+        "sead-playground" => SeadPlaygroundScenario.CreateSimulation(scenarioGeometry!, matchSeed: effectiveSeed),
         "urban-destruction-playground" => UrbanDestructionPlaygroundScenario.CreateSimulation(scenarioGeometry!, matchSeed: effectiveSeed),
         "proving-ground" => ProvingGroundScenario.CreateSimulation(scenarioGeometry!, matchSeed: effectiveSeed),
         "prototype" => PrototypeScenario.Create(map),
@@ -516,6 +520,17 @@ if (smokeTest)
         if (session.Replica.OwnUnits.Length < 30)
             throw new InvalidOperationException($"Proving-ground smoke test: expected >=30 own units, got {session.Replica.OwnUnits.Length}.");
         Console.WriteLine($"PROVING_GROUND_SMOKE_OK tick={session.Tick} own_units={session.Replica.OwnUnits.Length} contacts={session.Replica.ContactCount}");
+        return;
+    }
+
+    if (scenario == "sead-playground")
+    {
+        for (int i = 0; i < 40; i++) session.Advance(1d / Simulation.TickRate);
+        if (session.Replica.OwnUnits.Length < 9)
+            throw new InvalidOperationException($"Sead-playground smoke test: expected >=9 own units, got {session.Replica.OwnUnits.Length}.");
+        if (session.Replica.ContactCount < 6)
+            throw new InvalidOperationException($"Sead-playground smoke test: expected >=6 spotted OPFOR AA contacts, got {session.Replica.ContactCount}.");
+        Console.WriteLine($"SEAD_PLAYGROUND_SMOKE_OK tick={session.Tick} own_units={session.Replica.OwnUnits.Length} contacts={session.Replica.ContactCount}");
         return;
     }
 

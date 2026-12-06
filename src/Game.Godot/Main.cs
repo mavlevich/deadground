@@ -694,6 +694,12 @@ public partial class Main : Node3D
                 _map = scenarioGeometry.HeightMap;
                 setup = AirDefensePlaygroundScenario.CreateMatchSetup(scenarioGeometry);
             }
+            else if (_scenario == "sead-playground")
+            {
+                scenarioGeometry = SeadPlaygroundScenario.CreateStaticGeometry();
+                _map = scenarioGeometry.HeightMap;
+                setup = SeadPlaygroundScenario.CreateMatchSetup(scenarioGeometry);
+            }
             else if (_scenario == "urban-destruction-playground")
             {
                 scenarioGeometry = UrbanDestructionPlaygroundScenario.CreateStaticGeometry();
@@ -757,6 +763,7 @@ public partial class Main : Node3D
                     "helicopter-playground" => HelicopterPlaygroundScenario.CreateSimulation(scenarioGeometry!),
                     "artillery-playground" => ArtilleryPlaygroundScenario.CreateSimulation(scenarioGeometry!),
                     "air-defense-playground" => AirDefensePlaygroundScenario.CreateSimulation(scenarioGeometry!),
+                    "sead-playground" => SeadPlaygroundScenario.CreateSimulation(scenarioGeometry!),
                     "urban-destruction-playground" => UrbanDestructionPlaygroundScenario.CreateSimulation(scenarioGeometry!),
                     "proving-ground" => ProvingGroundScenario.CreateSimulation(scenarioGeometry!),
                     "tank-battle" => TankBattleScenario.CreateSimulation(scenarioGeometry!),
@@ -926,6 +933,7 @@ public partial class Main : Node3D
             "helicopter-playground" => 180,
             "artillery-playground" => 220,
             "air-defense-playground" => 440,
+            "sead-playground" => SeadPlaygroundScenario.DefaultCameraSize,
             "urban-destruction-playground" => 155,
             "proving-ground" => ProvingGroundScenario.Zones[0].CameraSize,
             "tank-battle" => 160,
@@ -950,6 +958,7 @@ public partial class Main : Node3D
             "helicopter-playground" => new Vector3(HelicopterPlaygroundScenario.ChinookAlphaPos.X + 20f, 2f, HelicopterPlaygroundScenario.ChinookAlphaPos.Y),
             "artillery-playground" => new Vector3(1024f, 4f, ArtilleryPlaygroundScenario.GradAlphaPos.Y),
             "air-defense-playground" => new Vector3(1024f, 12f, 920f),
+            "sead-playground" => new Vector3(SeadPlaygroundScenario.DefaultCameraFocus.X, SeadPlaygroundScenario.BaseHeight, SeadPlaygroundScenario.DefaultCameraFocus.Y),
             "urban-destruction-playground" => new Vector3(500f, 4f, 470f),
             "proving-ground" => new Vector3(ProvingGroundScenario.Zones[0].Focus.X, ProvingGroundScenario.BaseHeight, ProvingGroundScenario.Zones[0].Focus.Y),
             "tank-battle" => new Vector3(TankBattleScenario.Center.X - TankBattleScenario.StartOffset, 4f, TankBattleScenario.Center.Y),
@@ -959,7 +968,7 @@ public partial class Main : Node3D
         _initialSpawnFocus = initialFocus;
         _initialSpawnSize = initialCameraSize;
         _cameraRig = new CameraRig(_camera, initialFocus, initialCameraSize, _map.Width, _map.Depth);
-        if (_scenario == "ustye-ground" || _scenario == "ustye-raid" || _scenario == "tank-battle" || _scenario == "artillery-playground" || _scenario == "air-defense-playground" || _scenario == "urban-destruction-playground" || _scenario == "proving-ground")
+        if (_scenario == "ustye-ground" || _scenario == "ustye-raid" || _scenario == "tank-battle" || _scenario == "artillery-playground" || _scenario == "air-defense-playground" || _scenario == "sead-playground" || _scenario == "urban-destruction-playground" || _scenario == "proving-ground")
         {
             _cameraRig.Model.SetSizeLimits(30f, 5500f);
             _cameraRig.FarClipMargin = 3000f;
@@ -2250,6 +2259,7 @@ public partial class Main : Node3D
                     "helicopter-playground" => _terrainWindingValid && _session.Tick >= 10 && _session.Replica.OwnUnits.Length == 6,
                     "artillery-playground" => _terrainWindingValid && _session.Tick >= 10 && _session.Replica.OwnUnits.Length == 4,
                     "air-defense-playground" => _terrainWindingValid && _session.Tick >= 10 && _session.Replica.OwnUnits.Length >= 3,
+                    "sead-playground" => _terrainWindingValid && _session.Tick >= 10 && _session.Replica.OwnUnits.Length >= 9,
                     "urban-destruction-playground" => _terrainWindingValid && _session.Tick >= 10 && _session.Replica.OwnUnits.Length == 4,
                     "proving-ground" => _terrainWindingValid && _session.Tick >= 10 && _session.Replica.OwnUnits.Length >= 30,
                     _ => _terrainWindingValid && _session.Tick >= 10 && _session.Replica.OwnUnits.Length == 12 &&
@@ -2272,6 +2282,7 @@ public partial class Main : Node3D
                     "helicopter-playground" => "HELICOPTER_PLAYGROUND_SMOKE",
                     "artillery-playground" => "ARTILLERY_PLAYGROUND_SMOKE",
                     "air-defense-playground" => "AIR_DEFENSE_PLAYGROUND_SMOKE",
+                    "sead-playground" => "SEAD_PLAYGROUND_SMOKE",
                     "urban-destruction-playground" => "URBAN_DESTRUCTION_PLAYGROUND_SMOKE",
                     "proving-ground" => "PROVING_GROUND_SMOKE",
                     _ => "M0_CLIENT_SMOKE"
@@ -5723,6 +5734,7 @@ public partial class Main : Node3D
             "visibility" => VisibilityScenario.CreateSimulation(_scenarioGeometry),
             "navigation" => NavigationScenario.CreateSimulation(_scenarioGeometry),
             "urban-destruction-playground" => UrbanDestructionPlaygroundScenario.CreateSimulation(_scenarioGeometry),
+            "sead-playground" => SeadPlaygroundScenario.CreateSimulation(_scenarioGeometry),
             "proving-ground" => ProvingGroundScenario.CreateSimulation(_scenarioGeometry),
             "navigation-large" => LargeNavigationScenario.CreateSimulation(_scenarioGeometry),
             _ => PrototypeScenario.Create(_map)
@@ -6013,6 +6025,17 @@ public partial class Main : Node3D
             Simulation localSimulation = AirDefensePlaygroundScenario.CreateSimulation(scenarioGeometry);
             _session = new LocalSession(localSimulation, player: 1);
         }
+        else if (scenarioName == "sead-playground")
+        {
+            scenarioGeometry = SeadPlaygroundScenario.CreateStaticGeometry();
+            _map = scenarioGeometry.HeightMap;
+            setup = SeadPlaygroundScenario.CreateMatchSetup(scenarioGeometry);
+            _matchSetup = setup;
+            _scenarioGeometry = scenarioGeometry;
+            _catalog = ScenarioContent.LoadCatalog("sead-playground");
+            Simulation localSimulation = SeadPlaygroundScenario.CreateSimulation(scenarioGeometry);
+            _session = new LocalSession(localSimulation, player: 1);
+        }
         else if (scenarioName == "urban-destruction-playground")
         {
             scenarioGeometry = UrbanDestructionPlaygroundScenario.CreateStaticGeometry();
@@ -6069,6 +6092,7 @@ public partial class Main : Node3D
             "helicopter-playground" => new Vector3(HelicopterPlaygroundScenario.ChinookAlphaPos.X + 20f, 2f, HelicopterPlaygroundScenario.ChinookAlphaPos.Y),
             "artillery-playground" => new Vector3(1024f, 4f, ArtilleryPlaygroundScenario.GradAlphaPos.Y),
             "air-defense-playground" => new Vector3(1024f, 12f, 920f),
+            "sead-playground" => new Vector3(SeadPlaygroundScenario.DefaultCameraFocus.X, SeadPlaygroundScenario.BaseHeight, SeadPlaygroundScenario.DefaultCameraFocus.Y),
             "urban-destruction-playground" => new Vector3(500f, 4f, 470f),
             "proving-ground" => new Vector3(ProvingGroundScenario.Zones[0].Focus.X, ProvingGroundScenario.BaseHeight, ProvingGroundScenario.Zones[0].Focus.Y),
             _ => new Vector3(64, 0, 64)
@@ -6085,6 +6109,7 @@ public partial class Main : Node3D
             "helicopter-playground" => 180f,
             "artillery-playground" => 220f,
             "air-defense-playground" => 440f,
+            "sead-playground" => SeadPlaygroundScenario.DefaultCameraSize,
             "urban-destruction-playground" => 155f,
             "proving-ground" => ProvingGroundScenario.Zones[0].CameraSize,
             _ => 112f
@@ -6317,6 +6342,7 @@ public partial class Main : Node3D
             "helicopter-playground" => "HELICOPTER FLIGHT PROVING GROUND",
             "artillery-playground" => "BM-21 GRAD ROCKET ARTILLERY PROVING GROUND",
             "air-defense-playground" => "9K35 STRELA-10 AIR DEFENSE & FLARES PROVING GROUND",
+            "sead-playground" => "SEAD PLAYGROUND: WEST = PURE M163 VADS | EAST = CHAPARRAL + VADS",
             "urban-destruction-playground" => "SOVIET PANELKA 1-464 URBAN DESTRUCTION PROVING GROUND",
             "proving-ground" => "MULTI-ZONE TACTICAL PROVING GROUND (F1-F5 ZONES, P SPAWN)",
             _ => "M0 NETWORK TEST"
@@ -6396,6 +6422,11 @@ public partial class Main : Node3D
         if (scenario == "air-defense-playground")
         {
             return new Vector3(1024f, 12f, 920f);
+        }
+
+        if (scenario == "sead-playground")
+        {
+            return new Vector3(SeadPlaygroundScenario.DefaultCameraFocus.X, SeadPlaygroundScenario.BaseHeight, SeadPlaygroundScenario.DefaultCameraFocus.Y);
         }
 
         if (scenario == "urban-destruction-playground")
