@@ -40,7 +40,12 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
     private readonly List<ScaleVehicle> _scaleVehicles = [];
 
     private ShaderMaterial? _waterMaterial;
+    private SubViewport? _reflectionViewport;
+    private Camera3D? _reflectionCamera;
     private ShaderMaterial? _asphaltMaterial;
+    private ShaderMaterial? _highway4LaneMaterial;
+    private ShaderMaterial? _bridgeDeck4LaneMaterial;
+    private ShaderMaterial? _bridgeDeck2LaneMaterial;
     private ShaderMaterial? _gravelMaterial;
     private ShaderMaterial? _dirtPathMaterial;
     private ShaderMaterial? _coniferMat;
@@ -146,6 +151,9 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         _fogEnabledHandler = enabled =>
         {
             _asphaltMaterial?.SetShaderParameter("fog_enabled", enabled);
+            _highway4LaneMaterial?.SetShaderParameter("fog_enabled", enabled);
+            _bridgeDeck4LaneMaterial?.SetShaderParameter("fog_enabled", enabled);
+            _bridgeDeck2LaneMaterial?.SetShaderParameter("fog_enabled", enabled);
             _gravelMaterial?.SetShaderParameter("fog_enabled", enabled);
             _dirtPathMaterial?.SetShaderParameter("fog_enabled", enabled);
             _coniferMat?.SetShaderParameter("fog_enabled", enabled);
@@ -172,6 +180,9 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         ImageTexture? fogTex = _fogOverlay?.Texture;
 
         ApplyRoadFog(_asphaltMaterial, fogTex, mapSize, fogEnabled);
+        ApplyRoadFog(_highway4LaneMaterial, fogTex, mapSize, fogEnabled);
+        ApplyRoadFog(_bridgeDeck4LaneMaterial, fogTex, mapSize, fogEnabled);
+        ApplyRoadFog(_bridgeDeck2LaneMaterial, fogTex, mapSize, fogEnabled);
         ApplyRoadFog(_gravelMaterial, fogTex, mapSize, fogEnabled);
         ApplyRoadFog(_dirtPathMaterial, fogTex, mapSize, fogEnabled);
         ApplyRoadFog(_coniferMat, fogTex, mapSize, fogEnabled);
@@ -251,15 +262,24 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             ? parsedGravel
             : new Color("585246");
 
-        if (_asphaltMaterial is not null)
+        static void ApplyAsphaltTint(ShaderMaterial? mat, Color? asphaltColor, Color gravelCol, float wet)
         {
-            if (EnvironmentProfile.TryParseHexColor(tints.RoadsAsphaltHex, out Color asphalt))
+            if (mat is null) return;
+            if (asphaltColor.HasValue)
             {
-                _asphaltMaterial.SetShaderParameter("base_color", asphalt);
+                mat.SetShaderParameter("base_color", asphaltColor.Value);
             }
-            _asphaltMaterial.SetShaderParameter("shoulder_color", gravelColor);
-            _asphaltMaterial.SetShaderParameter("wetness", w);
+            mat.SetShaderParameter("shoulder_color", gravelCol);
+            mat.SetShaderParameter("wetness", wet);
         }
+
+        Color? parsedAsphalt = EnvironmentProfile.TryParseHexColor(tints.RoadsAsphaltHex, out Color asphaltHex)
+            ? asphaltHex
+            : null;
+        ApplyAsphaltTint(_asphaltMaterial, parsedAsphalt, gravelColor, w);
+        ApplyAsphaltTint(_highway4LaneMaterial, parsedAsphalt, gravelColor, w);
+        ApplyAsphaltTint(_bridgeDeck4LaneMaterial, parsedAsphalt, gravelColor, w);
+        ApplyAsphaltTint(_bridgeDeck2LaneMaterial, parsedAsphalt, gravelColor, w);
         if (_gravelMaterial is not null)
         {
             _gravelMaterial.SetShaderParameter("base_color", gravelColor);
@@ -307,10 +327,102 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         SetupLocalContext();
         SetupLandmarkSites();
         SetupVegetation();
+        SetupShorelineDetails();
         if (_includeScaleVehicles)
         {
             SetupScaleVehicles();
         }
+        SetProcess(_reflectionViewport is not null);
+    }
+
+    public override void _Process(double delta)
+    {
+        UpdatePlanarWaterReflection();
+    }
+
+    private void SetupPlanarWaterReflection()
+    {
+        if (_waterMaterial is null || DisplayServer.GetName() == "headless")
+        {
+            return;
+        }
+
+        _reflectionViewport = new SubViewport
+        {
+            Name = "WaterReflectionViewport",
+            Size = new Vector2I(640, 360),
+            RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
+            TransparentBg = false,
+            Msaa3D = Viewport.Msaa.Disabled,
+            ScreenSpaceAA = Viewport.ScreenSpaceAAEnum.Disabled,
+            PositionalShadowAtlasSize = 0,
+            UseOcclusionCulling = false,
+            HandleInputLocally = false
+        };
+        _reflectionCamera = new Camera3D
+        {
+            Name = "WaterReflectionCamera",
+            Current = true
+        };
+        _reflectionViewport.AddChild(_reflectionCamera);
+        _waterRoot.AddChild(_reflectionViewport);
+
+        _waterMaterial.SetShaderParameter("reflection_texture", _reflectionViewport.GetTexture());
+        _waterMaterial.SetShaderParameter("has_planar_reflection", true);
+    }
+
+    private void UpdatePlanarWaterReflection()
+    {
+        if (_reflectionViewport is null || _reflectionCamera is null || !GodotObject.IsInstanceValid(_reflectionViewport))
+        {
+            return;
+        }
+
+        Viewport? mainVp = GetViewport();
+        Camera3D? mainCam = mainVp?.GetCamera3D();
+        if (mainVp is null || mainCam is null)
+        {
+            return;
+        }
+
+        if (_reflectionViewport.World3D != mainVp.World3D)
+        {
+            _reflectionViewport.World3D = mainVp.World3D;
+        }
+
+        Vector2 vpSize = mainVp.GetVisibleRect().Size;
+        if (vpSize.X > 64f && vpSize.Y > 64f)
+        {
+            float scale = MathF.Min(0.5f, 768f / vpSize.X);
+            int targetW = Math.Clamp((int)MathF.Round(vpSize.X * scale), 160, 768);
+            int targetH = Math.Clamp((int)MathF.Round(vpSize.Y * scale), 90, 512);
+            if (_reflectionViewport.Size.X != targetW || _reflectionViewport.Size.Y != targetH)
+            {
+                _reflectionViewport.Size = new Vector2I(targetW, targetH);
+            }
+        }
+
+        // Mirror camera across the flat Ustye water plane (Y = 2.0m) with a right-handed basis (zero inverted winding)
+        Transform3D camT = mainCam.GlobalTransform;
+        Vector3 pos = camT.Origin;
+        Vector3 reflPos = new(pos.X, 2f * UstyeWaterLevel - pos.Y, pos.Z);
+
+        Vector3 fwd = -camT.Basis.Z;
+        Vector3 reflFwd = new Vector3(fwd.X, -fwd.Y, fwd.Z).Normalized();
+        Vector3 right = camT.Basis.X;
+        Vector3 reflRight = new Vector3(right.X, -right.Y, right.Z).Normalized();
+        Vector3 reflZ = -reflFwd;
+        Vector3 reflY = reflZ.Cross(reflRight).Normalized();
+        reflRight = reflY.Cross(reflZ).Normalized();
+
+        _reflectionCamera.GlobalTransform = new Transform3D(new Basis(reflRight, reflY, reflZ), reflPos);
+        _reflectionCamera.Projection = mainCam.Projection;
+        _reflectionCamera.Fov = mainCam.Fov;
+        _reflectionCamera.Size = mainCam.Size;
+        _reflectionCamera.Near = mainCam.Near;
+        _reflectionCamera.Far = MathF.Min(mainCam.Far, 2400f);
+        // Hide water layer (bit 1) from reflection pass so the water never reflects itself
+        _reflectionCamera.CullMask = mainCam.CullMask & ~(1u << 1);
     }
 
     internal bool IsRiparianChunk(int cx, int cz)
@@ -684,11 +796,12 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             _waterMaterial.SetShaderParameter("macro_tex", waterMacro);
 
         NumericsVector2[] spline = _plan.RiverSpline;
-        float halfWidth = _plan.RiverWidth * 0.52f;
+        float halfWidth = _plan.RiverWidth * 0.56f;
 
         Vector3[] riverVerts = new Vector3[spline.Length * 2];
         Vector3[] riverNorms = new Vector3[riverVerts.Length];
         Vector2[] riverUvs = new Vector2[riverVerts.Length];
+        Color[] riverColors = new Color[riverVerts.Length];
         int[] riverIndices = new int[(spline.Length - 1) * 6];
 
         float cumulativeLength = 0f;
@@ -698,9 +811,19 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             NumericsVector2 curr = spline[i];
             if (i > 0) cumulativeLength += NumericsVector2.Distance(curr, spline[i - 1]);
 
-            NumericsVector2 tangent = i < spline.Length - 1
-                ? NumericsVector2.Normalize(spline[i + 1] - curr)
-                : NumericsVector2.Normalize(curr - spline[i - 1]);
+            NumericsVector2 tangent;
+            if (i > 0 && i < spline.Length - 1)
+            {
+                tangent = NumericsVector2.Normalize(spline[i + 1] - spline[i - 1]);
+            }
+            else if (i < spline.Length - 1)
+            {
+                tangent = NumericsVector2.Normalize(spline[i + 1] - curr);
+            }
+            else
+            {
+                tangent = NumericsVector2.Normalize(curr - spline[i - 1]);
+            }
             NumericsVector2 normal = new(-tangent.Y, tangent.X);
 
             NumericsVector2 left = curr - normal * halfWidth;
@@ -714,6 +837,11 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             float v = cumulativeLength * 0.015f;
             riverUvs[i * 2] = new Vector2(0f, v);
             riverUvs[i * 2 + 1] = new Vector2(1f, v);
+
+            // Pack river current tangent direction into vertex color (rg = flow dir, b = 1 for river)
+            Color flowCol = new(tangent.X * 0.5f + 0.5f, tangent.Y * 0.5f + 0.5f, 1.0f, 1.0f);
+            riverColors[i * 2] = flowCol;
+            riverColors[i * 2 + 1] = flowCol;
         }
 
         int rOffset = 0;
@@ -738,6 +866,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         riverArrays[(int)Mesh.ArrayType.Vertex] = riverVerts;
         riverArrays[(int)Mesh.ArrayType.Normal] = riverNorms;
         riverArrays[(int)Mesh.ArrayType.TexUV] = riverUvs;
+        riverArrays[(int)Mesh.ArrayType.Color] = riverColors;
         riverArrays[(int)Mesh.ArrayType.Index] = riverIndices;
 
         ArrayMesh riverMesh = new();
@@ -748,6 +877,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             Name = "RiverWater",
             Mesh = riverMesh,
             MaterialOverride = _waterMaterial,
+            Layers = 1u << 1,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         };
         _waterRoot.AddChild(riverInstance);
@@ -756,12 +886,15 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         List<Vector3> bayVerts = [];
         List<Vector3> bayNorms = [];
         List<Vector2> bayUvs = [];
+        List<Color> bayColors = [];
         List<int> bayIndices = [];
+        Color bayFlowCol = new(0.82f, 0.82f, 0.0f, 1.0f);
 
         Vector2 bayCenter = new(4500f, 4500f);
         bayVerts.Add(new Vector3(bayCenter.X, 2.0f, bayCenter.Y));
         bayNorms.Add(Vector3.Up);
         bayUvs.Add(new Vector2(0.5f, 0.5f));
+        bayColors.Add(bayFlowCol);
 
         for (int i = 0; i < bayCoast.Length; i++)
         {
@@ -769,11 +902,13 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             bayVerts.Add(new Vector3(p.X, 2.0f, p.Y));
             bayNorms.Add(Vector3.Up);
             bayUvs.Add(new Vector2(p.X * 0.001f, p.Y * 0.001f));
+            bayColors.Add(bayFlowCol);
         }
 
         bayVerts.Add(new Vector3(5000f, 2.0f, 5000f));
         bayNorms.Add(Vector3.Up);
         bayUvs.Add(new Vector2(5.0f, 5.0f));
+        bayColors.Add(bayFlowCol);
 
         int totalBay = bayVerts.Count;
         for (int i = 1; i < totalBay - 1; i++)
@@ -791,6 +926,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         bayArrays[(int)Mesh.ArrayType.Vertex] = bayVerts.ToArray();
         bayArrays[(int)Mesh.ArrayType.Normal] = bayNorms.ToArray();
         bayArrays[(int)Mesh.ArrayType.TexUV] = bayUvs.ToArray();
+        bayArrays[(int)Mesh.ArrayType.Color] = bayColors.ToArray();
         bayArrays[(int)Mesh.ArrayType.Index] = bayIndices.ToArray();
 
         ArrayMesh bayMesh = new();
@@ -801,9 +937,12 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             Name = "BayWater",
             Mesh = bayMesh,
             MaterialOverride = _waterMaterial,
+            Layers = 1u << 1,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         };
         _waterRoot.AddChild(bayInstance);
+
+        SetupPlanarWaterReflection();
     }
 
     private void SetupRoads()
@@ -834,6 +973,29 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         _asphaltMaterial.SetShaderParameter("shoulder_color", new Color("585246"));
         _asphaltMaterial.SetShaderParameter("wetness", 0f);
 
+        // 4-lane Soviet arterial highway for the primary central avenue (renders cleanly over intersecting 2-lane side streets)
+        _highway4LaneMaterial = new ShaderMaterial { Shader = roadShader, RenderPriority = -57 };
+        BindRoadTextures(_highway4LaneMaterial, asphAlbedo, asphNormal, gravAlbedo, gravNormal, roadMacro);
+        _highway4LaneMaterial.SetShaderParameter("road_type", 3);
+        _highway4LaneMaterial.SetShaderParameter("base_color", new Color("353638"));
+        _highway4LaneMaterial.SetShaderParameter("shoulder_color", new Color("585246"));
+        _highway4LaneMaterial.SetShaderParameter("wetness", 0f);
+
+        // Bridge deck asphalt shares the exact UstyeRoad.gdshader tarmac, weathered paint, wetness, and Fog of War
+        _bridgeDeck4LaneMaterial = new ShaderMaterial { Shader = roadShader, RenderPriority = -55 };
+        BindRoadTextures(_bridgeDeck4LaneMaterial, asphAlbedo, asphNormal, gravAlbedo, gravNormal, roadMacro);
+        _bridgeDeck4LaneMaterial.SetShaderParameter("road_type", 4);
+        _bridgeDeck4LaneMaterial.SetShaderParameter("base_color", new Color("353638"));
+        _bridgeDeck4LaneMaterial.SetShaderParameter("shoulder_color", new Color("585246"));
+        _bridgeDeck4LaneMaterial.SetShaderParameter("wetness", 0f);
+
+        _bridgeDeck2LaneMaterial = new ShaderMaterial { Shader = roadShader, RenderPriority = -55 };
+        BindRoadTextures(_bridgeDeck2LaneMaterial, asphAlbedo, asphNormal, gravAlbedo, gravNormal, roadMacro);
+        _bridgeDeck2LaneMaterial.SetShaderParameter("road_type", 5);
+        _bridgeDeck2LaneMaterial.SetShaderParameter("base_color", new Color("353638"));
+        _bridgeDeck2LaneMaterial.SetShaderParameter("shoulder_color", new Color("585246"));
+        _bridgeDeck2LaneMaterial.SetShaderParameter("wetness", 0f);
+
         _gravelMaterial = new ShaderMaterial { Shader = roadShader, RenderPriority = -59 };
         BindRoadTextures(_gravelMaterial, asphAlbedo, asphNormal, gravAlbedo, gravNormal, roadMacro);
         _gravelMaterial.SetShaderParameter("road_type", 1);
@@ -854,7 +1016,8 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         {
             Material mat = road.Id switch
             {
-                "central" => _asphaltMaterial,
+                "central" => _highway4LaneMaterial,
+                "north" or "south" => _asphaltMaterial,
                 "foot" => _dirtPathMaterial,
                 _ => _gravelMaterial
             };
@@ -888,16 +1051,16 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         ("W_SouthSpine", 9.5f, [new(2274f, 2456f), new(2274f, 2648f), new(2294f, 2762f)]),
         ("W_SouthCross", 9.0f, [new(2020f, 2566f), new(2136f, 2566f), new(2274f, 2634f), new(2422f, 2634f)]),
         ("W_GarageLane", 8.5f, [new(1976f, 2804f), new(2044f, 2804f), new(2044f, 2758f), new(2392f, 2758f)]),
-        // East bank: embankment boulevard, microdistrict ring road around schoolyard park, SE depot road
-        ("E_Embankment", 9.5f, [new(2672f, 2046f), new(2692f, 2248f), new(2686f, 2450f), new(2686f, 2628f), new(2686f, 2796f)]),
-        ("E_NorthRing", 10.0f, [new(2672f, 2046f), new(2946f, 2046f), new(3064f, 2088f), new(3204f, 2088f)]),
-        ("E_MicroWest", 9.5f, [new(2802f, 2046f), new(2802f, 2288f), new(2774f, 2358f), new(2774f, 2450f)]),
+        // East bank: dry-land microdistrict boulevard anchored at CROSS-C east bridgehead (2792, 2450),
+        // ring road around schoolyard park, and connected south loop (no submerged riverbank stubs).
+        ("E_NorthRing", 10.0f, [new(2802f, 2046f), new(2946f, 2046f), new(3064f, 2088f), new(3204f, 2088f)]),
+        ("E_MicroWest", 9.5f, [new(2802f, 2046f), new(2802f, 2288f), new(2792f, 2358f), new(2792f, 2450f)]),
         ("E_SchoolLoopS", 9.0f, [new(2802f, 2288f), new(3064f, 2288f)]),
         ("E_EastRing", 9.5f, [new(3064f, 2088f), new(3064f, 2334f), new(3078f, 2454f), new(3058f, 2642f), new(3058f, 2826f)]),
-        ("E_CentralN", 9.5f, [new(2774f, 2354f), new(2938f, 2354f), new(2968f, 2334f), new(3204f, 2334f)]),
-        ("E_SouthCollector", 9.5f, [new(2756f, 2450f), new(2756f, 2638f), new(2868f, 2638f), new(2868f, 2722f), new(3058f, 2722f)]),
+        ("E_CentralN", 9.5f, [new(2792f, 2354f), new(2938f, 2354f), new(2968f, 2334f), new(3204f, 2334f)]),
+        ("E_SouthCollector", 9.5f, [new(2792f, 2450f), new(2792f, 2638f), new(2868f, 2638f), new(2868f, 2796f), new(3058f, 2826f)]),
         ("E_SouthMid", 9.0f, [new(2868f, 2550f), new(3190f, 2550f)]),
-        ("E_SouthEdge", 8.5f, [new(2750f, 2796f), new(2940f, 2796f), new(3058f, 2826f), new(3180f, 2826f)]),
+        ("E_SouthEdge", 8.5f, [new(2868f, 2722f), new(3058f, 2722f), new(3058f, 2826f), new(3180f, 2826f)]),
         ("E_GarageSpur", 8.0f, [new(3058f, 2688f), new(3185f, 2688f)])
     ];
 
@@ -959,8 +1122,9 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             }
         }
 
-        appA.Add(pStart);
-        appB.Insert(0, pEnd);
+        // Tuck road approaches 0.35m under the entrance expansion joints so there is zero hairline crack
+        appA.Add(pStart + spanDir * 0.35f);
+        appB.Insert(0, pEnd - spanDir * 0.35f);
 
         return [appA, appB];
     }
@@ -1064,23 +1228,111 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
 
     private void SetupCrossings()
     {
-        StandardMaterial3D concreteBridgeMat = new()
+        Texture2D? concreteAlb = GD.Load<Texture2D>("res://Assets/Buildings/Panelka1464/Textures/concrete_panel_albedo.png");
+        Texture2D? concreteNrm = GD.Load<Texture2D>("res://Assets/Buildings/Panelka1464/Textures/concrete_panel_normal.png");
+        Texture2D? tarAlb = GD.Load<Texture2D>("res://Assets/Buildings/Panelka1464/Textures/roof_tar_albedo.png");
+        Texture2D? tarNrm = GD.Load<Texture2D>("res://Assets/Buildings/Panelka1464/Textures/roof_tar_normal.png");
+        Texture2D? gravelAlb = GD.Load<Texture2D>("res://Assets/Terrain/gravel_albedo.png");
+        Texture2D? gravelNrm = GD.Load<Texture2D>("res://Assets/Terrain/gravel_normal.png");
+
+        StandardMaterial3D concreteMat = new()
         {
-            AlbedoColor = new Color("727578"),
-            Roughness = 0.85f
+            AlbedoColor = new Color("969891"),
+            AlbedoTexture = concreteAlb,
+            NormalEnabled = concreteNrm is not null,
+            NormalTexture = concreteNrm,
+            NormalScale = 0.72f,
+            Uv1Triplanar = true,
+            Uv1Scale = new Vector3(0.18f, 0.18f, 0.18f),
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
+            Roughness = 0.88f
         };
 
-        StandardMaterial3D steelDeckMat = new()
+        StandardMaterial3D wetConcreteMat = new()
         {
-            AlbedoColor = new Color("484d52"),
-            Roughness = 0.70f,
-            Metallic = 0.35f
+            AlbedoColor = new Color("444b41"),
+            AlbedoTexture = concreteAlb,
+            NormalEnabled = concreteNrm is not null,
+            NormalTexture = concreteNrm,
+            NormalScale = 0.62f,
+            Uv1Triplanar = true,
+            Uv1Scale = new Vector3(0.22f, 0.22f, 0.22f),
+            Roughness = 0.40f,
+            Metallic = 0.04f
         };
 
-        StandardMaterial3D railingMat = new()
+        // Weathered Soviet painted bridge steel (subtle industrial grain & wear instead of flat untextured plastic)
+        StandardMaterial3D archSteelMat = new()
         {
-            AlbedoColor = new Color("35383c"),
-            Roughness = 0.60f
+            AlbedoColor = new Color("7d949c"),
+            AlbedoTexture = concreteAlb,
+            NormalEnabled = concreteNrm is not null,
+            NormalTexture = concreteNrm,
+            NormalScale = 0.34f,
+            Uv1Triplanar = true,
+            Uv1Scale = new Vector3(0.24f, 0.24f, 0.24f),
+            Roughness = 0.52f,
+            Metallic = 0.36f
+        };
+
+        StandardMaterial3D bridgeSteelMat = new()
+        {
+            AlbedoColor = new Color("748880"),
+            AlbedoTexture = tarAlb ?? concreteAlb,
+            NormalEnabled = (tarNrm ?? concreteNrm) is not null,
+            NormalTexture = tarNrm ?? concreteNrm,
+            NormalScale = 0.42f,
+            Uv1Triplanar = true,
+            Uv1Scale = new Vector3(0.28f, 0.28f, 0.28f),
+            Roughness = 0.58f,
+            Metallic = 0.34f
+        };
+
+        StandardMaterial3D darkSteelMat = new()
+        {
+            AlbedoColor = new Color("565e62"),
+            AlbedoTexture = tarAlb ?? concreteAlb,
+            NormalEnabled = (tarNrm ?? concreteNrm) is not null,
+            NormalTexture = tarNrm ?? concreteNrm,
+            NormalScale = 0.40f,
+            Uv1Triplanar = true,
+            Uv1Scale = new Vector3(0.32f, 0.32f, 0.32f),
+            Roughness = 0.54f,
+            Metallic = 0.42f
+        };
+
+        StandardMaterial3D hazardWhiteMat = new()
+        {
+            AlbedoColor = new Color("d6d3c7"),
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
+            Roughness = 0.80f
+        };
+
+        StandardMaterial3D hazardBlackMat = new()
+        {
+            AlbedoColor = new Color("222528"),
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
+            Roughness = 0.82f
+        };
+
+        StandardMaterial3D jointSteelMat = new()
+        {
+            AlbedoColor = new Color("686e70"),
+            Roughness = 0.56f,
+            Metallic = 0.40f
+        };
+
+        StandardMaterial3D riprapMat = new()
+        {
+            AlbedoColor = new Color("6d675c"),
+            AlbedoTexture = gravelAlb,
+            NormalEnabled = gravelNrm is not null,
+            NormalTexture = gravelNrm,
+            NormalScale = 0.85f,
+            Uv1Triplanar = true,
+            Uv1Scale = new Vector3(0.26f, 0.26f, 0.26f),
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
+            Roughness = 0.92f
         };
 
         foreach (UstyePlanData.Crossing crossing in _plan.Crossings)
@@ -1099,53 +1351,342 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             Vector3 spanVec = pB - pA;
             float length = spanVec.Length();
             float deckWidth = crossing.DeckWidth;
-            float deckThickness = crossing.Id == "CROSS-C" ? 1.6f : 1.2f;
+            bool isMainHighway = crossing.Id == "CROSS-C";
+            bool isThroughTruss = crossing.Id == "CROSS-N";
+            float curbWidth = isMainHighway ? 1.30f : 0.65f;
+            float roadwayWidth = MathF.Max(3.6f, deckWidth - curbWidth * 2f);
+
+            // Slim tied-arch / truss deck profile leaves crisp daylight clearance over the water so piers & icebreakers read clearly
+            float slabThickness = isMainHighway ? 0.42f : 0.38f;
+            float girderHeight = isMainHighway ? 0.46f : 0.44f;
+            float structuralDepth = slabThickness + girderHeight;
 
             Vector3 axisX = spanVec.Normalized();
             Vector2 dir2D = new Vector2(b.X - a.X, b.Y - a.Y).Normalized();
             Vector3 axisZ = new Vector3(-dir2D.Y, 0f, dir2D.X).Normalized();
             Vector3 axisY = axisZ.Cross(axisX).Normalized();
             Basis deckBasis = new(axisX, axisY, axisZ);
+            float yaw2D = -MathF.Atan2(dir2D.Y, dir2D.X);
 
             Vector3 topCenter = (pA + pB) * 0.5f;
-            Vector3 boxCenter = topCenter - axisY * (deckThickness * 0.5f);
+            // Structural concrete slab sits cleanly below the asphalt wearing surface (keep exact "Deck" node name)
+            Vector3 slabCenter = topCenter - axisY * (slabThickness * 0.5f);
 
-            Material deckMat = crossing.Id == "CROSS-C" ? concreteBridgeMat : steelDeckMat;
             MeshInstance3D deckMesh = new()
             {
                 Name = "Deck",
-                Mesh = new BoxMesh { Size = new Vector3(length, deckThickness, deckWidth) },
-                MaterialOverride = deckMat,
-                Transform = new Transform3D(deckBasis, boxCenter)
+                Mesh = new BoxMesh { Size = new Vector3(length + 0.8f, slabThickness, deckWidth) },
+                MaterialOverride = concreteMat,
+                Transform = new Transform3D(deckBasis, slabCenter)
             };
             bridgeRoot.AddChild(deckMesh);
 
-            float railHeight = 1.1f;
-            float railThickness = 0.25f;
+            // Unified asphalt wearing surface using UstyeRoad.gdshader (100% matching approaching highway tone, paint, wetness & FoW)
+            ShaderMaterial? deckRoadMat = isMainHighway ? _bridgeDeck4LaneMaterial : _bridgeDeck2LaneMaterial;
+            ArrayMesh roadwayRibbon = BuildBridgeRoadwayMesh(pA, pB, axisX, axisY, axisZ, length, roadwayWidth, 0.028f);
+            MeshInstance3D roadwayMesh = new()
+            {
+                Name = "Roadway",
+                Mesh = roadwayRibbon,
+                MaterialOverride = deckRoadMat,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            };
+            bridgeRoot.AddChild(roadwayMesh);
+
+            // Collect static bridge architectural details into lean combined SurfaceTool meshes
+            SurfaceTool concreteSt = new();
+            concreteSt.Begin(Mesh.PrimitiveType.Triangles);
+            SurfaceTool wetConcreteSt = new();
+            wetConcreteSt.Begin(Mesh.PrimitiveType.Triangles);
+            SurfaceTool steelSt = new();
+            steelSt.Begin(Mesh.PrimitiveType.Triangles);
+            SurfaceTool archSteelSt = new();
+            archSteelSt.Begin(Mesh.PrimitiveType.Triangles);
+            SurfaceTool darkSteelSt = new();
+            darkSteelSt.Begin(Mesh.PrimitiveType.Triangles);
+            SurfaceTool jointSteelSt = new();
+            jointSteelSt.Begin(Mesh.PrimitiveType.Triangles);
+            SurfaceTool riprapSt = new();
+            riprapSt.Begin(Mesh.PrimitiveType.Triangles);
+            SurfaceTool hazardWhiteSt = new();
+            hazardWhiteSt.Begin(Mesh.PrimitiveType.Triangles);
+            SurfaceTool hazardBlackSt = new();
+            hazardBlackSt.Begin(Mesh.PrimitiveType.Triangles);
+
+            // 1. Raised concrete pedestrian curbs / wheel guards + beveled fascia cornice along both deck sides
+            float curbHeight = isMainHighway ? 0.24f : 0.26f;
             for (int side = -1; side <= 1; side += 2)
             {
-                Vector3 railCenter = boxCenter +
-                    axisY * (deckThickness * 0.5f + railHeight * 0.5f) +
-                    axisZ * (side * (deckWidth * 0.5f - railThickness * 0.5f));
+                float zCurb = side * (deckWidth * 0.5f - curbWidth * 0.5f);
+                AppendBridgeBox(concreteSt, deckBasis,
+                    topCenter + axisY * (curbHeight * 0.5f) + axisZ * zCurb,
+                    new Vector3(length + 1.0f, curbHeight, curbWidth));
 
-                MeshInstance3D rail = new()
-                {
-                    Name = $"Railing_{side}",
-                    Mesh = new BoxMesh { Size = new Vector3(length, railHeight, railThickness) },
-                    MaterialOverride = railingMat,
-                    Transform = new Transform3D(deckBasis, railCenter)
-                };
-                bridgeRoot.AddChild(rail);
+                // Side fascia overhang lip below deck edge
+                AppendBridgeBox(concreteSt, deckBasis,
+                    topCenter - axisY * (slabThickness + 0.12f) + axisZ * (side * (deckWidth * 0.5f - 0.18f)),
+                    new Vector3(length + 0.6f, 0.24f, 0.36f));
             }
 
-            // Abutment blocks anchored into the river banks at EndA and EndB
-            float yaw2D = -MathF.Atan2(dir2D.Y, dir2D.X);
+            // 2. Subtle flush brushed-steel expansion joints right at EndA and EndB (no dark raised bar)
+            for (int endSign = -1; endSign <= 1; endSign += 2)
+            {
+                AppendBridgeBox(jointSteelSt, deckBasis,
+                    topCenter + axisX * (endSign * (length * 0.5f)) + axisY * 0.032f,
+                    new Vector3(0.22f, 0.012f, roadwayWidth + 0.08f));
+            }
+
+            // 3. Longitudinal under-deck girders (concrete box girders on CROSS-C, steel I-beams on CROSS-N/S)
+            int girderCount = isMainHighway ? 5 : (deckWidth >= 7.5f ? 4 : 3);
+            float girderSpanZ = deckWidth - 1.4f;
+            for (int g = 0; g < girderCount; g++)
+            {
+                float gt = girderCount > 1 ? (float)g / (girderCount - 1) - 0.5f : 0f;
+                float zG = gt * girderSpanZ;
+                SurfaceTool targetGirderSt = isMainHighway ? concreteSt : darkSteelSt;
+                AppendBridgeBox(targetGirderSt, deckBasis,
+                    topCenter - axisY * (slabThickness + girderHeight * 0.5f) + axisZ * zG,
+                    new Vector3(length - 0.4f, girderHeight, isMainHighway ? 0.48f : 0.32f));
+                if (!isMainHighway)
+                {
+                    AppendBridgeBox(darkSteelSt, deckBasis,
+                        topCenter - axisY * (slabThickness + girderHeight - 0.05f) + axisZ * zG,
+                        new Vector3(length - 0.4f, 0.10f, 0.52f));
+                }
+            }
+
+            // 4. Open steel bridge railings, W-beam crash guardrails, and architectural superstructure
+            float postSpacing = 3.6f;
+            int postCount = Math.Max(4, (int)MathF.Round(length / postSpacing));
+            float railHeight = 1.10f;
+            // 90m tied-arch span places both monumental arch piers directly inside the deep flowing river channel
+            float archHalfSpan = isMainHighway ? MathF.Min(45f, length * 0.22f) : 0f;
+
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float zOuter = side * (deckWidth * 0.5f - 0.16f);
+                float zGuard = side * (roadwayWidth * 0.5f + 0.16f);
+
+                // Top and mid horizontal tubular steel handrails
+                AppendBridgeBox(steelSt, deckBasis,
+                    topCenter + axisY * (curbHeight + railHeight) + axisZ * zOuter,
+                    new Vector3(length + 0.2f, 0.09f, 0.10f));
+                AppendBridgeBox(steelSt, deckBasis,
+                    topCenter + axisY * (curbHeight + railHeight * 0.52f) + axisZ * zOuter,
+                    new Vector3(length + 0.2f, 0.07f, 0.08f));
+
+                // Inner W-beam vehicle crash guardrail along roadway edge
+                AppendBridgeBox(darkSteelSt, deckBasis,
+                    topCenter + axisY * (curbHeight + 0.40f) + axisZ * zGuard,
+                    new Vector3(length + 1.8f, 0.22f, 0.09f));
+
+                // Vertical railing & guardrail stanchions
+                for (int pi = 0; pi <= postCount; pi++)
+                {
+                    float xPos = -length * 0.5f + (length * pi / postCount);
+                    AppendBridgeBox(steelSt, deckBasis,
+                        topCenter + axisX * xPos + axisY * (curbHeight + railHeight * 0.5f) + axisZ * zOuter,
+                        new Vector3(0.11f, railHeight, 0.11f));
+                    if (pi % 2 == 0)
+                    {
+                        AppendBridgeBox(darkSteelSt, deckBasis,
+                            topCenter + axisX * xPos + axisY * (curbHeight + 0.25f) + axisZ * zGuard,
+                            new Vector3(0.10f, 0.50f, 0.10f));
+                    }
+                }
+
+                // Concrete entrance abutment pedestals aligned directly with railings / truss end-rakers
+                float zPedestal = isMainHighway ? zOuter : side * (deckWidth * 0.5f - 0.26f);
+                for (int endSign = -1; endSign <= 1; endSign += 2)
+                {
+                    AppendBridgeBox(concreteSt, deckBasis,
+                        topCenter + axisX * (endSign * (length * 0.5f + 0.18f)) + axisY * (curbHeight + 0.58f) + axisZ * zPedestal,
+                        new Vector3(0.82f, 1.18f, 0.68f));
+                }
+
+                // CROSS-C: Monumental Soviet tied-arch river span + galvanized approach streetlamps
+                if (isMainHighway)
+                {
+                    float archRise = 15.2f;
+                    float zArch = side * (deckWidth * 0.5f - 0.52f);
+                    const int archSegments = 16;
+
+                    for (int si = 0; si < archSegments; si++)
+                    {
+                        float u0 = (float)si / archSegments * 2f - 1f;
+                        float u1 = (float)(si + 1) / archSegments * 2f - 1f;
+                        float x0 = u0 * archHalfSpan;
+                        float x1 = u1 * archHalfSpan;
+                        float y0 = curbHeight + archRise * (1f - u0 * u0);
+                        float y1 = curbHeight + archRise * (1f - u1 * u1);
+                        Vector3 p0 = topCenter + axisX * x0 + axisY * y0 + axisZ * zArch;
+                        Vector3 p1 = topCenter + axisX * x1 + axisY * y1 + axisZ * zArch;
+                        AppendBridgeStrut(archSteelSt, p0, p1, 0.96f, 0.72f, axisZ);
+
+                        // Vertical steel hanger cables/rods with deck tie gussets
+                        if (si > 0 && si < archSegments)
+                        {
+                            Vector3 deckAnchor = topCenter + axisX * x0 + axisY * curbHeight + axisZ * zArch;
+                            AppendBridgeBox(darkSteelSt, deckBasis,
+                                (p0 + deckAnchor) * 0.5f,
+                                new Vector3(0.20f, y0 - curbHeight, 0.20f));
+                            AppendBridgeBox(archSteelSt, deckBasis,
+                                deckAnchor + axisY * 0.28f,
+                                new Vector3(0.56f, 0.56f, 0.42f));
+                        }
+                    }
+
+                    // Stepped concrete arch-springing pilasters connecting down into the main river piers
+                    for (int endSign = -1; endSign <= 1; endSign += 2)
+                    {
+                        float xSpring = endSign * archHalfSpan;
+                        AppendBridgeBox(concreteSt, deckBasis,
+                            topCenter + axisX * xSpring + axisY * (curbHeight + 0.95f) + axisZ * zArch,
+                            new Vector3(3.1f, 1.95f, 1.42f));
+                        AppendBridgeBox(concreteSt, deckBasis,
+                            topCenter + axisX * xSpring - axisY * (structuralDepth * 0.5f) + axisZ * (side * (deckWidth * 0.5f - 0.10f)),
+                            new Vector3(3.5f, structuralDepth + 0.35f, 1.15f));
+                    }
+
+                    // Overhead portal and X-bracing struts linking left and right arch ribs (clear >6.8m above 4-lane deck)
+                    if (side == 1)
+                    {
+                        for (int si = 3; si <= archSegments - 3; si++)
+                        {
+                            float u = (float)si / archSegments * 2f - 1f;
+                            float xB = u * archHalfSpan;
+                            float yB = curbHeight + archRise * (1f - u * u);
+                            if (yB < 6.8f) continue;
+
+                            AppendBridgeBox(archSteelSt, deckBasis,
+                                topCenter + axisX * xB + axisY * yB,
+                                new Vector3(0.48f, 0.44f, deckWidth - 1.04f));
+
+                            if (si < archSegments - 3)
+                            {
+                                float uNext = (float)(si + 1) / archSegments * 2f - 1f;
+                                float xNext = uNext * archHalfSpan;
+                                float yNext = curbHeight + archRise * (1f - uNext * uNext);
+                                if (yNext >= 6.8f)
+                                {
+                                    Vector3 fl = topCenter + axisX * xB + axisY * yB - axisZ * (deckWidth * 0.5f - 0.52f);
+                                    Vector3 fr = topCenter + axisX * xB + axisY * yB + axisZ * (deckWidth * 0.5f - 0.52f);
+                                    Vector3 bl = topCenter + axisX * xNext + axisY * yNext - axisZ * (deckWidth * 0.5f - 0.52f);
+                                    Vector3 br = topCenter + axisX * xNext + axisY * yNext + axisZ * (deckWidth * 0.5f - 0.52f);
+                                    AppendBridgeStrut(archSteelSt, fl, br, 0.26f, 0.26f, axisY);
+                                    AppendBridgeStrut(archSteelSt, fr, bl, 0.26f, 0.26f, axisY);
+                                }
+                            }
+                        }
+                    }
+
+                    // Sturdy Soviet galvanized streetlamp poles along the approach viaducts outside the arch
+                    float lampSpacing = 24f;
+                    for (float xLamp = -length * 0.5f + 12f; xLamp <= length * 0.5f - 12f; xLamp += lampSpacing)
+                    {
+                        if (MathF.Abs(xLamp) < archHalfSpan + 4.5f) continue;
+                        Vector3 lampBase = topCenter + axisX * xLamp + axisY * curbHeight + axisZ * (side * (deckWidth * 0.5f - 0.34f));
+                        AppendBridgeBox(concreteSt, deckBasis, lampBase + axisY * 0.30f, new Vector3(0.42f, 0.60f, 0.42f));
+                        AppendBridgeBox(steelSt, deckBasis, lampBase + axisY * 3.7f, new Vector3(0.20f, 6.9f, 0.20f));
+                        AppendBridgeBox(steelSt, deckBasis,
+                            lampBase + axisY * 7.10f - axisZ * (side * 0.95f),
+                            new Vector3(0.14f, 0.14f, 1.95f));
+                        AppendBridgeBox(darkSteelSt, deckBasis,
+                            lampBase + axisY * 6.98f - axisZ * (side * 1.80f),
+                            new Vector3(0.36f, 0.16f, 0.66f));
+                    }
+                }
+                else
+                {
+                    // CROSS-N: 5.0m steel Warren through-truss with overhead portals & top wind bracing
+                    // CROSS-S: 2.45m open steel Warren pony-truss
+                    float trussHeight = isThroughTruss ? 5.0f : 2.45f;
+                    // Seat sloped end-rakers directly into the concrete entrance pedestals at +/- length * 0.5
+                    float trussSpan = length;
+                    float zTruss = side * (deckWidth * 0.5f - 0.26f);
+                    float bayLen = isThroughTruss ? 9.5f : 8.2f;
+                    int bays = Math.Max(4, (int)MathF.Round(trussSpan / bayLen));
+                    float actualBay = trussSpan / bays;
+
+                    // Heavy top steel chord spanning cleanly between the sloped end-raker portals
+                    float topChordLen = MathF.Max(actualBay, trussSpan - actualBay * 2f);
+                    AppendBridgeBox(steelSt, deckBasis,
+                        topCenter + axisY * (curbHeight + trussHeight) + axisZ * zTruss,
+                        new Vector3(topChordLen + 0.28f, 0.30f, 0.32f));
+
+                    // Lower chord seated flush on the concrete curb
+                    AppendBridgeBox(steelSt, deckBasis,
+                        topCenter + axisY * (curbHeight + 0.12f) + axisZ * zTruss,
+                        new Vector3(trussSpan + 0.12f, 0.22f, 0.28f));
+
+                    // Sloped end-raker posts at both entrances + interior vertical posts & Warren diagonals
+                    for (int bi = 0; bi <= bays; bi++)
+                    {
+                        float x0 = -trussSpan * 0.5f + bi * actualBay;
+                        if (bi > 0 && bi < bays)
+                        {
+                            AppendBridgeBox(steelSt, deckBasis,
+                                topCenter + axisX * x0 + axisY * (curbHeight + trussHeight * 0.5f) + axisZ * zTruss,
+                                new Vector3(0.22f, trussHeight, 0.24f));
+                        }
+                        if (bi < bays)
+                        {
+                            Vector3 bottomLeft = topCenter + axisX * x0 + axisY * (curbHeight + 0.12f) + axisZ * zTruss;
+                            Vector3 bottomRight = topCenter + axisX * (x0 + actualBay) + axisY * (curbHeight + 0.12f) + axisZ * zTruss;
+                            Vector3 topLeft = topCenter + axisX * x0 + axisY * (curbHeight + trussHeight) + axisZ * zTruss;
+                            Vector3 topRight = topCenter + axisX * (x0 + actualBay) + axisY * (curbHeight + trussHeight) + axisZ * zTruss;
+                            if (bi == 0)
+                            {
+                                AppendBridgeStrut(steelSt, bottomLeft, topRight, 0.30f, 0.30f, axisZ);
+                            }
+                            else if (bi == bays - 1)
+                            {
+                                AppendBridgeStrut(steelSt, topLeft, bottomRight, 0.30f, 0.30f, axisZ);
+                            }
+                            else
+                            {
+                                bool ascending = (bi % 2) == 1;
+                                Vector3 dStart = ascending ? bottomLeft : topLeft;
+                                Vector3 dEnd = ascending ? topRight : bottomRight;
+                                AppendBridgeStrut(steelSt, dStart, dEnd, 0.22f, 0.24f, axisZ);
+                            }
+                        }
+                    }
+
+                    // Overhead portal cross-beams & diagonal top wind bracing on CROSS-N (5.0m clear height for tall Soviet vehicles)
+                    if (isThroughTruss && side == 1)
+                    {
+                        float yTop = curbHeight + trussHeight;
+                        float zSpan = deckWidth - 0.52f;
+                        for (int bi = 1; bi <= bays - 1; bi++)
+                        {
+                            float xB = -trussSpan * 0.5f + bi * actualBay;
+                            AppendBridgeBox(steelSt, deckBasis,
+                                topCenter + axisX * xB + axisY * yTop,
+                                new Vector3(0.28f, 0.28f, zSpan));
+
+                            if (bi < bays - 1)
+                            {
+                                float xNext = -trussSpan * 0.5f + (bi + 1) * actualBay;
+                                Vector3 fl = topCenter + axisX * xB + axisY * yTop - axisZ * (zSpan * 0.5f);
+                                Vector3 fr = topCenter + axisX * xB + axisY * yTop + axisZ * (zSpan * 0.5f);
+                                Vector3 bl = topCenter + axisX * xNext + axisY * yTop - axisZ * (zSpan * 0.5f);
+                                Vector3 br = topCenter + axisX * xNext + axisY * yTop + axisZ * (zSpan * 0.5f);
+                                AppendBridgeStrut(steelSt, fl, br, 0.16f, 0.16f, axisY);
+                                AppendBridgeStrut(steelSt, fr, bl, 0.16f, 0.16f, axisY);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. Bank abutments (keep exact "Abutment_A" & "Abutment_B" node names) + flared wing walls & riprap stone protection
             MeshInstance3D abutmentA = new()
             {
                 Name = "Abutment_A",
-                Mesh = new BoxMesh { Size = new Vector3(8f, 5f, deckWidth * 1.15f) },
-                MaterialOverride = concreteBridgeMat,
-                Position = new Vector3(a.X, hA - 2.5f, a.Y),
+                Mesh = new BoxMesh { Size = new Vector3(7.2f, 5.0f, deckWidth * 1.16f) },
+                MaterialOverride = concreteMat,
+                Position = new Vector3(a.X, hA - 2.58f, a.Y),
                 Rotation = new Vector3(0f, yaw2D, 0f)
             };
             bridgeRoot.AddChild(abutmentA);
@@ -1153,34 +1694,359 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             MeshInstance3D abutmentB = new()
             {
                 Name = "Abutment_B",
-                Mesh = new BoxMesh { Size = new Vector3(8f, 5f, deckWidth * 1.15f) },
-                MaterialOverride = concreteBridgeMat,
-                Position = new Vector3(b.X, hB - 2.5f, b.Y),
+                Mesh = new BoxMesh { Size = new Vector3(7.2f, 5.0f, deckWidth * 1.16f) },
+                MaterialOverride = concreteMat,
+                Position = new Vector3(b.X, hB - 2.58f, b.Y),
                 Rotation = new Vector3(0f, yaw2D, 0f)
             };
             bridgeRoot.AddChild(abutmentB);
 
-            int numPiers = length > 200f ? 4 : 2;
-            for (int p = 1; p <= numPiers; p++)
+            for (int endSign = -1; endSign <= 1; endSign += 2)
             {
-                float t = (float)p / (numPiers + 1);
-                NumericsVector2 pierPos = NumericsVector2.Lerp(a, b, t);
-                float deckBottomY = Mathf.Lerp(hA, hB, t) - deckThickness;
-                float bedY = _plan.SampleTerrainElevation(pierPos.X, pierPos.Y);
-                float pierHeight = MathF.Max(1.0f, deckBottomY - bedY);
-                float pierCenterY = bedY + pierHeight * 0.5f;
-
-                MeshInstance3D pier = new()
+                Vector3 endPos = endSign < 0 ? pA : pB;
+                Vector3 outward = axisX * endSign;
+                float flareLen = isMainHighway ? 7.2f : 9.5f;
+                for (int side = -1; side <= 1; side += 2)
                 {
-                    Name = $"Pier_{p}",
-                    Mesh = new BoxMesh { Size = new Vector3(4f, pierHeight, deckWidth * 0.85f) },
-                    MaterialOverride = concreteBridgeMat,
-                    Position = new Vector3(pierPos.X, pierCenterY, pierPos.Y),
-                    Rotation = new Vector3(0f, yaw2D, 0f)
+                    // Flared concrete wing walls retaining the approach embankment
+                    Vector3 wingPos = endPos + outward * 3.6f - axisY * 1.45f + axisZ * (side * (deckWidth * 0.56f + 0.72f));
+                    AppendBridgeBox(concreteSt, deckBasis, wingPos, new Vector3(6.4f, 2.6f, 0.72f));
+
+                    // Sloped stone riprap bank protection tucked around each abutment
+                    Vector3 ripPos = endPos - outward * 2.2f - axisY * 2.25f + axisZ * (side * (deckWidth * 0.62f));
+                    AppendBridgeBox(riprapSt, deckBasis, ripPos, new Vector3(8.5f, 2.2f, 3.8f));
+
+                    // Flared W-beam approach crash guardrail guiding highway traffic cleanly into the bridge mouth
+                    float zStart = side * (roadwayWidth * 0.5f + 0.22f);
+                    float zEnd = side * (roadwayWidth * 0.5f + 1.35f);
+                    Vector3 railStart = endPos + outward * 0.6f + axisY * 0.54f + axisZ * zStart;
+                    Vector3 railEnd = endPos + outward * (0.6f + flareLen) + axisY * 0.42f + axisZ * zEnd;
+                    AppendBridgeStrut(darkSteelSt, railStart, railEnd, 0.24f, 0.10f, axisY);
+
+                    int flarePosts = isMainHighway ? 3 : 4;
+                    for (int fp = 1; fp <= flarePosts; fp++)
+                    {
+                        float ft = (float)fp / flarePosts;
+                        Vector3 postTop = railStart.Lerp(railEnd, ft);
+                        float py = _plan.SampleTerrainElevation(postTop.X, postTop.Z);
+                        float ph = MathF.Max(0.45f, postTop.Y - py + 0.15f);
+                        AppendBridgeBox(darkSteelSt, deckBasis,
+                            new Vector3(postTop.X, py + ph * 0.5f - 0.10f, postTop.Z),
+                            new Vector3(0.11f, ph, 0.11f));
+                    }
+
+                    // Iconic Soviet black-and-white highway clearance marker bollards (signalnye stolbiki)
+                    for (int bm = 0; bm < 2; bm++)
+                    {
+                        float distOut = 2.0f + bm * (flareLen * 0.52f);
+                        float zBollard = side * (roadwayWidth * 0.5f + 0.55f + bm * 0.55f);
+                        Vector3 bWorld = endPos + outward * distOut + axisZ * zBollard;
+                        float by = _plan.SampleTerrainElevation(bWorld.X, bWorld.Z);
+                        AppendBridgeBox(hazardWhiteSt, deckBasis, new Vector3(bWorld.X, by + 0.42f, bWorld.Z), new Vector3(0.16f, 0.84f, 0.16f));
+                        AppendBridgeBox(hazardBlackSt, deckBasis, new Vector3(bWorld.X, by + 0.68f, bWorld.Z), new Vector3(0.17f, 0.20f, 0.17f));
+                    }
+                }
+            }
+
+            // 6. River channel piers with concrete crosshead caps, prominent triangular icebreakers (ledorezy),
+            // and dark wet waterline collars. CROSS-C anchors its arch thrust on two monumental channel piers at +/-archHalfSpan.
+            List<(float T, bool IsMainArchPier)> pierStations = [];
+            if (isMainHighway)
+            {
+                float tArch = archHalfSpan / length;
+                pierStations.Add((0.5f - tArch, true));
+                pierStations.Add((0.5f + tArch, true));
+                pierStations.Add((0.20f, false));
+                pierStations.Add((0.80f, false));
+            }
+            else
+            {
+                int candidatePiers = length > 190f ? 4 : (length > 120f ? 3 : 2);
+                for (int p = 1; p <= candidatePiers; p++)
+                {
+                    pierStations.Add(((float)p / (candidatePiers + 1), false));
+                }
+            }
+
+            int placedPiers = 0;
+            foreach ((float t, bool isMainArchPier) in pierStations)
+            {
+                NumericsVector2 pierPos2D = NumericsVector2.Lerp(a, b, t);
+                float deckTopY = Mathf.Lerp(hA, hB, t);
+                float deckBottomY = deckTopY - structuralDepth;
+                float bedY = _plan.SampleTerrainElevation(pierPos2D.X, pierPos2D.Y);
+                float clearance = deckBottomY - bedY;
+                if (!isMainArchPier && clearance < 0.70f)
+                {
+                    continue;
+                }
+
+                placedPiers++;
+                float pierBaseY = MathF.Min(bedY - 1.5f, 0.5f);
+                float pierCapHeight = isMainArchPier ? 0.52f : 0.46f;
+                float pierCapBottomY = deckBottomY - pierCapHeight;
+                float pierShaftHeight = MathF.Max(0.8f, pierCapBottomY - pierBaseY);
+                float pierWidthZ = deckWidth * (isMainArchPier ? 0.92f : 0.84f);
+                float pierThickX = isMainArchPier ? 3.4f : (isMainHighway ? 2.4f : 2.0f);
+                float iceNoseLen = isMainArchPier ? 4.35f : 2.85f;
+
+                Basis pierBasis = Basis.FromEuler(new Vector3(0f, yaw2D, 0f));
+                Vector3 pierAxisX = pierBasis.X;
+                Vector3 pierAxisZ = pierBasis.Z;
+
+                // Main concrete pier shaft
+                AppendBridgeBox(concreteSt, pierBasis,
+                    new Vector3(pierPos2D.X, pierBaseY + pierShaftHeight * 0.5f, pierPos2D.Y),
+                    new Vector3(pierThickX, pierShaftHeight, pierWidthZ));
+
+                // Overhanging concrete pier cap (crosshead) directly supporting the under-deck girders
+                AppendBridgeBox(concreteSt, pierBasis,
+                    new Vector3(pierPos2D.X, pierCapBottomY + pierCapHeight * 0.5f, pierPos2D.Y),
+                    new Vector3(pierThickX + 0.9f, pierCapHeight, deckWidth * (isMainArchPier ? 1.02f : 0.94f)));
+
+                // Subtle flush steel expansion joint on asphalt directly above each main pier
+                AppendBridgeBox(jointSteelSt, deckBasis,
+                    topCenter + axisX * ((t - 0.5f) * length) + axisY * 0.032f,
+                    new Vector3(0.18f, 0.010f, roadwayWidth));
+
+                // Prominent upstream & downstream triangular concrete icebreakers jutting clearly past the deck edges
+                float iceTopY = MathF.Min(pierCapBottomY + 0.10f, deckBottomY - 0.14f);
+                if (iceTopY > pierBaseY + 0.6f)
+                {
+                    float iceH = iceTopY - pierBaseY;
+                    for (int noseSign = -1; noseSign <= 1; noseSign += 2)
+                    {
+                        Vector3 baseCenter = new(pierPos2D.X, pierBaseY, pierPos2D.Y);
+                        AppendPierIcebreaker(concreteSt, baseCenter, pierAxisX, pierAxisZ * noseSign,
+                            pierThickX * 0.52f, pierWidthZ * 0.5f, iceNoseLen, iceH);
+                    }
+                }
+
+                // Dark wet algae/splash collar wrapping both the pier shaft and icebreaker base around water level Y = 2.0m
+                if (bedY < 2.25f && pierCapBottomY > 1.7f)
+                {
+                    float wetBot = MathF.Max(pierBaseY, 1.35f);
+                    float wetTop = MathF.Min(pierCapBottomY, 2.52f);
+                    float wetH = wetTop - wetBot;
+                    if (wetH > 0.15f)
+                    {
+                        AppendBridgeBox(wetConcreteSt, pierBasis,
+                            new Vector3(pierPos2D.X, wetBot + wetH * 0.5f, pierPos2D.Y),
+                            new Vector3(pierThickX + 0.08f, wetH, pierWidthZ + 0.08f));
+                        for (int noseSign = -1; noseSign <= 1; noseSign += 2)
+                        {
+                            Vector3 wetBase = new(pierPos2D.X, wetBot, pierPos2D.Y);
+                            AppendPierIcebreaker(wetConcreteSt, wetBase, pierAxisX, pierAxisZ * noseSign,
+                                pierThickX * 0.54f, pierWidthZ * 0.5f, iceNoseLen + 0.06f, wetH);
+                        }
+                    }
+                }
+
+                // Keep a lightweight named pier marker node for diagnostics / future per-span destruction hooks
+                Node3D pierMarker = new()
+                {
+                    Name = $"Pier_{placedPiers}",
+                    Position = new Vector3(pierPos2D.X, pierBaseY + pierShaftHeight * 0.5f, pierPos2D.Y)
                 };
-                bridgeRoot.AddChild(pier);
+                bridgeRoot.AddChild(pierMarker);
+            }
+
+            AddCombinedBridgeMesh(bridgeRoot, "ConcreteDetails", concreteSt, concreteMat, castShadows: true);
+            AddCombinedBridgeMesh(bridgeRoot, "WetPierCollars", wetConcreteSt, wetConcreteMat, castShadows: false);
+            AddCombinedBridgeMesh(bridgeRoot, "SteelSuperstructure", steelSt, bridgeSteelMat, castShadows: true);
+            AddCombinedBridgeMesh(bridgeRoot, "SteelArchRibs", archSteelSt, archSteelMat, castShadows: true);
+            AddCombinedBridgeMesh(bridgeRoot, "SteelGirders", darkSteelSt, darkSteelMat, castShadows: true);
+            AddCombinedBridgeMesh(bridgeRoot, "ExpansionJoints", jointSteelSt, jointSteelMat, castShadows: false);
+            AddCombinedBridgeMesh(bridgeRoot, "BankRiprap", riprapSt, riprapMat, castShadows: false);
+            AddCombinedBridgeMesh(bridgeRoot, "HazardMarkersWhite", hazardWhiteSt, hazardWhiteMat, castShadows: false);
+            AddCombinedBridgeMesh(bridgeRoot, "HazardMarkersBlack", hazardBlackSt, hazardBlackMat, castShadows: false);
+        }
+    }
+
+    private static ArrayMesh BuildBridgeRoadwayMesh(
+        Vector3 pA,
+        Vector3 pB,
+        Vector3 axisX,
+        Vector3 axisY,
+        Vector3 axisZ,
+        float length,
+        float roadwayWidth,
+        float yOffset)
+    {
+        float halfW = roadwayWidth * 0.5f;
+        int segments = Math.Max(8, (int)MathF.Ceiling(length / 6.0f));
+        Vector2 rightXZ = new Vector2(axisZ.X, axisZ.Z).Normalized();
+
+        List<Vector3> verts = new((segments + 1) * 2);
+        List<Vector3> norms = new((segments + 1) * 2);
+        List<Vector2> uvs = new((segments + 1) * 2);
+        List<Vector2> uv2s = new((segments + 1) * 2);
+        List<int> indices = new(segments * 6);
+
+        // Extend 0.30m past EndA/EndB to meet the approaching road directly under the expansion joint
+        Vector3 startPos = pA - axisX * 0.30f + axisY * yOffset;
+        Vector3 endPos = pB + axisX * 0.30f + axisY * yOffset;
+        float totalLen = length + 0.60f;
+
+        for (int i = 0; i <= segments; i++)
+        {
+            float frac = (float)i / segments;
+            Vector3 c = startPos.Lerp(endPos, frac);
+            float dist = frac * totalLen;
+
+            int baseIdx = verts.Count;
+            verts.Add(c - axisZ * halfW);
+            verts.Add(c + axisZ * halfW);
+            norms.Add(axisY);
+            norms.Add(axisY);
+            uvs.Add(new Vector2(0f, dist));
+            uvs.Add(new Vector2(1f, dist));
+            uv2s.Add(rightXZ);
+            uv2s.Add(rightXZ);
+
+            if (i > 0)
+            {
+                int a = baseIdx - 2;
+                int b = baseIdx - 1;
+                int cl = baseIdx;
+                int dr = baseIdx + 1;
+
+                indices.Add(a);
+                indices.Add(cl);
+                indices.Add(b);
+
+                indices.Add(b);
+                indices.Add(cl);
+                indices.Add(dr);
             }
         }
+
+        using Godot.Collections.Array arrays = new();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = verts.ToArray();
+        arrays[(int)Mesh.ArrayType.Normal] = norms.ToArray();
+        arrays[(int)Mesh.ArrayType.TexUV] = uvs.ToArray();
+        arrays[(int)Mesh.ArrayType.TexUV2] = uv2s.ToArray();
+        arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
+
+        ArrayMesh mesh = new();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        return mesh;
+    }
+
+    private static void AddCombinedBridgeMesh(Node3D parent, string name, SurfaceTool st, Material material, bool castShadows)
+    {
+        // Vertices carry explicit flat per-face normals so steel beams, arches, and concrete edges stay crisp (no smooth pillowing)
+        ArrayMesh? mesh = st.Commit();
+        if (mesh is null || mesh.GetSurfaceCount() == 0) return;
+        MeshInstance3D inst = new()
+        {
+            Name = name,
+            Mesh = mesh,
+            MaterialOverride = material,
+            CastShadow = castShadows
+                ? GeometryInstance3D.ShadowCastingSetting.On
+                : GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        parent.AddChild(inst);
+    }
+
+    private static void AppendBridgeBox(SurfaceTool st, Basis basis, Vector3 center, Vector3 size)
+    {
+        Vector3 hx = basis.X * (size.X * 0.5f);
+        Vector3 hy = basis.Y * (size.Y * 0.5f);
+        Vector3 hz = basis.Z * (size.Z * 0.5f);
+
+        Vector3 p000 = center - hx - hy - hz;
+        Vector3 p100 = center + hx - hy - hz;
+        Vector3 p110 = center + hx + hy - hz;
+        Vector3 p010 = center - hx + hy - hz;
+        Vector3 p001 = center - hx - hy + hz;
+        Vector3 p101 = center + hx - hy + hz;
+        Vector3 p111 = center + hx + hy + hz;
+        Vector3 p011 = center - hx + hy + hz;
+
+        AppendQuad(st, p010, p110, p111, p011); // +Y top
+        AppendQuad(st, p001, p101, p100, p000); // -Y bottom
+        AppendQuad(st, p100, p101, p111, p110); // +X
+        AppendQuad(st, p001, p000, p010, p011); // -X
+        AppendQuad(st, p001, p011, p111, p101); // +Z
+        AppendQuad(st, p100, p110, p010, p000); // -Z
+    }
+
+    private static void AppendBridgeStrut(SurfaceTool st, Vector3 start, Vector3 end, float width, float depth, Vector3 sideAxis)
+    {
+        Vector3 delta = end - start;
+        float len = delta.Length();
+        if (len < 0.05f) return;
+        Vector3 axisX = delta / len;
+        Vector3 axisZ = sideAxis.Normalized();
+        Vector3 axisY = axisZ.Cross(axisX).Normalized();
+        axisZ = axisX.Cross(axisY).Normalized();
+        Basis strutBasis = new(axisX, axisY, axisZ);
+        AppendBridgeBox(st, strutBasis, (start + end) * 0.5f, new Vector3(len, width, depth));
+    }
+
+    private static void AppendPierIcebreaker(
+        SurfaceTool st,
+        Vector3 baseCenter,
+        Vector3 axisX,
+        Vector3 noseDir,
+        float halfWidthX,
+        float startOffsetZ,
+        float noseLength,
+        float height)
+    {
+        Vector3 up = Vector3.Up * height;
+        Vector3 bl = baseCenter - axisX * halfWidthX + noseDir * startOffsetZ;
+        Vector3 br = baseCenter + axisX * halfWidthX + noseDir * startOffsetZ;
+        Vector3 bTip = baseCenter + noseDir * (startOffsetZ + noseLength);
+
+        Vector3 tl = bl + up;
+        Vector3 tr = br + up;
+        // Sloped prow cap deflects ice floes smoothly
+        Vector3 tTip = baseCenter + noseDir * (startOffsetZ + noseLength * 0.42f) + up * 0.88f;
+
+        AppendQuad(st, bl, bTip, tTip, tl);
+        AppendQuad(st, bTip, br, tr, tTip);
+        // Sloped triangular top cap with explicit outward flat normal
+        Vector3 capNormal = (tTip - tl).Cross(tr - tl);
+        if (capNormal.LengthSquared() > 1e-8f)
+        {
+            capNormal = capNormal.Normalized();
+            if (capNormal.Y < 0f) capNormal = -capNormal;
+        }
+        else
+        {
+            capNormal = Vector3.Up;
+        }
+        st.SetSmoothGroup(uint.MaxValue);
+        st.SetNormal(capNormal);
+        st.AddVertex(tl);
+        st.SetNormal(capNormal);
+        st.AddVertex(tTip);
+        st.SetNormal(capNormal);
+        st.AddVertex(tr);
+    }
+
+    private static void AppendQuad(SurfaceTool st, Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+    {
+        // Godot clockwise front-face winding: (c - a) x (b - a) points outward
+        Vector3 n = (c - a).Cross(b - a);
+        n = n.LengthSquared() > 1e-8f ? n.Normalized() : Vector3.Up;
+        st.SetSmoothGroup(uint.MaxValue);
+        st.SetNormal(n);
+        st.AddVertex(a);
+        st.SetNormal(n);
+        st.AddVertex(b);
+        st.SetNormal(n);
+        st.AddVertex(c);
+        st.SetNormal(n);
+        st.AddVertex(a);
+        st.SetNormal(n);
+        st.AddVertex(c);
+        st.SetNormal(n);
+        st.AddVertex(d);
     }
 
     private void SetupStructures()
@@ -2125,6 +2991,410 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             _plan.SampleTerrainElevation,
             understoryChunkData);
         SyncRoadFogParameters();
+    }
+
+    private void SetupShorelineDetails()
+    {
+        if (_contextRoot is null) return;
+
+        Random rng = new(7731);
+        List<Transform3D> reedTransforms = [];
+        List<Color> reedColors = [];
+        List<Transform3D> stoneTransforms = [];
+        List<Color> stoneColors = [];
+        List<Transform3D> bushTransforms = [];
+        List<Transform3D> riversideTreeTransforms = [];
+
+        NumericsVector2[] spline = _plan.RiverSpline;
+        for (int i = 0; i < spline.Length - 1; i++)
+        {
+            NumericsVector2 a = spline[i];
+            NumericsVector2 b = spline[i + 1];
+            float segLen = NumericsVector2.Distance(a, b);
+            int steps = Math.Max(1, (int)(segLen / 8.0f));
+            NumericsVector2 tangent = NumericsVector2.Normalize(b - a);
+            NumericsVector2 bankNormal = new(-tangent.Y, tangent.X);
+
+            for (int s = 0; s < steps; s++)
+            {
+                float frac = (s + (float)rng.NextDouble() * 0.70f) / steps;
+                NumericsVector2 center = NumericsVector2.Lerp(a, b, frac);
+
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    // Probe outward from channel edge to locate natural water-edge bank elevation (Y ~ 2.0..3.1m)
+                    float baseOffset = _plan.RiverWidth * 0.34f;
+                    float foundDist = -1f;
+                    for (float d = baseOffset; d <= baseOffset + 42f; d += 2.2f)
+                    {
+                        NumericsVector2 probe = center + bankNormal * (side * d);
+                        if (probe.X < 25f || probe.X > 4975f || probe.Y < 25f || probe.Y > 4975f) break;
+                        float h = _plan.SampleTerrainElevation(probe.X, probe.Y);
+                        if (h >= 2.02f && h <= 3.10f)
+                        {
+                            foundDist = d;
+                            break;
+                        }
+                    }
+
+                    if (foundDist < 0f) continue;
+                    NumericsVector2 bankPos = center + bankNormal * (side * (foundDist + ((float)rng.NextDouble() - 0.35f) * 2.6f));
+                    if (IsNearCrossingOrRoad(bankPos, crossingPad: 10f)) continue;
+
+                    // Broken organic marsh reed coves (varied width & height, open gaps between beds so no linear hedge look)
+                    float patchNoise = SmoothNoise2D(bankPos.X * 0.85f + 19f, bankPos.Y * 0.85f - 27f, 0.016f);
+                    if (patchNoise > 0.42f)
+                    {
+                        int clusterCount = rng.Next(8, 16);
+                        float bedWidth = 3.5f + (patchNoise - 0.42f) * 9.0f;
+                        for (int c = 0; c < clusterCount; c++)
+                        {
+                            float alongOff = ((float)rng.NextDouble() - 0.5f) * 11.5f;
+                            float acrossOff = ((float)rng.NextDouble() - 0.38f) * bedWidth;
+                            float jx = bankPos.X + tangent.X * alongOff + bankNormal.X * (side * acrossOff);
+                            float jz = bankPos.Y + tangent.Y * alongOff + bankNormal.Y * (side * acrossOff);
+                            float jy = _plan.SampleTerrainElevation(jx, jz);
+                            if (jy < 1.82f || jy > 2.95f) continue;
+
+                            float scaleXZ = 0.72f + (float)rng.NextDouble() * 1.10f;
+                            float scaleY = 0.42f + (float)rng.NextDouble() * 0.88f;
+                            float yaw = (float)(rng.NextDouble() * Math.PI * 2.0);
+                            float tiltX = ((float)rng.NextDouble() - 0.5f) * 0.22f;
+                            float tiltZ = ((float)rng.NextDouble() - 0.5f) * 0.22f;
+                            Basis basis = Basis.FromEuler(new Vector3(tiltX, yaw, tiltZ)).Scaled(new Vector3(scaleXZ, scaleY, scaleXZ));
+                            reedTransforms.Add(new Transform3D(basis, new Vector3(jx, jy - 0.10f, jz)));
+
+                            float dryMix = (float)rng.NextDouble();
+                            reedColors.Add(new Color(
+                                Mathf.Lerp(0.13f, 0.24f, dryMix),
+                                Mathf.Lerp(0.19f, 0.26f, dryMix),
+                                Mathf.Lerp(0.08f, 0.12f, dryMix),
+                                1f));
+                        }
+                    }
+
+                    // Natural riparian alder / willow shrubs framing both rural and urban riverbanks
+                    float shrubNoise = SmoothNoise2D(bankPos.X - 41f, bankPos.Y + 63f, 0.015f);
+                    if (shrubNoise > 0.40f && rng.NextDouble() < 0.65)
+                    {
+                        int shrubCount = rng.Next(2, 5);
+                        for (int sh = 0; sh < shrubCount; sh++)
+                        {
+                            float upDist = 3.2f + (float)rng.NextDouble() * 10.5f;
+                            float alongOff = ((float)rng.NextDouble() - 0.5f) * 11.0f;
+                            NumericsVector2 bPos = bankPos + bankNormal * (side * upDist) + tangent * alongOff;
+                            if (bPos.X < 30f || bPos.X > 4970f || bPos.Y < 30f || bPos.Y > 4970f) continue;
+                            if (IsNearCrossingOrRoad(bPos, crossingPad: 11f) || IsNearUrbanStructure(bPos)) continue;
+                            float by = _plan.SampleTerrainElevation(bPos.X, bPos.Y);
+                            if (by < 2.45f || by > 4.35f) continue;
+
+                            float bScale = 0.78f + (float)rng.NextDouble() * 0.92f;
+                            float bYaw = (float)(rng.NextDouble() * Math.PI * 2.0);
+                            Basis bBasis = Basis.Identity.Rotated(Vector3.Up, bYaw).Scaled(new Vector3(bScale, bScale * 0.90f, bScale));
+                            bushTransforms.Add(new Transform3D(bBasis, new Vector3(bPos.X, by - 0.12f, bPos.Y)));
+                        }
+                    }
+
+                    // Riverside deciduous willow/alder trees in organic groves breaking up bare grassy riverbanks
+                    float groveNoise = SmoothNoise2D(bankPos.X + 89f, bankPos.Y - 113f, 0.012f);
+                    if (groveNoise > 0.46f && rng.NextDouble() < 0.42)
+                    {
+                        int treeCount = groveNoise > 0.68f ? rng.Next(2, 4) : 1;
+                        for (int tr = 0; tr < treeCount; tr++)
+                        {
+                            float upDist = 6.5f + (float)rng.NextDouble() * 12.5f;
+                            float alongOff = ((float)rng.NextDouble() - 0.5f) * 14.0f;
+                            NumericsVector2 tPos = bankPos + bankNormal * (side * upDist) + tangent * alongOff;
+                            if (tPos.X < 40f || tPos.X > 4960f || tPos.Y < 40f || tPos.Y > 4960f) continue;
+                            if (IsNearCrossingOrRoad(tPos, crossingPad: 16f) || IsNearUrbanStructure(tPos, pad: 13f)) continue;
+                            float ty = _plan.SampleTerrainElevation(tPos.X, tPos.Y);
+                            if (ty < 2.70f || ty > 5.80f) continue;
+
+                            float tScale = 0.68f + (float)rng.NextDouble() * 0.52f;
+                            float tYaw = (float)(rng.NextDouble() * Math.PI * 2.0);
+                            // Gentle natural riverward lean
+                            float leanAngle = 0.06f + (float)rng.NextDouble() * 0.08f;
+                            Vector3 leanAxis = new(-bankNormal.Y * side, 0f, bankNormal.X * side);
+                            Basis tBasis = Basis.Identity
+                                .Rotated(leanAxis.Normalized(), leanAngle)
+                                .Rotated(Vector3.Up, tYaw)
+                                .Scaled(Vector3.One * tScale);
+                            riversideTreeTransforms.Add(new Transform3D(tBasis, new Vector3(tPos.X, ty - 0.12f, tPos.Y)));
+                        }
+                    }
+
+                    // Weathered granite river boulders & cobble clusters along rocky bank edges
+                    if (rng.NextDouble() < 0.42)
+                    {
+                        int stoneCluster = rng.Next(2, 5);
+                        for (int stIdx = 0; stIdx < stoneCluster; stIdx++)
+                        {
+                            float sx = bankPos.X - bankNormal.X * (side * 0.8f) + ((float)rng.NextDouble() - 0.5f) * 5.2f;
+                            float sz = bankPos.Y - bankNormal.Y * (side * 0.8f) + ((float)rng.NextDouble() - 0.5f) * 5.2f;
+                            float sy = _plan.SampleTerrainElevation(sx, sz);
+                            if (sy >= 1.82f && sy <= 2.68f)
+                            {
+                                float rx = 0.48f + (float)rng.NextDouble() * 0.82f;
+                                float ry = 0.24f + (float)rng.NextDouble() * 0.38f;
+                                float rz = 0.42f + (float)rng.NextDouble() * 0.76f;
+                                float yaw = (float)(rng.NextDouble() * Math.PI * 2.0);
+                                Basis basis = Basis.FromEuler(new Vector3(0f, yaw, 0f)).Scaled(new Vector3(rx, ry, rz));
+                                stoneTransforms.Add(new Transform3D(basis, new Vector3(sx, sy - ry * 0.42f, sz)));
+
+                                float shade = 0.52f + (float)rng.NextDouble() * 0.34f;
+                                stoneColors.Add(new Color(0.27f * shade, 0.27f * shade, 0.24f * shade, 1f));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Protective granite riprap boulder armour clustered organically around all bridge bank abutments
+        foreach (UstyePlanData.Crossing crossing in _plan.Crossings)
+        {
+            NumericsVector2 span = crossing.EndB - crossing.EndA;
+            float spanLen = span.Length();
+            if (spanLen < 1f) continue;
+            NumericsVector2 dir = span / spanLen;
+            NumericsVector2 right = new(-dir.Y, dir.X);
+
+            for (int endIdx = 0; endIdx < 2; endIdx++)
+            {
+                NumericsVector2 endPt = endIdx == 0 ? crossing.EndA : crossing.EndB;
+                NumericsVector2 inward = endIdx == 0 ? dir : -dir;
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    for (int r = 0; r < 14; r++)
+                    {
+                        float along = -4.5f + (float)rng.NextDouble() * 11.5f;
+                        float lateral = crossing.DeckWidth * 0.54f + 0.6f + (float)rng.NextDouble() * 4.8f;
+                        NumericsVector2 sp = endPt + inward * along + right * (side * lateral);
+                        float sy = _plan.SampleTerrainElevation(sp.X, sp.Y);
+                        // Only tuck riprap boulders along actual sloped riverbanks, never on flat urban lawn
+                        if (sy < 1.75f || sy > 3.15f) continue;
+
+                        float rx = 0.55f + (float)rng.NextDouble() * 0.90f;
+                        float ry = 0.30f + (float)rng.NextDouble() * 0.44f;
+                        float rz = 0.50f + (float)rng.NextDouble() * 0.85f;
+                        float yaw = (float)(rng.NextDouble() * Math.PI * 2.0);
+                        Basis basis = Basis.FromEuler(new Vector3(0f, yaw, 0f)).Scaled(new Vector3(rx, ry, rz));
+                        stoneTransforms.Add(new Transform3D(basis, new Vector3(sp.X, sy - ry * 0.42f, sp.Y)));
+
+                        float shade = 0.50f + (float)rng.NextDouble() * 0.34f;
+                        stoneColors.Add(new Color(0.28f * shade, 0.28f * shade, 0.25f * shade, 1f));
+                    }
+                }
+            }
+        }
+
+        if (reedTransforms.Count > 0)
+        {
+            ArrayMesh reedMesh = BuildReedTuftMesh();
+            StandardMaterial3D reedMat = new()
+            {
+                VertexColorUseAsAlbedo = true,
+                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
+                Roughness = 0.88f,
+                SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled
+            };
+            MultiMesh mmReeds = new()
+            {
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                UseColors = true,
+                Mesh = reedMesh,
+                InstanceCount = reedTransforms.Count
+            };
+            for (int i = 0; i < reedTransforms.Count; i++)
+            {
+                mmReeds.SetInstanceTransform(i, reedTransforms[i]);
+                mmReeds.SetInstanceColor(i, reedColors[i]);
+            }
+            _contextRoot.AddChild(new MultiMeshInstance3D
+            {
+                Name = "ShorelineReeds",
+                Multimesh = mmReeds,
+                MaterialOverride = reedMat,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                VisibilityRangeEnd = 520f,
+                VisibilityRangeEndMargin = 60f
+            });
+        }
+
+        if (bushTransforms.Count > 0 && _deciduousMat is not null)
+        {
+            Mesh bushMesh = TreeMeshBuilder.BuildUnderstoryBushMesh();
+            MultiMesh mmBushes = new()
+            {
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                Mesh = bushMesh,
+                InstanceCount = bushTransforms.Count
+            };
+            for (int i = 0; i < bushTransforms.Count; i++)
+            {
+                mmBushes.SetInstanceTransform(i, bushTransforms[i]);
+            }
+            _contextRoot.AddChild(new MultiMeshInstance3D
+            {
+                Name = "ShorelineBushes",
+                Multimesh = mmBushes,
+                MaterialOverride = _deciduousMat,
+                CastShadow = _vegetationShadowsEnabled
+                    ? GeometryInstance3D.ShadowCastingSetting.On
+                    : GeometryInstance3D.ShadowCastingSetting.Off,
+                VisibilityRangeEnd = 620f,
+                VisibilityRangeEndMargin = 70f
+            });
+        }
+
+        if (riversideTreeTransforms.Count > 0 && _deciduousMat is not null && _deciduousTreeMesh is not null)
+        {
+            MultiMesh mmTrees = new()
+            {
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                Mesh = _deciduousTreeMesh,
+                InstanceCount = riversideTreeTransforms.Count
+            };
+            for (int i = 0; i < riversideTreeTransforms.Count; i++)
+            {
+                mmTrees.SetInstanceTransform(i, riversideTreeTransforms[i]);
+            }
+            _contextRoot.AddChild(new MultiMeshInstance3D
+            {
+                Name = "ShorelineTrees",
+                Multimesh = mmTrees,
+                MaterialOverride = _deciduousMat,
+                CastShadow = _vegetationShadowsEnabled
+                    ? GeometryInstance3D.ShadowCastingSetting.On
+                    : GeometryInstance3D.ShadowCastingSetting.Off,
+                VisibilityRangeEnd = 960f,
+                VisibilityRangeEndMargin = 90f
+            });
+        }
+
+        if (stoneTransforms.Count > 0)
+        {
+            SphereMesh stoneMesh = new()
+            {
+                Radius = 0.5f,
+                Height = 1.0f,
+                RadialSegments = 7,
+                Rings = 4
+            };
+            StandardMaterial3D stoneMat = new()
+            {
+                VertexColorUseAsAlbedo = true,
+                DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
+                Roughness = 0.78f
+            };
+            MultiMesh mmStones = new()
+            {
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                UseColors = true,
+                Mesh = stoneMesh,
+                InstanceCount = stoneTransforms.Count
+            };
+            for (int i = 0; i < stoneTransforms.Count; i++)
+            {
+                mmStones.SetInstanceTransform(i, stoneTransforms[i]);
+                mmStones.SetInstanceColor(i, stoneColors[i]);
+            }
+            _contextRoot.AddChild(new MultiMeshInstance3D
+            {
+                Name = "ShorelineStones",
+                Multimesh = mmStones,
+                MaterialOverride = stoneMat,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                VisibilityRangeEnd = 460f,
+                VisibilityRangeEndMargin = 55f
+            });
+        }
+    }
+
+    private bool IsNearUrbanStructure(NumericsVector2 p, float pad = 9f)
+    {
+        foreach (UstyePlanData.Structure st in _plan.Structures)
+        {
+            if (p.X >= st.Min.X - pad && p.X <= st.Min.X + st.Size.X + pad &&
+                p.Y >= st.Min.Y - pad && p.Y <= st.Min.Y + st.Size.Y + pad)
+            {
+                return true;
+            }
+        }
+        foreach ((_, float width, NumericsVector2[] pts) in TownStreets)
+        {
+            for (int i = 0; i < pts.Length - 1; i++)
+            {
+                if (DistancePointToSegment2D(p, pts[i], pts[i + 1]) < width + 6f) return true;
+            }
+        }
+        return false;
+    }
+
+    private bool IsNearCrossingOrRoad(NumericsVector2 p, float crossingPad = 14f)
+    {
+        foreach (UstyePlanData.Crossing crossing in _plan.Crossings)
+        {
+            float d = DistancePointToSegment2D(p, crossing.EndA, crossing.EndB);
+            if (d < crossing.DeckWidth + crossingPad) return true;
+        }
+        foreach (UstyePlanData.Road road in _plan.Roads)
+        {
+            NumericsVector2[] pts = road.Points;
+            for (int i = 0; i < pts.Length - 1; i++)
+            {
+                if (DistancePointToSegment2D(p, pts[i], pts[i + 1]) < road.Width + 9f) return true;
+            }
+        }
+        return false;
+    }
+
+    private static float DistancePointToSegment2D(NumericsVector2 p, NumericsVector2 a, NumericsVector2 b)
+    {
+        NumericsVector2 ab = b - a;
+        float lenSq = ab.LengthSquared();
+        if (lenSq < 1e-4f) return NumericsVector2.Distance(p, a);
+        float t = Math.Clamp(NumericsVector2.Dot(p - a, ab) / lenSq, 0f, 1f);
+        return NumericsVector2.Distance(p, a + ab * t);
+    }
+
+    private static ArrayMesh BuildReedTuftMesh()
+    {
+        SurfaceTool st = new();
+        st.Begin(Mesh.PrimitiveType.Triangles);
+
+        // 14 fuller organically fanned marsh reed/sedge blades with dark shaded roots and muted olive-sage tips
+        Color rootCol = new(0.42f, 0.48f, 0.34f, 1f);
+        Color tipCol = new(0.84f, 0.86f, 0.64f, 1f);
+        const int bladeCount = 14;
+        for (int b = 0; b < bladeCount; b++)
+        {
+            float angle = b * (MathF.PI * 2f / bladeCount) + (b % 2) * 0.17f;
+            float dx = MathF.Cos(angle);
+            float dz = MathF.Sin(angle);
+            float perpX = -dz;
+            float perpZ = dx;
+
+            float baseOff = 0.08f + (b % 3) * 0.14f;
+            float h = 1.12f + (b % 4) * 0.28f;
+            float lean = 0.26f + (b % 3) * 0.20f;
+            float halfW = 0.16f;
+
+            Vector3 bLeft = new(dx * baseOff - perpX * halfW, 0f, dz * baseOff - perpZ * halfW);
+            Vector3 bRight = new(dx * baseOff + perpX * halfW, 0f, dz * baseOff + perpZ * halfW);
+            Vector3 tip = new(dx * (baseOff + lean), h, dz * (baseOff + lean));
+
+            st.SetColor(rootCol);
+            st.AddVertex(bLeft);
+            st.SetColor(rootCol);
+            st.AddVertex(bRight);
+            st.SetColor(tipCol);
+            st.AddVertex(tip);
+        }
+
+        st.GenerateNormals();
+        return st.Commit();
     }
 
     public bool VegetationShadowsEnabled => _vegetationShadowsEnabled;
