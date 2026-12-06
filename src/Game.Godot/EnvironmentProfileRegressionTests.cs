@@ -934,12 +934,19 @@ internal static class EnvironmentProfileRegressionTests
             }
 
             envView.ApplyProfile(overcast, EnvironmentQuality.High);
+            Require(envView.Sun.DirectionalShadowBlendSplits, "Directional shadows must enable cascade split blending.");
+            Require(EnvironmentView.ComputeShadowNormalBias(-16.5f) > EnvironmentView.ComputeShadowNormalBias(-48f),
+                "Low grazing sun pitch must use a higher normal bias than high sun pitch.");
 
-            // Close zoom: full shadows + tree shadows ON + terrain shadows ON
+            // Close zoom: full shadows + tight frustum distance + tree shadows ON + terrain shadows ON
             Require(envView.UpdateShadowTierForCamera(35f, mapView), "Initial Close tier must apply.");
             Require(envView.Sun.ShadowEnabled, "Close tier must enable shadows.");
             Require(envView.Sun.DirectionalShadowMode == DirectionalLight3D.ShadowMode.Parallel4Splits,
                 "Close tier on High must use Parallel4Splits.");
+            Require(envView.Sun.DirectionalShadowMaxDistance <= 420f,
+                $"Close tier shadow max distance must stay tight for crisp texels, got {envView.Sun.DirectionalShadowMaxDistance}.");
+            Require(envView.Sun.DirectionalShadowSplit1 >= 0.18f,
+                $"Close tier Split1 must cover foreground cleanly, got {envView.Sun.DirectionalShadowSplit1}.");
             Require(mapView.VegetationShadowsEnabled, "Close tier must enable vegetation shadows.");
             Require(mapView.TerrainShadowsEnabled, "Close tier must enable terrain shadows.");
             foreach (MultiMeshInstance3D mmi in mapView.ConiferMultiMeshes)
@@ -948,11 +955,15 @@ internal static class EnvironmentProfileRegressionTests
                     "Close tier must enable conifer CastShadow.");
             }
 
-            // Play zoom: 2 splits + tree shadows OFF + terrain shadows ON
+            // Play zoom: 2 splits + tight frustum distance + tree shadows OFF + terrain shadows ON
             Require(envView.UpdateShadowTierForCamera(70f, mapView), "Play tier must apply.");
             Require(envView.Sun.ShadowEnabled, "Play tier must keep shadows enabled.");
             Require(envView.Sun.DirectionalShadowMode == DirectionalLight3D.ShadowMode.Parallel2Splits,
                 "Play tier must use Parallel2Splits.");
+            Require(envView.Sun.DirectionalShadowMaxDistance <= 650f,
+                $"Play tier shadow max distance must stay tight for crisp mid-zoom shadows, got {envView.Sun.DirectionalShadowMaxDistance}.");
+            Require(envView.Sun.DirectionalShadowSplit1 >= 0.30f,
+                $"Play tier Split1 must cover screen foreground without a mid-screen split seam, got {envView.Sun.DirectionalShadowSplit1}.");
             Require(!mapView.VegetationShadowsEnabled, "Play tier must disable vegetation shadows.");
             Require(mapView.TerrainShadowsEnabled, "Play tier must keep terrain shadows enabled.");
             foreach (MultiMeshInstance3D mmi in mapView.DeciduousMultiMeshes)

@@ -93,7 +93,9 @@ void fragment() {
         {
             Name = "Sun",
             ShadowEnabled = true,
-            DirectionalShadowMode = DirectionalLight3D.ShadowMode.Parallel4Splits
+            DirectionalShadowMode = DirectionalLight3D.ShadowMode.Parallel4Splits,
+            DirectionalShadowBlendSplits = true,
+            DirectionalShadowFadeStart = 0.85f
         };
         AddChild(_sun);
 
@@ -164,8 +166,11 @@ void fragment() {
         _sun.LightColor = new Color(profile.Sun.ColorHex);
         _sun.LightEnergy = profile.Sun.Energy;
         _sun.ShadowEnabled = profile.Sun.ShadowEnabled;
+        _sun.DirectionalShadowBlendSplits = true;
+        _sun.DirectionalShadowFadeStart = 0.85f;
         _sun.DirectionalShadowPancakeSize = profile.Sun.ShadowPancakeSize;
         _sun.ShadowBias = profile.Sun.ShadowBias;
+        _sun.ShadowNormalBias = ComputeShadowNormalBias(profile.Sun.Pitch);
         _sun.ShadowBlur = profile.Sun.ShadowBlur;
 
         // 2. Sky configuration
@@ -275,6 +280,7 @@ void fragment() {
             case EnvironmentQuality.Medium:
                 _sun.DirectionalShadowMode = DirectionalLight3D.ShadowMode.Parallel2Splits;
                 _sun.DirectionalShadowMaxDistance = 1600f;
+                ApplyCascadeSplits(DirectionalLight3D.ShadowMode.Parallel2Splits);
                 env.GlowEnabled = _activeProfile.Glow?.Enabled ?? false;
                 env.FogAerialPerspective = _activeProfile.Haze.AerialPerspective * 0.75f;
                 break;
@@ -283,6 +289,7 @@ void fragment() {
             default:
                 _sun.DirectionalShadowMode = DirectionalLight3D.ShadowMode.Parallel4Splits;
                 _sun.DirectionalShadowMaxDistance = _activeProfile.Sun.ShadowMaxDistance;
+                ApplyCascadeSplits(DirectionalLight3D.ShadowMode.Parallel4Splits);
                 env.GlowEnabled = _activeProfile.Glow?.Enabled ?? false;
                 env.FogAerialPerspective = _activeProfile.Haze.AerialPerspective;
                 break;
@@ -596,6 +603,7 @@ void fragment() {
             {
                 _sun.DirectionalShadowMode = mode;
                 _sun.DirectionalShadowMaxDistance = maxDist;
+                ApplyCascadeSplits(mode);
             }
         }
         else
@@ -606,6 +614,7 @@ void fragment() {
             _sun.ShadowEnabled = enabled;
             _sun.DirectionalShadowMode = mode;
             _sun.DirectionalShadowMaxDistance = maxDist;
+            ApplyCascadeSplits(mode);
         }
 
         _effectiveTreeShadows = treeShadows;
@@ -618,6 +627,27 @@ void fragment() {
         {
             target.SetVegetationShadowsEnabled(treeShadows);
             target.SetTerrainShadowsEnabled(terrainShadows);
+        }
+    }
+
+    public static float ComputeShadowNormalBias(float sunPitchDegrees)
+    {
+        float absPitch = MathF.Abs(sunPitchDegrees);
+        float t = Mathf.Clamp((35f - absPitch) / 20f, 0f, 1f);
+        return Mathf.Lerp(1.5f, 3.6f, t);
+    }
+
+    private void ApplyCascadeSplits(DirectionalLight3D.ShadowMode mode)
+    {
+        if (mode == DirectionalLight3D.ShadowMode.Parallel4Splits)
+        {
+            _sun.DirectionalShadowSplit1 = 0.22f;
+            _sun.DirectionalShadowSplit2 = 0.46f;
+            _sun.DirectionalShadowSplit3 = 0.72f;
+        }
+        else if (mode == DirectionalLight3D.ShadowMode.Parallel2Splits)
+        {
+            _sun.DirectionalShadowSplit1 = 0.38f;
         }
     }
 
