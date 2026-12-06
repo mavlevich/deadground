@@ -41,6 +41,7 @@ internal sealed class UnitView
         internal Node3D[] RailMissiles = [];
         internal AnimationPlayer? AnimPlayer;
         internal Vector3 BarrelBindPosition;
+        internal Vector3 BarrelSpinBindPosition;
         internal GeometryInstance3D[] LeftMotion = [];
         internal GeometryInstance3D[] RightMotion = [];
         internal Node3D? FrontRotor;
@@ -79,6 +80,8 @@ internal sealed class UnitView
     private float _recoilReturnRate = 3.5f;
     private float _barrelSpinAngle;
     private float _barrelSpinVelocity;
+    private float _barrelSpinHoldTimer;
+    private float _barrelVibrationPhase;
     private int _nextLaunchTubeCursor;
     private int _lastAmmunition = -1;
     private bool _hasAim;
@@ -691,6 +694,7 @@ internal sealed class UnitView
         rig.LaunchTubes = FindLaunchTubes(rig.GunPitch ?? lod);
         rig.RailMissiles = FindRailMissiles(rig.GunPitch ?? lod);
         rig.BarrelBindPosition = rig.BarrelRecoil?.Position ?? Vector3.Zero;
+        rig.BarrelSpinBindPosition = rig.BarrelSpin?.Position ?? Vector3.Zero;
         rig.MainRotorBindRotation = rig.MainRotor?.Rotation ?? Vector3.Zero;
         rig.RearRampBindRotation = rig.RearRamp?.Rotation ?? Vector3.Zero;
         rig.RearDoorLeftBindRotation = rig.RearDoorLeft?.Rotation ?? Vector3.Zero;
@@ -1214,10 +1218,13 @@ internal sealed class UnitView
     {
         if (isRotaryAutocannon)
         {
-            // Kick the 6-barrel Vulcan cluster to high firing RPM with subtle hull-free micro-kick
-            _barrelSpinVelocity = 44.0f;
+            // Drive the 6-barrel Vulcan cluster at sustained 3,000 RPM firing speed throughout the
+            // full 0.42s burst with high-frequency breech vibration before inertial coast-down.
+            _barrelSpinVelocity = 64.0f;
+            _barrelSpinHoldTimer = 0.42f;
             if (_barrelRecoil is not null)
             {
+                _recoilReturnRate = 3.5f;
                 _recoilAmount = 0.03f;
                 SetBarrelRecoil(_recoilAmount);
             }
@@ -1319,16 +1326,28 @@ internal sealed class UnitView
             _infantryRecoilKick = Mathf.MoveToward(_infantryRecoilKick, 0f, dt * 0.65f);
             ApplyHullPose();
         }
-        if (_barrelSpinVelocity > 0.01f)
+        if (_barrelSpinVelocity > 0.01f || _barrelSpinHoldTimer > 0f)
         {
             _barrelSpinAngle = Mathf.Wrap(_barrelSpinAngle + _barrelSpinVelocity * dt, 0f, Mathf.Tau);
-            _barrelSpinVelocity = Mathf.MoveToward(_barrelSpinVelocity, 0f, dt * 26.0f);
+            float axialChatter = 0f;
+            if (_barrelSpinHoldTimer > 0f)
+            {
+                _barrelSpinHoldTimer = MathF.Max(0f, _barrelSpinHoldTimer - dt);
+                _barrelVibrationPhase = Mathf.Wrap(_barrelVibrationPhase + dt * 50.0f * Mathf.Tau, 0f, Mathf.Tau);
+                axialChatter = (0.5f + 0.5f * MathF.Sin(_barrelVibrationPhase)) * 0.022f;
+            }
+            else
+            {
+                // Smooth inertial coast-down once the electric drive disengages
+                _barrelSpinVelocity = Mathf.MoveToward(_barrelSpinVelocity, 0f, dt * 38.0f);
+            }
             Vector3 spinRot = new(0f, 0f, _barrelSpinAngle);
             foreach (Rig? rig in _rigs)
             {
                 if (rig?.BarrelSpin is not null)
                 {
                     rig.BarrelSpin.Rotation = spinRot;
+                    rig.BarrelSpin.Position = rig.BarrelSpinBindPosition + new Vector3(0f, 0f, axialChatter);
                 }
             }
         }

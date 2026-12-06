@@ -7,8 +7,8 @@ namespace DeadGround.Client;
 
 internal partial class CombatEffects : Node3D
 {
-    public const int MaxTracers = 48;
-    public const int MaxMuzzleFlashes = 32;
+    public const int MaxTracers = 96;
+    public const int MaxMuzzleFlashes = 48;
     public const int MaxSmokePuffs = 224;
     public const int MaxImpacts = 32;
     public const int MaxSparks = 24;
@@ -29,6 +29,7 @@ internal partial class CombatEffects : Node3D
     public const int MaxImpactSparkBursts = 8;
     public const int MaxHeatImpacts = 12;
     public const int MaxFlashLights = 8;
+    public const int MaxShadowFlashLights = 2;
     public const int MaxGuidedMissiles = 32;
     public const int MaxFlares = 96;
     public const int MaxAirbursts = 16;
@@ -64,7 +65,8 @@ internal partial class CombatEffects : Node3D
     private static readonly StringName TracerTintParam = "tracer_tint";
     private static readonly Vector3 CannonTracerTint = new(1.08f, 0.98f, 0.84f);
     private static readonly Vector3 MgTracerTint = new(1.06f, 0.80f, 0.46f);
-    private static readonly Vector3 VulcanTracerTint = new(1.15f, 0.46f, 0.14f);
+    private static readonly Vector3 VulcanTracerTint = new(1.32f, 0.44f, 0.10f);
+    private static readonly Vector3 VulcanHotTracerTint = new(1.52f, 0.92f, 0.38f);
     private static readonly Vector3 SovietRifleTracerTint = new(0.66f, 1.06f, 0.50f);
     private static readonly Vector3 NatoRifleTracerTint = new(1.12f, 0.56f, 0.34f);
 
@@ -87,6 +89,7 @@ internal partial class CombatEffects : Node3D
     private readonly GpuParticles3D[] _airburstSmokePuffs = new GpuParticles3D[MaxAirbursts];
     private readonly GpuParticles3D[] _airburstShrapnelSparks = new GpuParticles3D[MaxAirbursts];
     private readonly TimedLight[] _flashLights = new TimedLight[MaxFlashLights];
+    private readonly TimedLight[] _shadowFlashLights = new TimedLight[MaxShadowFlashLights];
     private ShaderMaterial? _smokePuffMaterial;
     private ShaderMaterial? _artilleryPlumeMaterial;
     private int _nextBlastDust;
@@ -130,6 +133,7 @@ internal partial class CombatEffects : Node3D
         public MeshInstance3D Mesh;
         public float Lifetime;
         public float MaxLifetime;
+        public float DelayRemaining;
         public Vector3 Velocity;
         public float InitialScale;
         public float TargetScale;
@@ -212,6 +216,7 @@ internal partial class CombatEffects : Node3D
         public float Lifetime;
         public float MaxLifetime;
         public float InitialEnergy;
+        public bool Flicker;
         public bool Active;
     }
 
@@ -487,15 +492,37 @@ internal partial class CombatEffects : Node3D
             OmniLight3D light = new()
             {
                 Name = $"CombatFlashLight_{i}",
-                LightColor = new Color(1.0f, 0.68f, 0.28f),
+                LightColor = new Color(1.0f, 0.64f, 0.24f),
                 LightEnergy = 0f,
-                OmniRange = 28f,
-                OmniAttenuation = 1.6f,
+                OmniRange = 24f,
+                OmniAttenuation = 1.45f,
                 ShadowEnabled = false,
                 Visible = false
             };
             AddChild(light);
             _flashLights[i] = new TimedLight { Light = light, Active = false };
+        }
+
+        // Dedicated 2-slot DualParaboloid shadow-casting flash lights reserved for heavy artillery,
+        // tank main guns, and major detonations so muzzle flashes cast crisp dynamic shadows at low GPU cost.
+        for (int i = 0; i < MaxShadowFlashLights; i++)
+        {
+            OmniLight3D light = new()
+            {
+                Name = $"CombatShadowFlashLight_{i}",
+                LightColor = new Color(1.0f, 0.64f, 0.24f),
+                LightEnergy = 0f,
+                OmniRange = 32f,
+                OmniAttenuation = 1.45f,
+                ShadowEnabled = true,
+                OmniShadowMode = OmniLight3D.ShadowMode.DualParaboloid,
+                ShadowBias = 0.08f,
+                ShadowNormalBias = 1.25f,
+                ShadowBlur = 2.4f,
+                Visible = false
+            };
+            AddChild(light);
+            _shadowFlashLights[i] = new TimedLight { Light = light, Active = false };
         }
     }
 
@@ -604,8 +631,8 @@ void fragment() {
 
     private void InitHowitzerBrakeJets()
     {
-        // Volumetric 3D supersonic muzzle-brake blast plume along local -Z (z = 0 at port -> z = -1 at tip)
-        // with procedural turbulent flame-tongue erosion and Mach shock-diamond bands.
+        // Volumetric 3D expanding bell/cloud muzzle-brake blast plume along local -Z (z = 0 at port -> z = -1 at cloud front).
+        // Uses a broad, blunt turbulent profile (never sharp conical spikes) paired with dense surrounding cordite smoke.
         Shader jetShader = new()
         {
             Code = """
@@ -630,38 +657,38 @@ float vnoise(vec2 p) {
 void vertex() {
     float along = clamp(-VERTEX.z, 0.0, 1.0);
     float ang = atan(VERTEX.y, VERTEX.x);
-    // Turbulent flame-tongue vertex billow so edges never read as smooth geometric cones
-    float billow = 0.84 + 0.34 * sin(ang * 5.0 + along * 11.0 + TIME * 42.0) * sin(along * 3.14159);
-    VERTEX.xy *= billow;
+    // Chunky cloud-like propellant billow so outer contour reads as boiling fire rather than a geometric cone
+    float billow = 0.82 + 0.36 * sin(ang * 4.0 + along * 9.0 + TIME * 36.0) * sin(along * 3.14159);
+    float billow2 = 0.92 + 0.16 * cos(ang * 7.0 - along * 13.0 + TIME * 28.0);
+    VERTEX.xy *= billow * billow2;
     v_local = VERTEX;
 }
 void fragment() {
     float along = clamp(-v_local.z, 0.0, 1.0);
     float ang = atan(v_local.y, v_local.x);
-    float fresnel = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.15);
+    float fresnel = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.35);
 
-    // Multi-octave turbulent propellant flame noise streaming outward along -Z
-    vec2 uv = vec2(ang * 2.2, along * 5.5 - TIME * 14.0);
+    // Chunky multi-octave boiling propellant cloud noise
+    vec2 uv = vec2(ang * 1.9, along * 4.2 - TIME * 11.0);
     float n1 = vnoise(uv);
-    float n2 = vnoise(uv * 2.3 + vec2(3.7, -TIME * 9.0));
-    float turb = n1 * 0.65 + n2 * 0.35;
+    float n2 = vnoise(uv * 2.4 + vec2(4.1, -TIME * 7.5));
+    float turb = n1 * 0.62 + n2 * 0.38;
 
-    // Supersonic Mach shock-diamond bright knots near the muzzle brake port
-    float shock = pow(max(0.0, sin(along * 22.0)), 4.0) * exp(-along * 3.4) * 0.65;
-    float rootCore = exp(-along * along * 9.5);
-    float flameReach = smoothstep(1.0, 0.18 + turb * 0.42, along);
-    float edgeMask = smoothstep(0.08, 0.72, fresnel * (0.58 + 0.82 * turb));
+    float rootCore = exp(-along * along * 11.0);
+    float cloudReach = smoothstep(1.0, 0.30 + turb * 0.40, along);
+    float edgeMask = smoothstep(0.10, 0.78, fresnel * (0.48 + 0.90 * turb));
 
-    float heat = clamp(rootCore * 1.45 + shock + (1.0 - along) * turb * 0.55, 0.0, 1.0);
-    vec3 outerFire = vec3(2.8, 0.62, 0.08);
-    vec3 midFire = vec3(4.6, 2.05, 0.35);
-    vec3 hotCore = vec3(6.4, 5.4, 3.4);
-    vec3 col = mix(outerFire, midFire, smoothstep(0.15, 0.62, heat));
-    col = mix(col, hotCore, smoothstep(0.58, 0.96, heat));
+    // Warm realistic cordite fire palette (avoids blowing out to a solid white star)
+    float heat = clamp(rootCore * 1.15 + (1.0 - along) * turb * 0.68, 0.0, 1.0);
+    vec3 outerFire = vec3(1.85, 0.40, 0.05);
+    vec3 midFire = vec3(2.95, 1.18, 0.20);
+    vec3 hotCore = vec3(4.35, 3.25, 1.65);
+    vec3 col = mix(outerFire, midFire, smoothstep(0.18, 0.62, heat));
+    col = mix(col, hotCore, smoothstep(0.66, 0.98, heat));
 
-    float alpha = clamp((rootCore * 0.95 + flameReach * 0.92) * edgeMask, 0.0, 1.0);
+    float alpha = clamp((rootCore * 0.85 + cloudReach * 0.82) * edgeMask, 0.0, 1.0);
     ALBEDO = col;
-    ALPHA = alpha * 0.92;
+    ALPHA = alpha * 0.78;
 }
 """
         };
@@ -670,12 +697,12 @@ void fragment() {
         const int radialSegs = 16;
         (float Z, float R)[] profile =
         [
-            (0.00f, 0.22f),
-            (-0.12f, 0.74f),
-            (-0.30f, 1.00f),
-            (-0.56f, 0.80f),
-            (-0.82f, 0.42f),
-            (-1.00f, 0.08f),
+            (0.00f, 0.24f),
+            (-0.16f, 0.68f),
+            (-0.44f, 0.98f),
+            (-0.74f, 1.00f),
+            (-0.92f, 0.72f),
+            (-1.00f, 0.34f),
         ];
 
         SurfaceTool st = new();
@@ -1687,7 +1714,7 @@ void fragment() {
                         // Tiny booster pop at tube nose + compact directional venturi backblast flare (never swallows the gunner)
                         SpawnMuzzleFlash(origin, shotDir, isMachineGun: false, isRifle: true, elapsedOffset: ageSeconds * 0.75f);
                         SpawnMuzzleFlash(backblastPos, -shotDir, isMachineGun: true, isRifle: false, elapsedOffset: ageSeconds * 0.65f);
-                        SpawnFlashLight(backblastPos, energy: 2.2f, range: 10f, lifetime: 0.08f);
+                        SpawnFlashLight(backblastPos, energy: 4.5f, range: 11f, lifetime: 0.10f);
                         if (ageSeconds < 0.12f)
                         {
                             OnBlastImpulse?.Invoke(origin, 0.12f);
@@ -1725,16 +1752,59 @@ void fragment() {
                     continue;
                 }
 
-                if (ageSeconds < MuzzleFlashLifetime)
+                if (isRotary)
+                {
+                    // Stroboscopic 7-pulse Vulcan muzzle flash + sustained glow + barrel cordite smoke across the 0.34s burst
+                    if (ageSeconds < 0.34f)
+                    {
+                        for (int f = 0; f < 7; f++)
+                        {
+                            float flashDelay = f * 0.048f - ageSeconds;
+                            float flashElapsed = flashDelay < 0f ? -flashDelay : 0f;
+                            float pendingFlashDelay = flashDelay > 0f ? flashDelay : 0f;
+                            float pulseScale = 0.85f + (f % 2) * 0.30f;
+                            SpawnMuzzleFlash(
+                                origin + shotDir * 0.08f,
+                                shotDir,
+                                isMachineGun: true,
+                                isRifle: false,
+                                elapsedOffset: flashElapsed,
+                                scaleMultiplier: pulseScale,
+                                delay: pendingFlashDelay);
+                        }
+                        SpawnSparks(origin + shotDir * 0.16f, ageSeconds, scaleMultiplier: 0.44f);
+                        SpawnFlashLight(origin + shotDir * 0.35f, energy: 7.5f, range: 15f, lifetime: 0.36f, castShadow: false, flicker: true);
+                        if (ageSeconds < GunParticlesMaxEventAge)
+                        {
+                            GpuParticles3D barrelSmoke = _barrelSmoke[_nextBarrelSmoke];
+                            _nextBarrelSmoke = (_nextBarrelSmoke + 1) % MaxBarrelSmoke;
+                            Basis orient = Basis.Identity;
+                            if (shotDir.LengthSquared() > 1e-4f)
+                            {
+                                Vector3 d = shotDir.Normalized();
+                                Vector3 up = MathF.Abs(d.Y) > 0.96f ? Vector3.Right : Vector3.Up;
+                                orient = Basis.LookingAt(d, up);
+                            }
+                            barrelSmoke.Transform = new Transform3D(orient, origin);
+                            barrelSmoke.Preprocess = ageSeconds;
+                            barrelSmoke.Restart();
+                        }
+                    }
+                }
+                else if (ageSeconds < MuzzleFlashLifetime)
                 {
                     SpawnMuzzleFlash(origin, shotDir, isMachineGun: isMg, isRifle: isRifle, elapsedOffset: ageSeconds);
-                    if (isRotary)
+                    if (isRifle)
                     {
-                        SpawnFlashLight(origin, energy: 3.4f, range: 16f, lifetime: 0.18f);
+                        SpawnFlashLight(origin + shotDir * 0.18f, energy: 2.2f, range: 6.5f, lifetime: 0.06f);
                     }
-                    else if (!isRifle && !isMg)
+                    else if (isMg)
                     {
-                        SpawnFlashLight(origin, energy: 6.0f, range: 24f, lifetime: 0.16f);
+                        SpawnFlashLight(origin + shotDir * 0.25f, energy: 4.0f, range: 10f, lifetime: 0.12f, castShadow: false, flicker: true);
+                    }
+                    else
+                    {
+                        SpawnFlashLight(origin + shotDir * 0.45f, energy: 11.0f, range: 22f, lifetime: 0.18f, castShadow: true);
                         OnBlastImpulse?.Invoke(origin, 0.16f);
                     }
                 }
@@ -1746,7 +1816,7 @@ void fragment() {
 
                 if (!isRifle && !isMg && ageSeconds < SmokePuffLifetime)
                 {
-                    SpawnSmokePuff(origin, isImpactSmoke: false, ageSeconds);
+                    SpawnSmokePuff(origin, isImpactSmoke: false, ageSeconds, scaleMultiplier: isRotary ? 0.62f : 1.0f);
                 }
 
                 if (ageSeconds < flightDuration)
@@ -1754,9 +1824,11 @@ void fragment() {
                     if (isRotary)
                     {
                         SpawnVulcanTracerBurst(origin, target, flightDuration, ageSeconds);
-                        // Queue lead + follow-up 20 mm HEI-T impact bursts across the burst envelope
+                        // Queue 4 staggered 20 mm HEI-T impact bursts across the 0.35s Vulcan hose
                         QueuePendingImpact(target, shotDir, ev.Result, flightDuration - ageSeconds, isMachineGun: true, isRifle: false);
-                        QueuePendingImpact(target + new Vector3(0.35f, 0.15f, -0.25f), shotDir, ev.Result, flightDuration - ageSeconds + 0.14f, isMachineGun: true, isRifle: false);
+                        QueuePendingImpact(target + new Vector3(0.32f, 0.14f, -0.22f), shotDir, ev.Result, flightDuration - ageSeconds + 0.09f, isMachineGun: true, isRifle: false);
+                        QueuePendingImpact(target + new Vector3(-0.28f, 0.24f, 0.26f), shotDir, ev.Result, flightDuration - ageSeconds + 0.19f, isMachineGun: true, isRifle: false);
+                        QueuePendingImpact(target + new Vector3(0.18f, -0.10f, 0.34f), shotDir, ev.Result, flightDuration - ageSeconds + 0.29f, isMachineGun: true, isRifle: false);
                     }
                     else if (isMg)
                     {
@@ -1865,7 +1937,7 @@ void fragment() {
                                 SpawnExplosion(hullBurstPos + new Vector3(0f, 0.15f, 0f), ageSeconds, scaleMultiplier: 1.18f, lifetimeMultiplier: 1.15f);
                                 SpawnArtilleryBurstParticles(hullBurstPos, ageSeconds, scale: 0.96f);
                                 SpawnShockwave(target, ageSeconds);
-                                SpawnFlashLight(hullBurstPos + new Vector3(0f, 1.4f, 0f), energy: 10.5f, range: 42f, lifetime: 0.40f);
+                                SpawnFlashLight(hullBurstPos + new Vector3(0f, 1.4f, 0f), energy: 16.0f, range: 30f, lifetime: 0.40f, castShadow: true);
                                 if (ageSeconds < 0.15f)
                                 {
                                     OnBlastImpulse?.Invoke(target, 0.92f);
@@ -1882,7 +1954,7 @@ void fragment() {
                             {
                                 SpawnExplosion(hullBurstPos - new Vector3(0f, 0.10f, 0f), ageSeconds, scaleMultiplier: 0.72f, lifetimeMultiplier: 0.85f);
                                 SpawnArtilleryBurstParticles(hullBurstPos - new Vector3(0f, 0.15f, 0f), ageSeconds, scale: 0.58f);
-                                SpawnFlashLight(hullBurstPos + new Vector3(0f, 0.8f, 0f), energy: 6.5f, range: 26f, lifetime: 0.28f);
+                                SpawnFlashLight(hullBurstPos + new Vector3(0f, 0.8f, 0f), energy: 10.5f, range: 22f, lifetime: 0.28f, castShadow: true);
                                 if (ageSeconds < 0.15f)
                                 {
                                     OnBlastImpulse?.Invoke(target, 0.55f);
@@ -1990,8 +2062,8 @@ void fragment() {
                     if (ageSeconds < HowitzerBrakeJetLifetime * 1.4f)
                     {
                         SpawnHowitzerMuzzleBrakeBlast(launchOrigin, tubeBasis, ageSeconds);
-                        SpawnMuzzleFlash(launchOrigin, -tubeBasis.Z, isMachineGun: false, isRifle: false, elapsedOffset: ageSeconds * 0.35f, scaleMultiplier: 1.85f);
-                        SpawnFlashLight(launchOrigin + new Vector3(0f, 0.8f, 0f), energy: 10.5f, range: 42f, lifetime: 0.24f);
+                        SpawnMuzzleFlash(launchOrigin + (-tubeBasis.Z) * 0.10f, -tubeBasis.Z, isMachineGun: false, isRifle: false, elapsedOffset: ageSeconds * 0.35f, scaleMultiplier: 0.68f);
+                        SpawnFlashLight(launchOrigin + new Vector3(0f, -0.55f, 0f), energy: 13.5f, range: 26f, lifetime: 0.26f, castShadow: true);
                         if (ageSeconds < 0.14f)
                         {
                             OnBlastImpulse?.Invoke(launchOrigin, 0.32f);
@@ -2002,10 +2074,14 @@ void fragment() {
                     {
                         Vector3 fwdAxis = (-tubeBasis.Z).Normalized();
                         Vector3 rightAxis = tubeBasis.X.Normalized();
-                        // Twin lateral cordite plumes from double-baffle muzzle brake + forward bore smoke
-                        SpawnRocketTrailSmoke(launchOrigin + rightAxis * 2.1f + tubeBasis.Z * 0.6f, initialScale: 1.35f, targetScale: 5.4f, lifetime: 4.6f, elapsedOffset: ageSeconds);
-                        SpawnRocketTrailSmoke(launchOrigin - rightAxis * 2.1f + tubeBasis.Z * 0.6f, initialScale: 1.35f, targetScale: 5.4f, lifetime: 4.6f, elapsedOffset: ageSeconds);
-                        SpawnRocketTrailSmoke(launchOrigin + fwdAxis * 2.4f, initialScale: 1.15f, targetScale: 4.8f, lifetime: 4.2f, elapsedOffset: ageSeconds);
+                        // Dense billowing cordite cloud enveloping the double-baffle muzzle brake and forward bore
+                        Vector3 brakeCenter = launchOrigin - fwdAxis * 0.22f;
+                        SpawnArtilleryPlume(brakeCenter + rightAxis * 1.45f - fwdAxis * 0.35f, elapsedOffset: ageSeconds, scaleMultiplier: 0.62f);
+                        SpawnArtilleryPlume(brakeCenter - rightAxis * 1.45f - fwdAxis * 0.35f, elapsedOffset: ageSeconds, scaleMultiplier: 0.62f);
+                        SpawnArtilleryPlume(launchOrigin + fwdAxis * 1.35f, elapsedOffset: ageSeconds, scaleMultiplier: 0.56f);
+                        SpawnRocketTrailSmoke(brakeCenter + rightAxis * 2.4f - fwdAxis * 0.65f, initialScale: 1.75f, targetScale: 6.2f, lifetime: 4.8f, elapsedOffset: ageSeconds);
+                        SpawnRocketTrailSmoke(brakeCenter - rightAxis * 2.4f - fwdAxis * 0.65f, initialScale: 1.75f, targetScale: 6.2f, lifetime: 4.8f, elapsedOffset: ageSeconds);
+                        SpawnRocketTrailSmoke(launchOrigin + fwdAxis * 2.3f, initialScale: 1.45f, targetScale: 5.4f, lifetime: 4.4f, elapsedOffset: ageSeconds);
                     }
 
                     if (ageSeconds < flightDuration)
@@ -2029,7 +2105,7 @@ void fragment() {
                     if (ageSeconds < MuzzleFlashLifetime * 2.2f)
                     {
                         SpawnMuzzleFlash(launchOrigin, shotDir, isMachineGun: false, isRifle: false, elapsedOffset: ageSeconds * 0.45f);
-                        SpawnFlashLight(launchOrigin + new Vector3(0f, 1.0f, 0f), energy: 5.5f, range: 26f, lifetime: 0.22f);
+                        SpawnFlashLight(launchOrigin + new Vector3(0f, 0.5f, 0f), energy: 9.0f, range: 20f, lifetime: 0.22f, castShadow: true);
                         if (ageSeconds < 0.12f)
                         {
                             OnBlastImpulse?.Invoke(launchOrigin, 0.14f);
@@ -2082,10 +2158,11 @@ void fragment() {
                     SpawnArtilleryFireball(target, ageSeconds, scaleMultiplier: impactScale);
                     SpawnArtilleryBurstParticles(target, ageSeconds, scale: impactScale);
                     SpawnFlashLight(
-                        target + new Vector3(0f, isTubeArtillery ? 2.8f : 2.2f, 0f),
-                        energy: isTubeArtillery ? 11.5f : 8.5f,
-                        range: isTubeArtillery ? 46f : 36f,
-                        lifetime: isTubeArtillery ? 0.22f : 0.16f);
+                        target + new Vector3(0f, isTubeArtillery ? 2.2f : 1.8f, 0f),
+                        energy: isTubeArtillery ? 18.0f : 13.0f,
+                        range: isTubeArtillery ? 32f : 26f,
+                        lifetime: isTubeArtillery ? 0.24f : 0.18f,
+                        castShadow: true);
                     if (ageSeconds < 0.15f)
                     {
                         OnBlastImpulse?.Invoke(target, isTubeArtillery ? 1.45f : 1.0f);
@@ -2625,7 +2702,8 @@ void fragment() {
         bool isMachineGun = false,
         bool isRifle = false,
         float elapsedOffset = 0f,
-        float scaleMultiplier = 1.0f)
+        float scaleMultiplier = 1.0f,
+        float delay = 0f)
     {
         float remainingLifetime = MuzzleFlashLifetime - elapsedOffset;
         if (remainingLifetime <= 0f) return;
@@ -2635,6 +2713,7 @@ void fragment() {
         tm.Active = true;
         tm.Lifetime = remainingLifetime;
         tm.MaxLifetime = MuzzleFlashLifetime;
+        tm.DelayRemaining = delay;
         tm.Velocity = Vector3.Zero;
         tm.ScaleDown = true;
         tm.ScaleUp = false;
@@ -2651,36 +2730,38 @@ void fragment() {
         }
         tm.Mesh.Scale = tm.InitialScaleVector * factor;
         tm.Mesh.Transparency = 0f;
-        tm.Mesh.Visible = true;
+        tm.Mesh.Visible = delay <= 0f;
     }
 
     private void SpawnHowitzerMuzzleBrakeBlast(Vector3 muzzlePos, Basis muzzleBasis, float elapsedOffset)
     {
         Vector3 fwdDir = (-muzzleBasis.Z).Normalized();
         Vector3 rightDir = muzzleBasis.X.Normalized();
-        // Double-baffle 155 mm muzzle brake vents high-pressure propellant gas violently sideways & slightly aft
-        Vector3 leftJetDir = (-rightDir * 0.96f - fwdDir * 0.28f).Normalized();
-        Vector3 rightJetDir = (rightDir * 0.96f - fwdDir * 0.28f).Normalized();
+        // Double-baffle 155 mm muzzle brake vents high-pressure propellant gas in wide cloud fans sideways & slightly aft
+        Vector3 leftJetDir = (-rightDir * 0.95f - fwdDir * 0.31f).Normalized();
+        Vector3 rightJetDir = (rightDir * 0.95f - fwdDir * 0.31f).Normalized();
 
         Vector3 brakeCenter = muzzlePos - fwdDir * 0.22f;
-        SpawnHowitzerBrakeJet(muzzlePos - fwdDir * 0.05f, fwdDir, radius: 0.50f, length: 4.5f, elapsedOffset: elapsedOffset);
-        SpawnHowitzerBrakeJet(brakeCenter - rightDir * 0.06f, leftJetDir, radius: 0.62f, length: 4.3f, elapsedOffset: elapsedOffset);
-        SpawnHowitzerBrakeJet(brakeCenter + rightDir * 0.06f, rightJetDir, radius: 0.62f, length: 4.3f, elapsedOffset: elapsedOffset);
+        // Offset each jet root cleanly to its physical bore / lateral baffle port so additive plumes
+        // never stack into a blown-out white blob at the center of the muzzle brake.
+        SpawnHowitzerBrakeJet(muzzlePos + fwdDir * 0.14f, fwdDir, radius: 0.40f, length: 2.55f, elapsedOffset: elapsedOffset);
+        SpawnHowitzerBrakeJet(brakeCenter - rightDir * 0.30f, leftJetDir, radius: 0.68f, length: 3.30f, elapsedOffset: elapsedOffset);
+        SpawnHowitzerBrakeJet(brakeCenter + rightDir * 0.30f, rightJetDir, radius: 0.68f, length: 3.30f, elapsedOffset: elapsedOffset);
 
-        // Turbulent GPU fireball heart + hot propellant sparks bursting right out of the muzzle brake!
+        // Hot propellant sparks + billowing barrel smoke right at the muzzle brake (no blown-out center fireball)
         int burstIdx = _nextArtilleryBurst;
         _nextArtilleryBurst = (_nextArtilleryBurst + 1) % MaxArtilleryBursts;
-        GpuParticles3D muzzleFire = _artilleryFireballs[burstIdx];
-        muzzleFire.Position = brakeCenter;
-        muzzleFire.Scale = Vector3.One * 0.56f;
-        muzzleFire.Preprocess = elapsedOffset;
-        muzzleFire.Restart();
-
         GpuParticles3D muzzleSparks = _artillerySparks[burstIdx];
         muzzleSparks.Position = brakeCenter;
-        muzzleSparks.Scale = Vector3.One * 0.62f;
+        muzzleSparks.Scale = Vector3.One * 0.72f;
         muzzleSparks.Preprocess = elapsedOffset;
         muzzleSparks.Restart();
+
+        GpuParticles3D barrelSmoke = _barrelSmoke[_nextBarrelSmoke];
+        _nextBarrelSmoke = (_nextBarrelSmoke + 1) % MaxBarrelSmoke;
+        barrelSmoke.Transform = new Transform3D(muzzleBasis, muzzlePos);
+        barrelSmoke.Preprocess = elapsedOffset;
+        barrelSmoke.Restart();
 
         // Concussive 155 mm muzzle blast wave sweeping dust outward across the ground beneath the barrel
         float groundY = _map.GetHeight(muzzlePos.X, muzzlePos.Z);
@@ -2788,9 +2869,9 @@ void fragment() {
 
     private void SpawnVulcanTracerBurst(Vector3 origin, Vector3 target, float flightDuration, float elapsedOffset)
     {
-        // High-density 10-round staggered 20 mm HEI-T Vulcan ribbon (~3,000 RPM blazing stream)
-        const int burstRounds = 10;
-        const float roundSpacingSeconds = 0.032f;
+        // High-density 24-round rapid-fire 20 mm HEI-T Vulcan bullet hose (dense Gatling fire stream)
+        const int burstRounds = 24;
+        const float roundSpacingSeconds = 0.014f;
 
         Vector3 dir = target - origin;
         float dist = dir.Length();
@@ -2799,7 +2880,7 @@ void fragment() {
         Vector3 upRef = MathF.Abs(fwd.Y) > 0.96f ? Vector3.Right : Vector3.Up;
         Vector3 side = fwd.Cross(upRef).Normalized();
         Vector3 perpUp = side.Cross(fwd).Normalized();
-        float spreadRadius = Mathf.Clamp(dist * 0.006f, 0.30f, 1.45f);
+        float spreadRadius = Mathf.Clamp(dist * 0.013f, 0.50f, 2.80f);
 
         for (int r = 0; r < burstRounds; r++)
         {
@@ -2807,24 +2888,32 @@ void fragment() {
             float roundElapsed = startDelay < 0f ? -startDelay : 0f;
             float pendingDelay = startDelay > 0f ? startDelay : 0f;
 
+            // Rotary barrel-ring origin offset so rounds visibly emerge around the spinning 6-barrel circle
+            float barrelAngle = r * (Mathf.Tau / 6.0f);
+            Vector3 roundOrigin = origin + (side * MathF.Cos(barrelAngle) + perpUp * MathF.Sin(barrelAngle)) * 0.085f;
+
             Vector3 roundTarget = target;
             if (r > 0)
             {
                 float sx = ((float)_presentationRng.NextDouble() * 2f - 1f) * spreadRadius;
-                float sy = ((float)_presentationRng.NextDouble() * 2f - 1f) * (spreadRadius * 0.72f);
+                float sy = ((float)_presentationRng.NextDouble() * 2f - 1f) * (spreadRadius * 0.78f);
                 roundTarget = target + side * sx + perpUp * sy;
             }
 
+            // Slight velocity jitter breaks up robotic equal spacing into a living Gatling fire hose
+            float jitteredDuration = flightDuration * (0.94f + (float)_presentationRng.NextDouble() * 0.12f);
+
             SpawnTracer(
-                origin,
+                roundOrigin,
                 roundTarget,
-                flightDuration,
+                jitteredDuration,
                 isMachineGun: false,
                 isRifle: false,
                 elapsedOffset: roundElapsed,
                 delay: pendingDelay,
                 isSovietRifle: false,
-                isRotaryAutocannon: true);
+                isRotaryAutocannon: true,
+                isHotVulcanRound: (r % 3) == 0);
         }
     }
 
@@ -2923,7 +3012,8 @@ void fragment() {
         float elapsedOffset = 0f,
         float delay = 0f,
         bool isSovietRifle = false,
-        bool isRotaryAutocannon = false)
+        bool isRotaryAutocannon = false,
+        bool isHotVulcanRound = false)
     {
         float distance = origin.DistanceTo(target);
         if (distance < 0.1f) return;
@@ -2940,14 +3030,14 @@ void fragment() {
         tracer.ElapsedTime = elapsedOffset;
         tracer.DelayRemaining = delay;
         tracer.Thickness = isRotaryAutocannon
-            ? TracerThickness * 0.85f
+            ? TracerThickness * (isHotVulcanRound ? 0.56f : 0.44f)
             : (isRifle ? TracerThickness * 0.35f : (isMachineGun ? TracerThickness * 0.48f : TracerThickness));
         tracer.StreakLength = isRotaryAutocannon
-            ? Mathf.Min(5.8f, distance * 0.8f)
+            ? Mathf.Min(isHotVulcanRound ? 2.45f : 1.75f, distance * 0.35f)
             : (isRifle ? Mathf.Min(0.9f, distance * 0.8f) : (isMachineGun ? Mathf.Min(2.4f, distance * 0.8f) : Mathf.Min(TracerLength, distance * 0.8f)));
 
         Vector3 tint = isRotaryAutocannon
-            ? VulcanTracerTint
+            ? (isHotVulcanRound ? VulcanHotTracerTint : VulcanTracerTint)
             : (isRifle
                 ? (isSovietRifle ? SovietRifleTracerTint : NatoRifleTracerTint)
                 : (isMachineGun ? MgTracerTint : CannonTracerTint));
@@ -3339,30 +3429,38 @@ void fragment() {
         burst.Restart();
     }
 
-    private void SpawnFlashLight(Vector3 position, float energy, float range, float lifetime)
+    private void SpawnFlashLight(
+        Vector3 position,
+        float energy,
+        float range,
+        float lifetime,
+        bool castShadow = false,
+        bool flicker = false)
     {
+        TimedLight[] pool = castShadow ? _shadowFlashLights : _flashLights;
         int selected = -1;
         float minRemaining = float.MaxValue;
-        for (int i = 0; i < MaxFlashLights; i++)
+        for (int i = 0; i < pool.Length; i++)
         {
-            if (!_flashLights[i].Active)
+            if (!pool[i].Active)
             {
                 selected = i;
                 break;
             }
-            if (_flashLights[i].Lifetime < minRemaining)
+            if (pool[i].Lifetime < minRemaining)
             {
-                minRemaining = _flashLights[i].Lifetime;
+                minRemaining = pool[i].Lifetime;
                 selected = i;
             }
         }
         if (selected < 0) return;
 
-        ref TimedLight tl = ref _flashLights[selected];
+        ref TimedLight tl = ref pool[selected];
         tl.Active = true;
         tl.Lifetime = lifetime;
         tl.MaxLifetime = lifetime;
         tl.InitialEnergy = energy;
+        tl.Flicker = flicker;
         tl.Light.Position = position;
         tl.Light.OmniRange = range;
         tl.Light.LightEnergy = energy;
@@ -3751,8 +3849,16 @@ void fragment() {
         for (int i = 0; i < MaxFlashLights; i++)
         {
             _flashLights[i].Active = false;
+            _flashLights[i].Flicker = false;
             _flashLights[i].Light.Visible = false;
             _flashLights[i].Light.LightEnergy = 0f;
+        }
+        for (int i = 0; i < MaxShadowFlashLights; i++)
+        {
+            _shadowFlashLights[i].Active = false;
+            _shadowFlashLights[i].Flicker = false;
+            _shadowFlashLights[i].Light.Visible = false;
+            _shadowFlashLights[i].Light.LightEnergy = 0f;
         }
         for (int i = 0; i < MaxPendingImpacts; i++)
         {
@@ -3853,6 +3959,7 @@ void fragment() {
         for (int i = 0; i < pool.Length; i++)
         {
             pool[i].Active = false;
+            pool[i].DelayRemaining = 0f;
             pool[i].Mesh.Visible = false;
             pool[i].InitialScaleVector = Vector3.Zero;
             pool[i].Velocity = Vector3.Zero;
@@ -3975,13 +4082,31 @@ void fragment() {
             ref TimedMesh tm = ref pool[i];
             if (!tm.Active) continue;
 
-            tm.Lifetime -= dt;
-            if (tm.Lifetime <= 0f)
+            if (tm.DelayRemaining > 0f)
             {
-                tm.Active = false;
-                tm.Mesh.Visible = false;
-                tm.InitialScaleVector = Vector3.Zero;
-                continue;
+                tm.DelayRemaining -= dt;
+                if (tm.DelayRemaining > 0f) continue;
+                tm.Lifetime += tm.DelayRemaining;
+                tm.DelayRemaining = 0f;
+                if (tm.Lifetime <= 0f)
+                {
+                    tm.Active = false;
+                    tm.Mesh.Visible = false;
+                    tm.InitialScaleVector = Vector3.Zero;
+                    continue;
+                }
+                tm.Mesh.Visible = true;
+            }
+            else
+            {
+                tm.Lifetime -= dt;
+                if (tm.Lifetime <= 0f)
+                {
+                    tm.Active = false;
+                    tm.Mesh.Visible = false;
+                    tm.InitialScaleVector = Vector3.Zero;
+                    continue;
+                }
             }
 
             if (tm.Velocity != Vector3.Zero)
@@ -4254,22 +4379,36 @@ void fragment() {
 
     private void UpdateFlashLights(float dt)
     {
-        for (int i = 0; i < MaxFlashLights; i++)
+        UpdateFlashLightPool(_flashLights, dt);
+        UpdateFlashLightPool(_shadowFlashLights, dt);
+    }
+
+    private static void UpdateFlashLightPool(TimedLight[] pool, float dt)
+    {
+        for (int i = 0; i < pool.Length; i++)
         {
-            ref TimedLight tl = ref _flashLights[i];
+            ref TimedLight tl = ref pool[i];
             if (!tl.Active) continue;
 
             tl.Lifetime -= dt;
             if (tl.Lifetime <= 0f)
             {
                 tl.Active = false;
+                tl.Flicker = false;
                 tl.Light.Visible = false;
                 tl.Light.LightEnergy = 0f;
                 continue;
             }
 
             float ratio = tl.Lifetime / tl.MaxLifetime;
-            tl.Light.LightEnergy = tl.InitialEnergy * ratio * ratio;
+            float env = ratio * (0.35f + 0.65f * ratio);
+            if (tl.Flicker)
+            {
+                float elapsed = tl.MaxLifetime - tl.Lifetime;
+                float strobe = 0.56f + 0.44f * MathF.Sin(elapsed * 26.0f * Mathf.Tau);
+                env *= strobe;
+            }
+            tl.Light.LightEnergy = tl.InitialEnergy * env;
         }
     }
 
