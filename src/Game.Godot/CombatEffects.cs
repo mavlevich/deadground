@@ -65,8 +65,8 @@ internal partial class CombatEffects : Node3D
     private static readonly StringName TracerTintParam = "tracer_tint";
     private static readonly Vector3 CannonTracerTint = new(1.08f, 0.98f, 0.84f);
     private static readonly Vector3 MgTracerTint = new(1.06f, 0.80f, 0.46f);
-    private static readonly Vector3 VulcanTracerTint = new(1.32f, 0.44f, 0.10f);
-    private static readonly Vector3 VulcanHotTracerTint = new(1.52f, 0.92f, 0.38f);
+    private static readonly Vector3 VulcanTracerTint = new(1.95f, 0.62f, 0.14f);
+    private static readonly Vector3 VulcanHotTracerTint = new(2.25f, 1.38f, 0.56f);
     private static readonly Vector3 SovietRifleTracerTint = new(0.66f, 1.06f, 0.50f);
     private static readonly Vector3 NatoRifleTracerTint = new(1.12f, 0.56f, 0.34f);
 
@@ -3030,10 +3030,10 @@ void fragment() {
         tracer.ElapsedTime = elapsedOffset;
         tracer.DelayRemaining = delay;
         tracer.Thickness = isRotaryAutocannon
-            ? TracerThickness * (isHotVulcanRound ? 0.56f : 0.44f)
+            ? TracerThickness * (isHotVulcanRound ? 0.88f : 0.72f)
             : (isRifle ? TracerThickness * 0.35f : (isMachineGun ? TracerThickness * 0.48f : TracerThickness));
         tracer.StreakLength = isRotaryAutocannon
-            ? Mathf.Min(isHotVulcanRound ? 2.45f : 1.75f, distance * 0.35f)
+            ? Mathf.Min(isHotVulcanRound ? 4.8f : 3.6f, distance * 0.45f)
             : (isRifle ? Mathf.Min(0.9f, distance * 0.8f) : (isMachineGun ? Mathf.Min(2.4f, distance * 0.8f) : Mathf.Min(TracerLength, distance * 0.8f)));
 
         Vector3 tint = isRotaryAutocannon
