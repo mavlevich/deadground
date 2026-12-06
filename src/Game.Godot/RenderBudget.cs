@@ -35,8 +35,8 @@ public sealed record RenderBudget(
             CloseToPlay: 55.0f,
             PlayToWide: 185.0f,
             Hysteresis: 5.0f,
-            Close: new ShadowTierSettings(ShadowEnabled: true, ShadowSplits: 4, ShadowMaxDistance: 1800.0f, TreeShadows: true, TerrainShadows: true),
-            Play: new ShadowTierSettings(ShadowEnabled: true, ShadowSplits: 2, ShadowMaxDistance: 1400.0f, TreeShadows: false, TerrainShadows: true),
+            Close: new ShadowTierSettings(ShadowEnabled: true, ShadowSplits: 4, ShadowMaxDistance: 360.0f, TreeShadows: true, TerrainShadows: true),
+            Play: new ShadowTierSettings(ShadowEnabled: true, ShadowSplits: 2, ShadowMaxDistance: 580.0f, TreeShadows: false, TerrainShadows: true),
             Wide: new ShadowTierSettings(ShadowEnabled: false, ShadowSplits: 1, ShadowMaxDistance: 1000.0f, TreeShadows: false, TerrainShadows: false)));
 
     public static RenderBudget Parse(string json, string sourceName = "JSON")

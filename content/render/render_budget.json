@@ -6,14 +6,14 @@
     "close": {
       "shadow_enabled": true,
       "shadow_splits": 4,
-      "shadow_max_distance": 1800.0,
+      "shadow_max_distance": 360.0,
       "tree_shadows": true,
       "terrain_shadows": true
     },
     "play": {
       "shadow_enabled": true,
       "shadow_splits": 2,
-      "shadow_max_distance": 1400.0,
+      "shadow_max_distance": 580.0,
       "tree_shadows": false,
       "terrain_shadows": true
     },
