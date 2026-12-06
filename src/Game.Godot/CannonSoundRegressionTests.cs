@@ -12,6 +12,7 @@ internal static class CannonSoundRegressionTests
         CheckRender();
         CheckBurstRender();
         CheckVulcanBurstRender();
+        CheckHowitzerRenders();
         CheckAk74Render();
         CheckRpgRenders();
         CheckGroundImpactRender();
@@ -110,6 +111,31 @@ internal static class CannonSoundRegressionTests
             Require(MathF.Abs(a[i]) < 0.01f, "Vulcan burst sound must end in silence, without a click.");
     }
 
+    private static void CheckHowitzerRenders()
+    {
+        CheckHowitzerSample(CannonSound.RenderHowitzerFire(42), CannonSound.RenderHowitzerFire(42), CannonSound.HowitzerFireDuration, 0.85f, "howitzer fire");
+        CheckHowitzerSample(CannonSound.RenderHowitzerIncoming(42), CannonSound.RenderHowitzerIncoming(42), CannonSound.HowitzerIncomingDuration, 0.50f, "howitzer incoming");
+        CheckHowitzerSample(CannonSound.RenderHowitzerImpact(42), CannonSound.RenderHowitzerImpact(42), CannonSound.HowitzerImpactDuration, 0.85f, "howitzer impact");
+    }
+
+    private static void CheckHowitzerSample(float[] a, float[] b, float expectedDuration, float minPeakRatio, string label)
+    {
+        Require(a.Length == (int)(CannonSound.SampleRate * expectedDuration), $"Wrong length for {label} sound.");
+        float peak = 0f;
+        bool same = true;
+        for (int i = 0; i < a.Length; i++)
+        {
+            Require(float.IsFinite(a[i]), $"{label} sound contains non-finite sample.");
+            peak = MathF.Max(peak, MathF.Abs(a[i]));
+            same &= a[i] == b[i];
+        }
+        Require(same, $"The same seed must give the same {label} sound.");
+        Require(peak <= CannonSound.Peak + 1e-4f && peak > CannonSound.Peak * minPeakRatio,
+            $"{label} sound peak {peak:F3} is out of range.");
+        for (int i = a.Length - 100; i < a.Length; i++)
+            Require(MathF.Abs(a[i]) < 0.015f, $"{label} sound must fade cleanly to silence.");
+    }
+
     private static void CheckGroundImpactRender()
     {
         float[] a = CannonSound.RenderGroundImpact(42);
@@ -157,6 +183,8 @@ internal static class CannonSoundRegressionTests
         CheckAudibleRangeFor(CannonSound.RenderAk74Burst(1337), "AK-74 sound");
         CheckAudibleRangeFor(CannonSound.RenderRpgLaunch(1337), "RPG launch sound");
         CheckAudibleRangeFor(CannonSound.RenderRpgImpact(1337), "RPG impact sound");
+        CheckAudibleRangeFor(CannonSound.RenderHowitzerFire(1337), "howitzer fire sound");
+        CheckAudibleRangeFor(CannonSound.RenderHowitzerImpact(1337), "howitzer impact sound");
     }
 
     private static void CheckAudibleRangeFor(float[] samples, string label)

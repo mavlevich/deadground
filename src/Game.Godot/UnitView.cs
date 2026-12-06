@@ -76,6 +76,7 @@ internal sealed class UnitView
     private bool _dustCreated;
     private Vector3 _turretRotation;
     private float _gunPitchRad;
+    private float _recoilReturnRate = 3.5f;
     private float _barrelSpinAngle;
     private float _barrelSpinVelocity;
     private int _nextLaunchTubeCursor;
@@ -167,6 +168,8 @@ internal sealed class UnitView
     internal float RockAngle => _rockAngle;
     internal float GunPitchRad => _gunPitchRad;
     internal Node3D? GunPitchNode => ActiveRig.GunPitch;
+    internal Node3D? BarrelRecoilNode => ActiveRig.BarrelRecoil;
+    internal float RecoilAmount => _recoilAmount;
     internal Node3D? BarrelSpinNode => ActiveRig.BarrelSpin;
     internal float BarrelSpinAngle => _barrelSpinAngle;
     internal int LaunchTubeCount => ActiveRig.LaunchTubes.Length;
@@ -1250,6 +1253,7 @@ internal sealed class UnitView
             // never shake the entire vehicle or helicopter hull via fallback offset.
             if (_barrelRecoil is not null)
             {
+                _recoilReturnRate = 3.5f;
                 _recoilAmount = 0.08f;
                 SetBarrelRecoil(_recoilAmount);
             }
@@ -1259,6 +1263,7 @@ internal sealed class UnitView
             return;
         if (_barrelRecoil is not null)
         {
+            _recoilReturnRate = 3.5f;
             _recoilAmount = 0.35f;
             SetBarrelRecoil(_recoilAmount);
             StartRock(shotDirection);
@@ -1270,6 +1275,29 @@ internal sealed class UnitView
         }
     }
 
+    /// <summary>
+    /// Heavy 155 mm self-propelled howitzer recoil: deep articulated 0.62 m barrel stroke
+    /// along the elevated cradle with hydraulic recuperator return plus strong 25-ton chassis rock.
+    /// </summary>
+    public void ApplyHowitzerRecoil(Vector3 shotDirection)
+    {
+        if (IsInfantry || IsHelicopter)
+            return;
+        if (_barrelRecoil is not null)
+        {
+            _recoilReturnRate = 1.15f;
+            _recoilAmount = 0.62f;
+            SetBarrelRecoil(_recoilAmount);
+        }
+        Vector3 flat = new(shotDirection.X, 0f, shotDirection.Z);
+        if (flat.LengthSquared() >= 0.0001f)
+        {
+            Vector3 local = flat.Normalized().Rotated(Vector3.Up, -_heading);
+            _rockAxis = local.Cross(Vector3.Up).Normalized();
+            _rockVelocity += RockImpulse * 1.85f;
+        }
+    }
+
     public void UpdateRecoil(double delta)
     {
         float dt = (float)delta;
@@ -1277,7 +1305,7 @@ internal sealed class UnitView
         {
             if (_recoilAmount > 0f)
             {
-                _recoilAmount = Mathf.MoveToward(_recoilAmount, 0f, dt * 3.5f);
+                _recoilAmount = Mathf.MoveToward(_recoilAmount, 0f, dt * _recoilReturnRate);
                 SetBarrelRecoil(_recoilAmount);
             }
         }

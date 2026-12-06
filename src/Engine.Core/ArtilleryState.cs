@@ -45,6 +45,7 @@ public readonly record struct RocketProjectileState(
 public static class ArtilleryBallistics
 {
     public const float DefaultRocketSpeed = 160f;
+    public const float DefaultHowitzerSpeed = 185f;
     public const float MinApexHeight = 35f;
     public const float MaxApexHeight = 380f;
     public const float ArcHeightRatio = 0.22f;

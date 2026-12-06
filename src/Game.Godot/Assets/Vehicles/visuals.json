@@ -206,12 +206,38 @@
     "track_gauge": 2.0,
     "track_wrap": 999.2777912538415
   },
+  "m109a2": {
+    "scene": "res://Assets/Vehicles/M109A2/m109a2.glb",
+    "lods": [
+      "res://Assets/Vehicles/M109A2/m109a2_lod1.glb",
+      "res://Assets/Vehicles/M109A2/m109a2_lod2.glb"
+    ],
+    "scale": 1.0,
+    "track_gauge": 2.66,
+    "track_wrap": 818.2887749406061
+  },
   "contact_artillery": {
     "scene": "res://Assets/Vehicles/BM21/bm21_lod1.glb",
     "lods": [
       "res://Assets/Vehicles/BM21/bm21_lod2.glb"
     ],
-    "scale": 1.0
+    "scale": 1.0,
+    "factions": {
+      "soviet": {
+        "scene": "res://Assets/Vehicles/BM21/bm21_lod1.glb",
+        "lods": [
+          "res://Assets/Vehicles/BM21/bm21_lod2.glb"
+        ],
+        "scale": 1.0
+      },
+      "us": {
+        "scene": "res://Assets/Vehicles/M109A2/m109a2_lod1.glb",
+        "lods": [
+          "res://Assets/Vehicles/M109A2/m109a2_lod2.glb"
+        ],
+        "scale": 1.0
+      }
+    }
   },
   "strela10": {
     "scene": "res://Assets/Vehicles/Strela10/strela10.glb",

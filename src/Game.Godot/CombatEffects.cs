@@ -49,6 +49,8 @@ internal partial class CombatEffects : Node3D
     public const float ExplosionLifetime = 0.36f;
     public const float ArtilleryFireballLifetime = 0.16f;
     public const float ShockwaveLifetime = 0.20f;
+    public const float HowitzerBrakeJetLifetime = 0.24f;
+    public const int MaxHowitzerBrakeJets = 18;
     public const float ArtilleryPlumeLifetime = 4.60f;
     public const float ResidueLifetime = 15.0f;
     public const float ResidueFadeStart = 4.0f;
@@ -152,6 +154,7 @@ internal partial class CombatEffects : Node3D
         public float ElapsedTime;
         public float SmokeAccumulator;
         public bool IncomingSoundPlayed;
+        public bool IsHowitzerShell;
         public bool Active;
     }
 
@@ -247,6 +250,7 @@ internal partial class CombatEffects : Node3D
 
     internal TimedTracer[] Tracers => _tracers;
     internal TimedMesh[] MuzzleFlashes => _muzzleFlashes;
+    internal TimedMesh[] HowitzerBrakeJets => _howitzerBrakeJets;
     internal TimedMesh[] SmokePuffs => _smokePuffs;
     internal TimedMesh[] Sparks => _sparks;
     internal TimedMesh[] Impacts => _impacts;
@@ -263,6 +267,7 @@ internal partial class CombatEffects : Node3D
 
     private readonly TimedTracer[] _tracers = new TimedTracer[MaxTracers];
     private readonly TimedMesh[] _muzzleFlashes = new TimedMesh[MaxMuzzleFlashes];
+    private readonly TimedMesh[] _howitzerBrakeJets = new TimedMesh[MaxHowitzerBrakeJets];
     private readonly TimedMesh[] _smokePuffs = new TimedMesh[MaxSmokePuffs];
     private readonly TimedMesh[] _sparks = new TimedMesh[MaxSparks];
     private readonly TimedMesh[] _impacts = new TimedMesh[MaxImpacts];
@@ -313,6 +318,15 @@ internal partial class CombatEffects : Node3D
     public const int RocketIncomingVariantCount = 3;
     private readonly AudioStreamWav[] _rocketIncomingVariants = new AudioStreamWav[RocketIncomingVariantCount];
     internal AudioStreamWav[] RocketIncomingVariants => _rocketIncomingVariants;
+    public const int HowitzerFireVariantCount = 3;
+    private readonly AudioStreamWav[] _howitzerFireVariants = new AudioStreamWav[HowitzerFireVariantCount];
+    internal AudioStreamWav[] HowitzerFireVariants => _howitzerFireVariants;
+    public const int HowitzerIncomingVariantCount = 3;
+    private readonly AudioStreamWav[] _howitzerIncomingVariants = new AudioStreamWav[HowitzerIncomingVariantCount];
+    internal AudioStreamWav[] HowitzerIncomingVariants => _howitzerIncomingVariants;
+    public const int HowitzerImpactVariantCount = 3;
+    private readonly AudioStreamWav[] _howitzerImpactVariants = new AudioStreamWav[HowitzerImpactVariantCount];
+    internal AudioStreamWav[] HowitzerImpactVariants => _howitzerImpactVariants;
     public const int SamLaunchVariantCount = 3;
     private readonly AudioStreamWav[] _samLaunchVariants = new AudioStreamWav[SamLaunchVariantCount];
     internal AudioStreamWav[] SamLaunchVariants => _samLaunchVariants;
@@ -338,6 +352,7 @@ internal partial class CombatEffects : Node3D
 
     public int ActiveTracersCount => CountActiveTracers();
     public int ActiveMuzzleFlashesCount => CountActiveMeshPool(_muzzleFlashes);
+    public int ActiveHowitzerBrakeJetsCount => CountActiveMeshPool(_howitzerBrakeJets);
     public int ActiveSmokePuffsCount => CountActiveMeshPool(_smokePuffs);
     public int ActiveSparksCount => CountActiveMeshPool(_sparks);
     public int ActiveImpactsCount => CountActiveMeshPool(_impacts);
@@ -365,6 +380,7 @@ internal partial class CombatEffects : Node3D
         _geometry = geometry;
         InitTracers();
         InitMuzzleFlashes();
+        InitHowitzerBrakeJets();
         InitSmokePuffs();
         InitSparks();
         InitImpacts();
@@ -583,6 +599,128 @@ void fragment() {
             };
             AddChild(mesh);
             _muzzleFlashes[i] = new TimedMesh { Mesh = mesh, Active = false };
+        }
+    }
+
+    private void InitHowitzerBrakeJets()
+    {
+        // Volumetric 3D supersonic muzzle-brake blast plume along local -Z (z = 0 at port -> z = -1 at tip)
+        // with procedural turbulent flame-tongue erosion and Mach shock-diamond bands.
+        Shader jetShader = new()
+        {
+            Code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, fog_disabled;
+varying vec3 v_local;
+float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+void vertex() {
+    float along = clamp(-VERTEX.z, 0.0, 1.0);
+    float ang = atan(VERTEX.y, VERTEX.x);
+    // Turbulent flame-tongue vertex billow so edges never read as smooth geometric cones
+    float billow = 0.84 + 0.34 * sin(ang * 5.0 + along * 11.0 + TIME * 42.0) * sin(along * 3.14159);
+    VERTEX.xy *= billow;
+    v_local = VERTEX;
+}
+void fragment() {
+    float along = clamp(-v_local.z, 0.0, 1.0);
+    float ang = atan(v_local.y, v_local.x);
+    float fresnel = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.15);
+
+    // Multi-octave turbulent propellant flame noise streaming outward along -Z
+    vec2 uv = vec2(ang * 2.2, along * 5.5 - TIME * 14.0);
+    float n1 = vnoise(uv);
+    float n2 = vnoise(uv * 2.3 + vec2(3.7, -TIME * 9.0));
+    float turb = n1 * 0.65 + n2 * 0.35;
+
+    // Supersonic Mach shock-diamond bright knots near the muzzle brake port
+    float shock = pow(max(0.0, sin(along * 22.0)), 4.0) * exp(-along * 3.4) * 0.65;
+    float rootCore = exp(-along * along * 9.5);
+    float flameReach = smoothstep(1.0, 0.18 + turb * 0.42, along);
+    float edgeMask = smoothstep(0.08, 0.72, fresnel * (0.58 + 0.82 * turb));
+
+    float heat = clamp(rootCore * 1.45 + shock + (1.0 - along) * turb * 0.55, 0.0, 1.0);
+    vec3 outerFire = vec3(2.8, 0.62, 0.08);
+    vec3 midFire = vec3(4.6, 2.05, 0.35);
+    vec3 hotCore = vec3(6.4, 5.4, 3.4);
+    vec3 col = mix(outerFire, midFire, smoothstep(0.15, 0.62, heat));
+    col = mix(col, hotCore, smoothstep(0.58, 0.96, heat));
+
+    float alpha = clamp((rootCore * 0.95 + flameReach * 0.92) * edgeMask, 0.0, 1.0);
+    ALBEDO = col;
+    ALPHA = alpha * 0.92;
+}
+"""
+        };
+        ShaderMaterial jetMat = new() { Shader = jetShader };
+
+        const int radialSegs = 16;
+        (float Z, float R)[] profile =
+        [
+            (0.00f, 0.22f),
+            (-0.12f, 0.74f),
+            (-0.30f, 1.00f),
+            (-0.56f, 0.80f),
+            (-0.82f, 0.42f),
+            (-1.00f, 0.08f),
+        ];
+
+        SurfaceTool st = new();
+        st.Begin(Mesh.PrimitiveType.Triangles);
+        for (int ring = 0; ring < profile.Length - 1; ring++)
+        {
+            (float z0, float r0) = profile[ring];
+            (float z1, float r1) = profile[ring + 1];
+            for (int seg = 0; seg < radialSegs; seg++)
+            {
+                float a0 = seg * Mathf.Tau / radialSegs;
+                float a1 = (seg + 1) * Mathf.Tau / radialSegs;
+                float c0 = MathF.Cos(a0), s0 = MathF.Sin(a0);
+                float c1 = MathF.Cos(a1), s1 = MathF.Sin(a1);
+
+                Vector3 p00 = new(c0 * r0, s0 * r0, z0);
+                Vector3 p10 = new(c1 * r0, s1 * r0, z0);
+                Vector3 p01 = new(c0 * r1, s0 * r1, z1);
+                Vector3 p11 = new(c1 * r1, s1 * r1, z1);
+
+                Vector3 n0 = new Vector3(c0, s0, 0f).Normalized();
+                Vector3 n1 = new Vector3(c1, s1, 0f).Normalized();
+
+                st.SetNormal(n0); st.AddVertex(p00);
+                st.SetNormal(n1); st.AddVertex(p10);
+                st.SetNormal(n1); st.AddVertex(p11);
+
+                st.SetNormal(n0); st.AddVertex(p00);
+                st.SetNormal(n1); st.AddVertex(p11);
+                st.SetNormal(n0); st.AddVertex(p01);
+            }
+        }
+        ArrayMesh jetMesh = st.Commit();
+
+        for (int i = 0; i < MaxHowitzerBrakeJets; i++)
+        {
+            MeshInstance3D mesh = new()
+            {
+                Mesh = jetMesh,
+                MaterialOverride = jetMat,
+                Visible = false,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            };
+            AddChild(mesh);
+            _howitzerBrakeJets[i] = new TimedMesh { Mesh = mesh, Active = false };
         }
     }
 
@@ -1250,6 +1388,12 @@ void fragment() {
             _artilleryImpactVariants[i] = CannonSound.CreateArtilleryImpactStream(5000 + i * 37);
         for (int i = 0; i < RocketIncomingVariantCount; i++)
             _rocketIncomingVariants[i] = CannonSound.CreateRocketIncomingStream(6000 + i * 41);
+        for (int i = 0; i < HowitzerFireVariantCount; i++)
+            _howitzerFireVariants[i] = CannonSound.CreateHowitzerFireStream(6300 + i * 43);
+        for (int i = 0; i < HowitzerIncomingVariantCount; i++)
+            _howitzerIncomingVariants[i] = CannonSound.CreateHowitzerIncomingStream(6600 + i * 47);
+        for (int i = 0; i < HowitzerImpactVariantCount; i++)
+            _howitzerImpactVariants[i] = CannonSound.CreateHowitzerImpactStream(6900 + i * 53);
         for (int i = 0; i < SamLaunchVariantCount; i++)
             _samLaunchVariants[i] = CannonSound.CreateSamLaunchStream(7000 + i * 43);
         for (int i = 0; i < FlarePopVariantCount; i++)
@@ -1782,9 +1926,13 @@ void fragment() {
             }
             else if (ev.Kind == CombatEventKind.RocketLaunched)
             {
+                bool isTubeArtillery = WeaponPresentation.IsTubeArtillery(ev.PresentationId);
                 System.Numerics.Vector3 simOrigin = ev.Origin;
                 System.Numerics.Vector3 simTarget = ev.Target;
-                ArtilleryBallistics.ComputeTrajectory(simOrigin, simTarget, ArtilleryBallistics.DefaultRocketSpeed, out int flightTicks, out float apexHeight);
+                float projSpeed = isTubeArtillery
+                    ? ArtilleryBallistics.DefaultHowitzerSpeed
+                    : ArtilleryBallistics.DefaultRocketSpeed;
+                ArtilleryBallistics.ComputeTrajectory(simOrigin, simTarget, projSpeed, out int flightTicks, out float apexHeight);
                 float flightDuration = flightTicks * Simulation.TickSeconds;
 
                 if (ageSeconds >= flightDuration + RocketTrailSmokeLifetime)
@@ -1796,61 +1944,127 @@ void fragment() {
                 Vector3 backblastPos = origin - shotDir * 3.0f;
                 Basis tubeBasis = Basis.Identity;
                 bool hasBackblast = false;
+                bool hasMuzzleBasis = false;
 
                 if (ev.ShooterUnitId.Value != 0 && unitViews.Views.TryGetValue(ev.ShooterUnitId, out UnitView? shooter))
                 {
-                    if (shooter.TryGetNextLaunchTubeTransform(out Transform3D tubeXform))
+                    if (isTubeArtillery)
                     {
-                        launchOrigin = tubeXform.Origin;
-                        tubeBasis = tubeXform.Basis.Orthonormalized();
-                        // Tube bore faces -Z; rear exhaust backblast exits +Z ~3.2m behind muzzle
-                        backblastPos = tubeXform.Origin + tubeBasis.Z * 3.2f;
-                        hasBackblast = true;
+                        if (shooter.TryGetMuzzleTransformForTarget(target, out Transform3D muzzleXform))
+                        {
+                            launchOrigin = muzzleXform.Origin;
+                            tubeBasis = muzzleXform.Basis.Orthonormalized();
+                            hasMuzzleBasis = true;
+                        }
+                        if (ageSeconds < 0.15f)
+                        {
+                            shooter.ApplyHowitzerRecoil(shotDir);
+                        }
                     }
-                    if (ageSeconds < 0.15f)
+                    else
                     {
-                        shooter.ApplyRocketLaunchRecoil(shotDir);
-                    }
-                }
-
-                if (ageSeconds < MuzzleFlashLifetime * 2.2f)
-                {
-                    SpawnMuzzleFlash(launchOrigin, shotDir, isMachineGun: false, isRifle: false, elapsedOffset: ageSeconds * 0.45f);
-                    SpawnFlashLight(launchOrigin + new Vector3(0f, 1.0f, 0f), energy: 5.5f, range: 26f, lifetime: 0.22f);
-                    if (ageSeconds < 0.12f)
-                    {
-                        OnBlastImpulse?.Invoke(launchOrigin, 0.14f);
-                    }
-                    if (hasBackblast)
-                    {
-                        SpawnMuzzleFlash(backblastPos, tubeBasis.Z, isMachineGun: false, isRifle: false, elapsedOffset: ageSeconds * 0.45f);
-                        SpawnRocketBackblastParticles(backblastPos, tubeBasis, ageSeconds);
-                    }
-                }
-
-                if (ageSeconds < SmokePuffLifetime)
-                {
-                    SpawnRocketTrailSmoke(launchOrigin, initialScale: 0.90f, targetScale: 4.0f, lifetime: 3.2f, elapsedOffset: ageSeconds);
-                    if (hasBackblast)
-                    {
-                        SpawnRocketTrailSmoke(backblastPos, initialScale: 1.40f, targetScale: 5.8f, lifetime: 4.8f, elapsedOffset: ageSeconds);
+                        if (shooter.TryGetNextLaunchTubeTransform(out Transform3D tubeXform))
+                        {
+                            launchOrigin = tubeXform.Origin;
+                            tubeBasis = tubeXform.Basis.Orthonormalized();
+                            // Tube bore faces -Z; rear exhaust backblast exits +Z ~3.2m behind muzzle
+                            backblastPos = tubeXform.Origin + tubeBasis.Z * 3.2f;
+                            hasBackblast = true;
+                        }
+                        if (ageSeconds < 0.15f)
+                        {
+                            shooter.ApplyRocketLaunchRecoil(shotDir);
+                        }
                     }
                 }
 
-                if (ageSeconds < flightDuration)
+                if (isTubeArtillery)
                 {
-                    System.Numerics.Vector3 visualOrigin = new(launchOrigin.X, launchOrigin.Y, launchOrigin.Z);
-                    SpawnRocket(visualOrigin, simTarget, apexHeight, flightDuration, ageSeconds);
-                }
+                    if (!hasMuzzleBasis)
+                    {
+                        Vector3 fwdDir = shotDir.LengthSquared() > 1e-4f ? shotDir.Normalized() : Vector3.Forward;
+                        Vector3 upRef = MathF.Abs(fwdDir.Y) > 0.96f ? Vector3.Right : Vector3.Up;
+                        tubeBasis = Basis.LookingAt(fwdDir, upRef);
+                    }
 
-                if (ageSeconds < 0.20f)
+                    if (ageSeconds < HowitzerBrakeJetLifetime * 1.4f)
+                    {
+                        SpawnHowitzerMuzzleBrakeBlast(launchOrigin, tubeBasis, ageSeconds);
+                        SpawnMuzzleFlash(launchOrigin, -tubeBasis.Z, isMachineGun: false, isRifle: false, elapsedOffset: ageSeconds * 0.35f, scaleMultiplier: 1.85f);
+                        SpawnFlashLight(launchOrigin + new Vector3(0f, 0.8f, 0f), energy: 10.5f, range: 42f, lifetime: 0.24f);
+                        if (ageSeconds < 0.14f)
+                        {
+                            OnBlastImpulse?.Invoke(launchOrigin, 0.32f);
+                        }
+                    }
+
+                    if (ageSeconds < SmokePuffLifetime)
+                    {
+                        Vector3 fwdAxis = (-tubeBasis.Z).Normalized();
+                        Vector3 rightAxis = tubeBasis.X.Normalized();
+                        // Twin lateral cordite plumes from double-baffle muzzle brake + forward bore smoke
+                        SpawnRocketTrailSmoke(launchOrigin + rightAxis * 2.1f + tubeBasis.Z * 0.6f, initialScale: 1.35f, targetScale: 5.4f, lifetime: 4.6f, elapsedOffset: ageSeconds);
+                        SpawnRocketTrailSmoke(launchOrigin - rightAxis * 2.1f + tubeBasis.Z * 0.6f, initialScale: 1.35f, targetScale: 5.4f, lifetime: 4.6f, elapsedOffset: ageSeconds);
+                        SpawnRocketTrailSmoke(launchOrigin + fwdAxis * 2.4f, initialScale: 1.15f, targetScale: 4.8f, lifetime: 4.2f, elapsedOffset: ageSeconds);
+                    }
+
+                    if (ageSeconds < flightDuration)
+                    {
+                        System.Numerics.Vector3 visualOrigin = new(launchOrigin.X, launchOrigin.Y, launchOrigin.Z);
+                        SpawnRocket(visualOrigin, simTarget, apexHeight, flightDuration, ageSeconds, isHowitzerShell: true);
+                    }
+
+                    if (ageSeconds < 0.22f)
+                    {
+                        PlaySound(
+                            _howitzerFireVariants[_presentationRng.Next(HowitzerFireVariantCount)],
+                            launchOrigin,
+                            SoundPriority.Cannon,
+                            maxDistance: 1400f,
+                            unitSize: 72f);
+                    }
+                }
+                else
                 {
-                    PlaySound(
-                        _rocketLaunchVariants[_presentationRng.Next(RocketLaunchVariantCount)],
-                        launchOrigin,
-                        SoundPriority.Cannon,
-                        maxDistance: 950f,
-                        unitSize: 48f);
+                    if (ageSeconds < MuzzleFlashLifetime * 2.2f)
+                    {
+                        SpawnMuzzleFlash(launchOrigin, shotDir, isMachineGun: false, isRifle: false, elapsedOffset: ageSeconds * 0.45f);
+                        SpawnFlashLight(launchOrigin + new Vector3(0f, 1.0f, 0f), energy: 5.5f, range: 26f, lifetime: 0.22f);
+                        if (ageSeconds < 0.12f)
+                        {
+                            OnBlastImpulse?.Invoke(launchOrigin, 0.14f);
+                        }
+                        if (hasBackblast)
+                        {
+                            SpawnMuzzleFlash(backblastPos, tubeBasis.Z, isMachineGun: false, isRifle: false, elapsedOffset: ageSeconds * 0.45f);
+                            SpawnRocketBackblastParticles(backblastPos, tubeBasis, ageSeconds);
+                        }
+                    }
+
+                    if (ageSeconds < SmokePuffLifetime)
+                    {
+                        SpawnRocketTrailSmoke(launchOrigin, initialScale: 0.90f, targetScale: 4.0f, lifetime: 3.2f, elapsedOffset: ageSeconds);
+                        if (hasBackblast)
+                        {
+                            SpawnRocketTrailSmoke(backblastPos, initialScale: 1.40f, targetScale: 5.8f, lifetime: 4.8f, elapsedOffset: ageSeconds);
+                        }
+                    }
+
+                    if (ageSeconds < flightDuration)
+                    {
+                        System.Numerics.Vector3 visualOrigin = new(launchOrigin.X, launchOrigin.Y, launchOrigin.Z);
+                        SpawnRocket(visualOrigin, simTarget, apexHeight, flightDuration, ageSeconds, isHowitzerShell: false);
+                    }
+
+                    if (ageSeconds < 0.20f)
+                    {
+                        PlaySound(
+                            _rocketLaunchVariants[_presentationRng.Next(RocketLaunchVariantCount)],
+                            launchOrigin,
+                            SoundPriority.Cannon,
+                            maxDistance: 950f,
+                            unitSize: 48f);
+                    }
                 }
             }
             else if (ev.Kind == CombatEventKind.ArtilleryImpact)
@@ -1860,37 +2074,46 @@ void fragment() {
                     continue;
                 }
 
-                if (ageSeconds < ArtilleryFireballLifetime)
+                bool isTubeArtillery = WeaponPresentation.IsTubeArtillery(ev.PresentationId);
+                float impactScale = isTubeArtillery ? 1.48f : 1.0f;
+
+                if (ageSeconds < ArtilleryFireballLifetime * (isTubeArtillery ? 1.35f : 1.0f))
                 {
-                    SpawnArtilleryFireball(target, ageSeconds);
-                    SpawnArtilleryBurstParticles(target, ageSeconds, scale: 1.0f);
-                    SpawnFlashLight(target + new Vector3(0f, 2.2f, 0f), energy: 8.5f, range: 36f, lifetime: 0.16f);
+                    SpawnArtilleryFireball(target, ageSeconds, scaleMultiplier: impactScale);
+                    SpawnArtilleryBurstParticles(target, ageSeconds, scale: impactScale);
+                    SpawnFlashLight(
+                        target + new Vector3(0f, isTubeArtillery ? 2.8f : 2.2f, 0f),
+                        energy: isTubeArtillery ? 11.5f : 8.5f,
+                        range: isTubeArtillery ? 46f : 36f,
+                        lifetime: isTubeArtillery ? 0.22f : 0.16f);
                     if (ageSeconds < 0.15f)
                     {
-                        OnBlastImpulse?.Invoke(target, 1.0f);
+                        OnBlastImpulse?.Invoke(target, isTubeArtillery ? 1.45f : 1.0f);
                     }
                 }
 
-                if (ageSeconds < ShockwaveLifetime)
+                if (ageSeconds < ShockwaveLifetime * (isTubeArtillery ? 1.25f : 1.0f))
                 {
-                    SpawnShockwave(target, ageSeconds);
+                    SpawnShockwave(target, ageSeconds, scaleMultiplier: impactScale);
                 }
 
                 if (ageSeconds < ArtilleryPlumeLifetime)
                 {
-                    SpawnArtilleryPlume(target, ageSeconds);
+                    SpawnArtilleryPlume(target, ageSeconds, scaleMultiplier: impactScale);
                 }
 
-                SpawnArtilleryCrater(target, ageSeconds, baseDiameter: 8.8f);
+                SpawnArtilleryCrater(target, ageSeconds, baseDiameter: isTubeArtillery ? 11.8f : 8.8f);
 
                 if (ageSeconds < 0.25f)
                 {
                     PlaySound(
-                        _artilleryImpactVariants[_presentationRng.Next(ArtilleryImpactVariantCount)],
+                        isTubeArtillery
+                            ? _howitzerImpactVariants[_presentationRng.Next(HowitzerImpactVariantCount)]
+                            : _artilleryImpactVariants[_presentationRng.Next(ArtilleryImpactVariantCount)],
                         target,
                         SoundPriority.Explosion,
-                        maxDistance: 1350f,
-                        unitSize: 72f);
+                        maxDistance: isTubeArtillery ? 1600f : 1350f,
+                        unitSize: isTubeArtillery ? 88f : 72f);
                 }
             }
             else if (ev.Kind == CombatEventKind.MissileLaunched)
@@ -2396,7 +2619,13 @@ void fragment() {
         _recentEventIndex = (_recentEventIndex + 1) % _recentEventIds.Length;
     }
 
-    private void SpawnMuzzleFlash(Vector3 position, Vector3 direction, bool isMachineGun = false, bool isRifle = false, float elapsedOffset = 0f)
+    private void SpawnMuzzleFlash(
+        Vector3 position,
+        Vector3 direction,
+        bool isMachineGun = false,
+        bool isRifle = false,
+        float elapsedOffset = 0f,
+        float scaleMultiplier = 1.0f)
     {
         float remainingLifetime = MuzzleFlashLifetime - elapsedOffset;
         if (remainingLifetime <= 0f) return;
@@ -2410,17 +2639,99 @@ void fragment() {
         tm.ScaleDown = true;
         tm.ScaleUp = false;
         tm.FadeAlpha = false;
-        tm.InitialScaleVector = isRifle
+        tm.InitialScaleVector = (isRifle
             ? new Vector3(0.08f, 0.08f, 0.16f)
-            : (isMachineGun ? new Vector3(0.22f, 0.22f, 0.45f) : new Vector3(0.5f, 0.5f, 1.1f));
+            : (isMachineGun ? new Vector3(0.22f, 0.22f, 0.45f) : new Vector3(0.5f, 0.5f, 1.1f))) * scaleMultiplier;
         tm.Mesh.Position = position;
         float factor = MathF.Max(0.01f, remainingLifetime / MuzzleFlashLifetime);
-        tm.Mesh.Scale = tm.InitialScaleVector * factor;
         if (direction != Vector3.Zero)
         {
-            tm.Mesh.LookAt(position + direction, Vector3.Up);
+            Vector3 up = MathF.Abs(direction.Normalized().Y) > 0.96f ? Vector3.Right : Vector3.Up;
+            tm.Mesh.LookAt(position + direction, up);
         }
+        tm.Mesh.Scale = tm.InitialScaleVector * factor;
         tm.Mesh.Transparency = 0f;
+        tm.Mesh.Visible = true;
+    }
+
+    private void SpawnHowitzerMuzzleBrakeBlast(Vector3 muzzlePos, Basis muzzleBasis, float elapsedOffset)
+    {
+        Vector3 fwdDir = (-muzzleBasis.Z).Normalized();
+        Vector3 rightDir = muzzleBasis.X.Normalized();
+        // Double-baffle 155 mm muzzle brake vents high-pressure propellant gas violently sideways & slightly aft
+        Vector3 leftJetDir = (-rightDir * 0.96f - fwdDir * 0.28f).Normalized();
+        Vector3 rightJetDir = (rightDir * 0.96f - fwdDir * 0.28f).Normalized();
+
+        Vector3 brakeCenter = muzzlePos - fwdDir * 0.22f;
+        SpawnHowitzerBrakeJet(muzzlePos - fwdDir * 0.05f, fwdDir, radius: 0.50f, length: 4.5f, elapsedOffset: elapsedOffset);
+        SpawnHowitzerBrakeJet(brakeCenter - rightDir * 0.06f, leftJetDir, radius: 0.62f, length: 4.3f, elapsedOffset: elapsedOffset);
+        SpawnHowitzerBrakeJet(brakeCenter + rightDir * 0.06f, rightJetDir, radius: 0.62f, length: 4.3f, elapsedOffset: elapsedOffset);
+
+        // Turbulent GPU fireball heart + hot propellant sparks bursting right out of the muzzle brake!
+        int burstIdx = _nextArtilleryBurst;
+        _nextArtilleryBurst = (_nextArtilleryBurst + 1) % MaxArtilleryBursts;
+        GpuParticles3D muzzleFire = _artilleryFireballs[burstIdx];
+        muzzleFire.Position = brakeCenter;
+        muzzleFire.Scale = Vector3.One * 0.56f;
+        muzzleFire.Preprocess = elapsedOffset;
+        muzzleFire.Restart();
+
+        GpuParticles3D muzzleSparks = _artillerySparks[burstIdx];
+        muzzleSparks.Position = brakeCenter;
+        muzzleSparks.Scale = Vector3.One * 0.62f;
+        muzzleSparks.Preprocess = elapsedOffset;
+        muzzleSparks.Restart();
+
+        // Concussive 155 mm muzzle blast wave sweeping dust outward across the ground beneath the barrel
+        float groundY = _map.GetHeight(muzzlePos.X, muzzlePos.Z);
+        Vector3 groundUnderMuzzle = new(muzzlePos.X, groundY, muzzlePos.Z);
+        SpawnShockwave(groundUnderMuzzle, elapsedOffset, scaleMultiplier: 0.78f);
+
+        GpuParticles3D groundRing = _artilleryGroundDustRings[burstIdx];
+        groundRing.Position = groundUnderMuzzle + new Vector3(0f, 0.22f, 0f);
+        groundRing.Scale = Vector3.One * 0.95f;
+        groundRing.Preprocess = elapsedOffset;
+        groundRing.Restart();
+
+        int bankIdx = _nextRocketBackblast;
+        _nextRocketBackblast = (_nextRocketBackblast + 1) % MaxRocketBackblasts;
+        GpuParticles3D bank = _rocketLaunchGroundBanks[bankIdx];
+        bank.Position = groundUnderMuzzle + new Vector3(0f, 0.35f, 0f);
+        bank.Preprocess = elapsedOffset;
+        bank.Restart();
+
+        // Heavy radial ground dust kickup right under the 155 mm barrel
+        GpuParticles3D dust = _blastDust[_nextBlastDust];
+        _nextBlastDust = (_nextBlastDust + 1) % MaxBlastDust;
+        dust.Position = groundUnderMuzzle + new Vector3(0f, 0.15f, 0f);
+        dust.Preprocess = elapsedOffset;
+        dust.Restart();
+    }
+
+    private void SpawnHowitzerBrakeJet(Vector3 origin, Vector3 direction, float radius, float length, float elapsedOffset)
+    {
+        float remainingLifetime = HowitzerBrakeJetLifetime - elapsedOffset;
+        if (remainingLifetime <= 0f) return;
+
+        int idx = AcquireMeshSlot(_howitzerBrakeJets, MaxHowitzerBrakeJets);
+        ref TimedMesh tm = ref _howitzerBrakeJets[idx];
+        tm.Active = true;
+        tm.Lifetime = remainingLifetime;
+        tm.MaxLifetime = HowitzerBrakeJetLifetime;
+        tm.Velocity = direction * 3.8f;
+        tm.ScaleDown = true;
+        tm.ScaleUp = false;
+        tm.FadeAlpha = true;
+        tm.InitialScale = 1f;
+        tm.InitialScaleVector = new Vector3(radius, radius, length);
+
+        float t = elapsedOffset / HowitzerBrakeJetLifetime;
+        float factor = MathF.Max(0.01f, 1f - t);
+        tm.Mesh.Position = origin + tm.Velocity * elapsedOffset;
+        Vector3 up = MathF.Abs(direction.Y) > 0.96f ? Vector3.Right : Vector3.Up;
+        tm.Mesh.LookAt(tm.Mesh.Position + direction, up);
+        tm.Mesh.Scale = tm.InitialScaleVector * factor;
+        tm.Mesh.Transparency = Mathf.Clamp(t * t, 0f, 1f);
         tm.Mesh.Visible = true;
     }
 
@@ -2865,48 +3176,50 @@ void fragment() {
         tm.Mesh.Visible = true;
     }
 
-    private void SpawnArtilleryFireball(Vector3 position, float elapsedOffset = 0f)
+    private void SpawnArtilleryFireball(Vector3 position, float elapsedOffset = 0f, float scaleMultiplier = 1.0f)
     {
-        float remainingLifetime = ArtilleryFireballLifetime - elapsedOffset;
+        float maxLife = ArtilleryFireballLifetime * (scaleMultiplier > 1.1f ? 1.35f : 1.0f);
+        float remainingLifetime = maxLife - elapsedOffset;
         if (remainingLifetime <= 0f) return;
 
         int idx = AcquireMeshSlot(_explosions, MaxExplosions);
         ref TimedMesh tm = ref _explosions[idx];
         tm.Active = true;
         tm.Lifetime = remainingLifetime;
-        tm.MaxLifetime = ArtilleryFireballLifetime;
-        tm.Velocity = new Vector3(0f, 1.3f, 0f);
+        tm.MaxLifetime = maxLife;
+        tm.Velocity = new Vector3(0f, 1.3f * scaleMultiplier, 0f);
         tm.ScaleDown = false;
         tm.ScaleUp = true;
         tm.FadeAlpha = true;
-        tm.InitialScale = 0.36f;
-        tm.TargetScale = 1.65f;
+        tm.InitialScale = 0.36f * scaleMultiplier;
+        tm.TargetScale = 1.65f * scaleMultiplier;
         tm.InitialScaleVector = Vector3.Zero;
-        float t = elapsedOffset / ArtilleryFireballLifetime;
-        tm.Mesh.Position = position + new Vector3(0f, 0.55f, 0f) + tm.Velocity * elapsedOffset;
+        float t = elapsedOffset / maxLife;
+        tm.Mesh.Position = position + new Vector3(0f, 0.55f * scaleMultiplier, 0f) + tm.Velocity * elapsedOffset;
         tm.Mesh.Scale = Vector3.One * Mathf.Lerp(tm.InitialScale, tm.TargetScale, t);
         tm.Mesh.Transparency = Mathf.Clamp(t, 0f, 1f);
         tm.Mesh.Visible = true;
     }
 
-    private void SpawnShockwave(Vector3 position, float elapsedOffset = 0f)
+    private void SpawnShockwave(Vector3 position, float elapsedOffset = 0f, float scaleMultiplier = 1.0f)
     {
-        float remainingLifetime = ShockwaveLifetime - elapsedOffset;
+        float maxLife = ShockwaveLifetime * (scaleMultiplier > 1.1f ? 1.25f : 1.0f);
+        float remainingLifetime = maxLife - elapsedOffset;
         if (remainingLifetime <= 0f) return;
 
         int idx = AcquireMeshSlot(_shockwaves, MaxShockwaves);
         ref TimedMesh tm = ref _shockwaves[idx];
         tm.Active = true;
         tm.Lifetime = remainingLifetime;
-        tm.MaxLifetime = ShockwaveLifetime;
+        tm.MaxLifetime = maxLife;
         tm.Velocity = Vector3.Zero;
         tm.ScaleDown = false;
         tm.ScaleUp = true;
         tm.FadeAlpha = true;
-        tm.InitialScale = 1.8f;
-        tm.TargetScale = 24.0f;
+        tm.InitialScale = 1.8f * scaleMultiplier;
+        tm.TargetScale = 24.0f * scaleMultiplier;
         tm.InitialScaleVector = Vector3.Zero;
-        float t = elapsedOffset / ShockwaveLifetime;
+        float t = elapsedOffset / maxLife;
         float radius = Mathf.Lerp(tm.InitialScale, tm.TargetScale, t);
         tm.Mesh.Position = new Vector3(position.X, position.Y + 0.35f, position.Z);
         tm.Mesh.Scale = new Vector3(radius, radius, 1f);
@@ -3056,7 +3369,7 @@ void fragment() {
         tl.Light.Visible = true;
     }
 
-    private void SpawnArtilleryPlume(Vector3 position, float elapsedOffset = 0f)
+    private void SpawnArtilleryPlume(Vector3 position, float elapsedOffset = 0f, float scaleMultiplier = 1.0f)
     {
         float remainingLifetime = ArtilleryPlumeLifetime - elapsedOffset;
         if (remainingLifetime <= 0f) return;
@@ -3066,15 +3379,15 @@ void fragment() {
         tm.Active = true;
         tm.Lifetime = remainingLifetime;
         tm.MaxLifetime = ArtilleryPlumeLifetime;
-        tm.Velocity = new Vector3(0f, 1.1f, 0f);
+        tm.Velocity = new Vector3(0f, 1.1f * scaleMultiplier, 0f);
         tm.ScaleDown = false;
         tm.ScaleUp = true;
         tm.FadeAlpha = true;
-        tm.InitialScale = 0.85f;
-        tm.TargetScale = 2.6f;
+        tm.InitialScale = 0.85f * scaleMultiplier;
+        tm.TargetScale = 2.6f * scaleMultiplier;
         tm.InitialScaleVector = Vector3.Zero;
         float t = elapsedOffset / ArtilleryPlumeLifetime;
-        tm.Mesh.Position = position + new Vector3(0f, 0.8f, 0f) + tm.Velocity * elapsedOffset;
+        tm.Mesh.Position = position + new Vector3(0f, 0.8f * scaleMultiplier, 0f) + tm.Velocity * elapsedOffset;
         tm.Mesh.Scale = Vector3.One * Mathf.Lerp(tm.InitialScale, tm.TargetScale, t);
         tm.Mesh.Transparency = Mathf.Clamp(t, 0f, 1f);
         tm.Mesh.Visible = true;
@@ -3085,7 +3398,8 @@ void fragment() {
         System.Numerics.Vector3 target,
         float apexHeight,
         float flightDuration,
-        float elapsedOffset = 0f)
+        float elapsedOffset = 0f,
+        bool isHowitzerShell = false)
     {
         if (elapsedOffset >= flightDuration) return;
 
@@ -3098,13 +3412,14 @@ void fragment() {
         rocket.TotalDuration = flightDuration;
         rocket.ElapsedTime = elapsedOffset;
         rocket.SmokeAccumulator = 0f;
+        rocket.IsHowitzerShell = isHowitzerShell;
         rocket.IncomingSoundPlayed = (flightDuration - elapsedOffset) < 0.45f;
-        rocket.Root.Scale = Vector3.One;
+        rocket.Root.Scale = isHowitzerShell ? new Vector3(0.75f, 0.75f, 0.65f) : Vector3.One;
 
         PositionRocket(ref rocket);
         rocket.BodyMesh.Visible = true;
         rocket.Root.Visible = true;
-        rocket.Contrail.AmountRatio = 1.0f;
+        rocket.Contrail.AmountRatio = isHowitzerShell ? 0.24f : 1.0f;
         rocket.Contrail.Emitting = true;
     }
 
@@ -3126,6 +3441,14 @@ void fragment() {
         {
             Vector3 up = MathF.Abs(gDir.Y) > 0.96f ? Vector3.Right : Vector3.Up;
             rocket.Root.LookAt(gPos + gDir, up);
+        }
+
+        if (rocket.IsHowitzerShell)
+        {
+            // Spin-stabilized 155 mm ballistic artillery shell has no rocket sustainer motor flame.
+            rocket.FlameMesh.Visible = false;
+            rocket.GlowMesh.Visible = false;
+            return;
         }
 
         // 9M22U boosts cleanly during the first ~26% of flight then coasts ballistically.
@@ -3437,6 +3760,7 @@ void fragment() {
         }
 
         ResetPool(_muzzleFlashes);
+        ResetPool(_howitzerBrakeJets);
         ResetPool(_smokePuffs);
         ResetPool(_sparks);
         ResetPool(_impacts);
@@ -3545,6 +3869,7 @@ void fragment() {
         UpdateRpgProjectiles(dt);
         UpdateFlares(dt);
         UpdateMeshPool(_muzzleFlashes, dt);
+        UpdateMeshPool(_howitzerBrakeJets, dt);
         UpdateMeshPool(_smokePuffs, dt);
         UpdateMeshPool(_sparks, dt);
         UpdateMeshPool(_impacts, dt);
@@ -3790,6 +4115,7 @@ void fragment() {
                CountActiveGuidedMissiles() +
                CountActiveFlares() +
                CountActiveMeshPool(_muzzleFlashes) +
+               CountActiveMeshPool(_howitzerBrakeJets) +
                CountActiveMeshPool(_smokePuffs) +
                CountActiveMeshPool(_sparks) +
                CountActiveMeshPool(_impacts) +
@@ -3822,22 +4148,41 @@ void fragment() {
             PositionRocket(ref rocket);
 
             float remaining = rocket.TotalDuration - rocket.ElapsedTime;
-            if (!rocket.IncomingSoundPlayed && remaining <= CannonSound.RocketIncomingDuration && remaining > 0.40f)
+            float incomingDuration = rocket.IsHowitzerShell
+                ? CannonSound.HowitzerIncomingDuration
+                : CannonSound.RocketIncomingDuration;
+            if (!rocket.IncomingSoundPlayed && remaining <= incomingDuration && remaining > 0.40f)
             {
                 rocket.IncomingSoundPlayed = true;
                 Vector3 targetPos = new(rocket.Target.X, rocket.Target.Y, rocket.Target.Z);
                 if (_audioListener.Position.DistanceSquaredTo(targetPos) <= 680f * 680f)
                 {
                     PlaySound(
-                        _rocketIncomingVariants[_presentationRng.Next(RocketIncomingVariantCount)],
+                        rocket.IsHowitzerShell
+                            ? _howitzerIncomingVariants[_presentationRng.Next(HowitzerIncomingVariantCount)]
+                            : _rocketIncomingVariants[_presentationRng.Next(RocketIncomingVariantCount)],
                         targetPos,
                         SoundPriority.TookFire,
-                        maxDistance: 720f,
-                        unitSize: 44f);
+                        maxDistance: 780f,
+                        unitSize: 48f);
                 }
             }
 
             float t = rocket.ElapsedTime / rocket.TotalDuration;
+            if (rocket.IsHowitzerShell)
+            {
+                // Brief subtle white ballistic shock-vapor trail immediately out of the muzzle
+                if (t < 0.22f)
+                {
+                    rocket.Contrail.AmountRatio = Math.Clamp(0.26f * (1f - t / 0.22f) + 0.08f, 0.08f, 0.28f);
+                    rocket.Contrail.Emitting = true;
+                }
+                else
+                {
+                    rocket.Contrail.Emitting = false;
+                }
+                continue;
+            }
             const float contrailFullEnd = 0.28f;
             const float contrailFadeEnd = 0.34f;
             if (t < contrailFullEnd)
