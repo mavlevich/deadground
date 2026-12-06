@@ -67,14 +67,34 @@ void fragment() {
     float ridge_mask = smoothstep(ridge_start, max(ridge_start + 1.0, ridge_end), world_pos.y);
     dry_mask = clamp(dry_mask + ridge_mask * 0.38, 0.0, 1.0);
 
-    // Compute slope & riverbank weights up front so flat pixels skip unused slope textures
+    // Compute slope & organic patchy riparian bank weights (alternating grassy turf banks, wet mud/pebble rim, and sandy coves)
     float slope_mask = smoothstep(0.055, 0.21, slope + (macro_mid.a - 0.5) * 0.045) * 0.88;
-    float bank_mask = 0.0;
+    float river_bed_mask = 0.0;
+    float bank_beach_mask = 0.0;
+    float bank_mud_mask = 0.0;
+    float bank_sedge_mask = 0.0;
     float bank_wet = 0.0;
     if (water_level > -50.0) {
         float h_above_water = world_pos.y - water_level;
-        bank_mask = clamp(1.0 - smoothstep(0.05, 2.2 + (macro_mid.a - 0.5) * 1.1, h_above_water), 0.0, 1.0);
-        bank_wet = 1.0 - smoothstep(-0.1, 0.70, h_above_water);
+        if (h_above_water < 4.2) {
+            // Medium & fine shoreline irregularity breaks up uniform contour sand stripes into natural coves and grassy headlands
+            vec4 macro_shore = texture(macro_tex, xz * 0.022);
+            vec4 macro_edge = texture(macro_tex, rot_xz * 0.072 + vec2(0.17, 0.43));
+            float shore_warp = (macro_shore.a - 0.5) * 0.65 + (macro_edge.g - 0.5) * 0.45 + (macro_mid.a - 0.5) * 0.35;
+            float cove_sand = smoothstep(0.36, 0.72, macro_shore.r * 0.62 + macro_mid.g * 0.38);
+            float h_warped = h_above_water + shore_warp * 0.42;
+
+            river_bed_mask = 1.0 - smoothstep(-0.22, 0.10, h_above_water);
+            bank_wet = 1.0 - smoothstep(-0.06, 0.44 + shore_warp * 0.16, h_above_water);
+            // Narrow dark alluvial mud/pebble edge everywhere at the waterline
+            bank_mud_mask = clamp((1.0 - smoothstep(0.06, 0.42 + shore_warp * 0.22, h_warped)) * (1.0 - river_bed_mask * 0.55), 0.0, 1.0);
+            // Exposed sandy-shingle bars appear organically in coves rather than as an unbroken highway stripe
+            float sand_top = mix(0.34, 1.02, cove_sand) + (macro_edge.r - 0.5) * 0.28;
+            bank_beach_mask = clamp((1.0 - smoothstep(0.14, sand_top, h_warped)) * cove_sand * (1.0 - river_bed_mask * 0.72), 0.0, 1.0);
+            // Lush damp sedge-grass reaches right down toward the water on grassy headlands
+            float sedge_low = mix(0.16, 0.68, cove_sand);
+            bank_sedge_mask = smoothstep(sedge_low, sedge_low + 0.45, h_warped) * (1.0 - smoothstep(1.35, 2.85 + shore_warp * 0.55, h_warped));
+        }
     }
 
     // Distance-culled normals save 3 texture fetches per pixel at wide RTS zoom
@@ -122,8 +142,8 @@ void fragment() {
     tex_col = mix(vec3(tex_luma), tex_col, 0.88);
     tex_col *= mix(0.86, 1.14, macro_far.g * 0.55 + macro_mid.r * 0.45);
 
-    // Steep slope clay-loam & damp pebble riverbank (skipped on ~88% of flat terrain)
-    if (slope_mask > 0.01 || bank_mask > 0.01) {
+    // Steep slope clay-loam & graded patchy riparian bank (submerged silt -> wet mud/pebble -> cove sand-shingle -> lush sedge grass)
+    if (slope_mask > 0.01 || bank_beach_mask > 0.01 || bank_mud_mask > 0.01 || river_bed_mask > 0.01) {
         vec2 uv_slope = xz * 0.082;
         vec3 col_slope = texture(slope_albedo, uv_slope).rgb;
         vec2 n_slope = use_normals ? (texture(slope_normal, uv_slope).xy * 2.0 - 1.0) : vec2(0.0);
@@ -131,10 +151,30 @@ void fragment() {
             tex_col = mix(tex_col, col_slope, slope_mask);
             tex_norm = mix(tex_norm, n_slope, slope_mask);
         }
-        if (bank_mask > 0.01) {
-            tex_col = mix(tex_col, col_slope * 0.84, bank_mask * 0.90);
-            tex_norm = mix(tex_norm, n_slope, bank_mask * 0.85);
+        if (bank_beach_mask > 0.01) {
+            // Mottled Baltic sand-clay & fine pebble coves (never flat bright toothpaste beige)
+            vec3 sandy_shore = mix(col_slope * vec3(0.94, 0.90, 0.78), vec3(0.32, 0.29, 0.22), 0.40);
+            sandy_shore *= mix(0.82, 1.14, macro_mid.g * 0.55 + macro_far.r * 0.45);
+            tex_col = mix(tex_col, sandy_shore, bank_beach_mask * 0.84);
+            tex_norm = mix(tex_norm, n_slope * 0.80, bank_beach_mask * 0.72);
         }
+        if (bank_mud_mask > 0.01) {
+            // Damp alluvial bank earth & river pebbles right at the waterline
+            vec3 mud_col = mix(col_slope * vec3(0.58, 0.56, 0.46), vec3(0.18, 0.17, 0.13), 0.48);
+            tex_col = mix(tex_col, mud_col, bank_mud_mask * 0.82);
+            tex_norm = mix(tex_norm, n_slope * 0.65, bank_mud_mask * 0.65);
+        }
+        if (river_bed_mask > 0.01) {
+            // Submerged dark olive-slate river silt and smooth riverbed cobble visible through shallow refraction
+            vec3 silt_col = mix(col_slope * vec3(0.50, 0.56, 0.48), vec3(0.14, 0.18, 0.15), 0.52);
+            tex_col = mix(tex_col, silt_col, river_bed_mask * 0.92);
+            tex_norm = mix(tex_norm, n_slope * 0.45, river_bed_mask * 0.60);
+        }
+    }
+    if (bank_sedge_mask > 0.01) {
+        // Richer damp riverside sedge-grass fringe blending naturally into upland meadow
+        vec3 sedge_tint = mix(vec3(0.68, 0.80, 0.58), vec3(0.84, 0.90, 0.70), macro_mid.g);
+        tex_col = mix(tex_col, tex_col * sedge_tint, bank_sedge_mask * 0.78);
     }
 
     // Preserve subtle baked terrain relief shading from vertex colors
@@ -167,8 +207,9 @@ void fragment() {
         NORMAL = normalize(mat3(VIEW_MATRIX) * perturbed);
     }
 
-    float total_wet = clamp(max(terrain_wetness, bank_wet * 0.72), 0.0, 1.0);
-    ground *= mix(1.0, 0.85, total_wet);
+    float total_wet = clamp(max(terrain_wetness, bank_wet * 0.92), 0.0, 1.0);
+    ground *= mix(1.0, 0.62, bank_wet * 0.85);
+    ground *= mix(1.0, 0.86, terrain_wetness);
     ground = mix(ground, ground * 0.76 + vec3(0.026, 0.034, 0.042), puddle * 0.62);
 
     vec3 base_color = ground * terrain_tint;
@@ -182,9 +223,11 @@ void fragment() {
         ALBEDO = base_color;
     }
 
-    float base_rough = mix(0.93, 0.58, total_wet);
+    float base_rough = mix(0.93, 0.28, bank_wet * 0.88);
+    base_rough = min(base_rough, mix(0.93, 0.58, terrain_wetness));
     ROUGHNESS = mix(base_rough, 0.12, puddle);
-    SPECULAR = mix(mix(0.05, 0.28, total_wet), 0.68, puddle);
+    float base_spec = max(mix(0.05, 0.48, bank_wet * 0.88), mix(0.05, 0.28, terrain_wetness));
+    SPECULAR = mix(base_spec, 0.68, puddle);
 }
 ";
 
