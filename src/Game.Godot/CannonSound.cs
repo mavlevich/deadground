@@ -938,11 +938,230 @@ internal static class CannonSound
     internal const float FlarePopDuration = 0.92f;
     internal const float AirburstDuration = 0.90f;
     internal const float MissileWarningDuration = 0.28f;
+    internal const float HowitzerFireDuration = 3.2f;
+    internal const float HowitzerIncomingDuration = 1.15f;
+    internal const float HowitzerImpactDuration = 2.8f;
 
     internal static AudioStreamWav CreateSamLaunchStream(int seed) => CreateWavFromSamples(RenderSamLaunch(seed));
     internal static AudioStreamWav CreateFlarePopStream(int seed) => CreateWavFromSamples(RenderFlarePop(seed));
     internal static AudioStreamWav CreateAirburstStream(int seed) => CreateWavFromSamples(RenderAirburst(seed));
     internal static AudioStreamWav CreateMissileWarningStream() => CreateWavFromSamples(RenderMissileWarning());
+    internal static AudioStreamWav CreateHowitzerFireStream(int seed) => CreateWavFromSamples(RenderHowitzerFire(seed));
+    internal static AudioStreamWav CreateHowitzerIncomingStream(int seed) => CreateWavFromSamples(RenderHowitzerIncoming(seed));
+    internal static AudioStreamWav CreateHowitzerImpactStream(int seed) => CreateWavFromSamples(RenderHowitzerImpact(seed));
+
+    private static readonly (float Delay, float Gain, float Cutoff)[] HowitzerEchoes =
+    [
+        (0.19f, 0.42f, 520f),
+        (0.44f, 0.28f, 320f),
+        (0.88f, 0.18f, 200f),
+        (1.48f, 0.11f, 140f),
+    ];
+
+    // Heavy 155 mm M185 howitzer report: twin-chamber muzzle-brake split crack, seismic sub-bass THOOM,
+    // and long rolling valley reverberation thunder over 3.2 seconds.
+    internal static float[] RenderHowitzerFire(int seed)
+    {
+        int count = (int)(SampleRate * HowitzerFireDuration);
+        Random rand = new(seed);
+        float[] dry = new float[count];
+
+        float hp = 0f, hpPrev = 0f;
+        float b1 = 0f, b2 = 0f;
+        float phase = 0f;
+
+        for (int i = 0; i < count; i++)
+        {
+            float t = (float)i / SampleRate;
+            float white = (float)rand.NextDouble() * 2f - 1f;
+
+            // Primary propellant overpressure front + secondary 8 ms twin-baffle brake slap
+            float pulse1 = t < 0.08f ? (1f - t / 0.012f) * MathF.Exp(-t / 0.009f) : 0f;
+            float t2 = t - 0.008f;
+            float pulse2 = t2 >= 0f && t2 < 0.06f ? (1f - t2 / 0.009f) * MathF.Exp(-t2 / 0.007f) * 0.65f : 0f;
+
+            // Sharp supersonic muzzle-brake crack
+            hp = 0.84f * (hp + white - hpPrev);
+            hpPrev = white;
+            float crack = hp * MathF.Exp(-t / 0.013f) * 1.25f;
+
+            // Massive 155 mm chamber blast sweeping from 2.6 kHz down to 115 Hz (punchy on all speakers)
+            float k = Coefficient(115f + 2480f * MathF.Exp(-t / 0.085f));
+            b1 += (white - b1) * k;
+            b2 += (b1 - b2) * k;
+            float boom = b2 * MathF.Min(1f, t / 0.003f) * MathF.Exp(-t / 0.34f) * (1f + 3.0f * MathF.Exp(-t / 0.048f));
+
+            // Deep chest-thumping punch (76 Hz -> 38 Hz + rich 2nd harmonic for laptop & headphone weight)
+            phase += MathF.Tau * (38f + 38f * MathF.Exp(-t / 0.09f)) / SampleRate;
+            float thump = (MathF.Sin(phase) * 0.65f + MathF.Sin(phase * 2f) * 0.35f) * MathF.Min(1f, t / 0.004f) * MathF.Exp(-t / 0.20f);
+
+            dry[i] = (pulse1 + pulse2) * 1.15f + crack * 1.15f + boom * 3.1f + thump * 0.80f;
+        }
+
+        float[] output = (float[])dry.Clone();
+        foreach ((float delay, float gain, float cutoff) in HowitzerEchoes)
+        {
+            int offset = (int)(delay * SampleRate);
+            float k = Coefficient(cutoff), s1 = 0f, s2 = 0f;
+            for (int i = 0; i + offset < count; i++)
+            {
+                s1 += (dry[i] - s1) * k;
+                s2 += (s1 - s2) * k;
+                output[i + offset] += s2 * gain;
+            }
+        }
+
+        // Long rolling artillery thunder across distant hills
+        float r1 = 0f, r2 = 0f;
+        for (int i = 0; i < count; i++)
+        {
+            float t = (float)i / SampleRate;
+            float white = (float)rand.NextDouble() * 2f - 1f;
+            float k = Coefficient(215f + 420f * MathF.Exp(-t / 0.60f));
+            r1 += (white - r1) * k;
+            r2 += (r1 - r2) * k;
+            output[i] += r2 * (1f - MathF.Exp(-t / 0.055f)) * MathF.Exp(-t / 1.05f) * 2.45f;
+        }
+
+        int fade = (int)(0.35f * SampleRate);
+        for (int i = count - fade; i < count; i++)
+            output[i] *= (float)(count - i) / fade;
+
+        NormalizeSoftClip(output, driveFactor: 1.55f, targetPeak: Peak);
+        return output;
+    }
+
+    // Haunting incoming 155 mm spin-stabilized artillery shell descending shriek & rushing shock cone.
+    internal static float[] RenderHowitzerIncoming(int seed)
+    {
+        int count = (int)(SampleRate * HowitzerIncomingDuration);
+        Random rand = new(seed);
+        float[] output = new float[count];
+
+        float lp1 = 0f, lp2 = 0f;
+        float hp = 0f, hpPrev = 0f;
+        float turbLp = 0f;
+        float whistlePhase = 0f;
+        float harmPhase = 0f;
+
+        for (int i = 0; i < count; i++)
+        {
+            float t = (float)i / SampleRate;
+            float u = t / HowitzerIncomingDuration; // 0 -> 1 approaching touchdown
+            float white = (float)rand.NextDouble() * 2f - 1f;
+
+            // Steep approach swell tapering cleanly 25 ms before detonation
+            float swell = MathF.Pow(u, 2.05f) * MathF.Min(1f, t / 0.09f);
+            if (u > 0.95f)
+                swell *= Math.Clamp((1f - u) / 0.05f, 0f, 1f);
+
+            // Supersonic boundary-layer air tear sweeping down with Doppler shift
+            float hiCut = 380f + 1420f * MathF.Pow(1f - u, 1.4f);
+            float kLp = Coefficient(hiCut);
+            lp1 += (white - lp1) * kLp;
+            lp2 += (lp1 - lp2) * kLp;
+            hp = 0.88f * (hp + lp2 - hpPrev);
+            hpPrev = lp2;
+
+            // Characteristic 155 mm rifled-shell aerodynamic whistle (1380 Hz -> 360 Hz) with turbulent grit
+            turbLp += (white - turbLp) * Coefficient(36f);
+            float baseFreq = (360f + 1020f * MathF.Pow(1f - u, 1.55f)) * (1f + turbLp * 0.075f);
+            whistlePhase += MathF.Tau * baseFreq / SampleRate;
+            harmPhase += MathF.Tau * (baseFreq * 1.49f) / SampleRate;
+            float grit = 0.55f + 0.45f * MathF.Abs(turbLp);
+            float shriek = (MathF.Sin(whistlePhase) * 0.72f + MathF.Sin(harmPhase) * 0.22f) * grit * 0.46f;
+
+            output[i] = (lp2 * 0.55f + hp * 1.25f + shriek) * swell;
+        }
+
+        int fade = (int)(0.045f * SampleRate);
+        for (int i = count - fade; i < count; i++)
+        {
+            float r = (float)(count - i) / fade;
+            output[i] *= r * r;
+        }
+
+        NormalizeSoftClip(output, driveFactor: 1.30f, targetPeak: Peak * 0.68f);
+        return output;
+    }
+
+    // Cataclysmic 43 kg 155 mm M107 HE shell detonation: crushing shock snap, seismic earth-shaker,
+    // ripping debris/shrapnel, and deep rolling crater thunder.
+    internal static float[] RenderHowitzerImpact(int seed)
+    {
+        int count = (int)(SampleRate * HowitzerImpactDuration);
+        Random rand = new(seed);
+        float[] dry = new float[count];
+
+        float hp = 0f, hpPrev = 0f;
+        float b1 = 0f, b2 = 0f;
+        float d1 = 0f, d2 = 0f;
+        float phase = 0f;
+
+        for (int i = 0; i < count; i++)
+        {
+            float t = (float)i / SampleRate;
+            float white = (float)rand.NextDouble() * 2f - 1f;
+
+            // Crushing instantaneous blast wave overpressure
+            float pulse = t < 0.10f ? (1f - t / 0.015f) * MathF.Exp(-t / 0.011f) : 0f;
+
+            // Heavy steel casing fragmentation rip
+            hp = 0.87f * (hp + white - hpPrev);
+            hpPrev = white;
+            float frag = hp * MathF.Exp(-t / 0.019f) * 1.15f;
+
+            // Colossal 155 mm HE detonation sweeping from 2.4 kHz down to 105 Hz
+            float k = Coefficient(105f + 2300f * MathF.Exp(-t / 0.09f));
+            b1 += (white - b1) * k;
+            b2 += (b1 - b2) * k;
+            float boom = b2 * MathF.Min(1f, t / 0.003f) * MathF.Exp(-t / 0.38f) * (1f + 3.2f * MathF.Exp(-t / 0.055f));
+
+            // Earth-shaking seismic shock (72 Hz -> 36 Hz + 2nd harmonic so small speakers feel the weight)
+            phase += MathF.Tau * (36f + 36f * MathF.Exp(-t / 0.10f)) / SampleRate;
+            float seismic = (MathF.Sin(phase) * 0.65f + MathF.Sin(phase * 2f) * 0.35f) * MathF.Min(1f, t / 0.005f) * MathF.Exp(-t / 0.24f);
+
+            // Ripping earth & debris shower
+            float kD = Coefficient(520f + 960f * MathF.Exp(-t / 0.22f));
+            d1 += (white - d1) * kD;
+            d2 += (d1 - d2) * kD;
+            float debris = d2 * (1f - MathF.Exp(-t / 0.03f)) * MathF.Exp(-t / 0.52f) * 1.10f;
+
+            dry[i] = pulse * 1.25f + frag * 1.15f + boom * 3.3f + seismic * 0.85f + debris;
+        }
+
+        float[] output = (float[])dry.Clone();
+        foreach ((float delay, float gain, float cutoff) in HowitzerEchoes)
+        {
+            int offset = (int)(delay * SampleRate);
+            float k = Coefficient(cutoff * 0.90f), s1 = 0f, s2 = 0f;
+            for (int i = 0; i + offset < count; i++)
+            {
+                s1 += (dry[i] - s1) * k;
+                s2 += (s1 - s2) * k;
+                output[i + offset] += s2 * (gain * 1.20f);
+            }
+        }
+
+        // Deep rolling crater thunder
+        float r1 = 0f, r2 = 0f;
+        for (int i = 0; i < count; i++)
+        {
+            float t = (float)i / SampleRate;
+            float white = (float)rand.NextDouble() * 2f - 1f;
+            float k = Coefficient(205f + 420f * MathF.Exp(-t / 0.60f));
+            r1 += (white - r1) * k;
+            r2 += (r1 - r2) * k;
+            output[i] += r2 * (1f - MathF.Exp(-t / 0.05f)) * MathF.Exp(-t / 1.05f) * 2.55f;
+        }
+
+        int fade = (int)(0.32f * SampleRate);
+        for (int i = count - fade; i < count; i++)
+            output[i] *= (float)(count - i) / fade;
+
+        NormalizeSoftClip(output, driveFactor: 1.65f, targetPeak: Peak);
+        return output;
+    }
 
     private static AudioStreamWav CreateWavFromSamples(float[] samples)
     {

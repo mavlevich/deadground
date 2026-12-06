@@ -1874,9 +1874,12 @@ public partial class Main : Node3D
                             out _);
                         float flightSec = flightTicks * Simulation.TickSeconds;
                         int salvoTotal = readyLaunchers * Math.Max(1, artyWeapon.SalvoCount);
+                        string munitionLabel = string.Equals(artyWeapon.PresentationKind, "tube_artillery", StringComparison.OrdinalIgnoreCase)
+                            ? "shells"
+                            : "rockets";
                         tip = outerBlastRadius > radius
-                            ? $"Barrage: {dist:0}m | {radius:0}m impact / {outerBlastRadius:0}m blast | ~{flightSec:0.0}s | {salvoTotal} rockets [LMB]"
-                            : $"Barrage: {dist:0}m | Flight ~{flightSec:0.0}s | {salvoTotal} rockets [LMB]";
+                            ? $"Barrage: {dist:0}m | {radius:0}m impact / {outerBlastRadius:0}m blast | ~{flightSec:0.0}s | {salvoTotal} {munitionLabel} [LMB]"
+                            : $"Barrage: {dist:0}m | Flight ~{flightSec:0.0}s | {salvoTotal} {munitionLabel} [LMB]";
                     }
 
                     _orderCursorOverlay?.SetCustomTooltip(true, inRange ? DestinationValidity.Valid : DestinationValidity.Blocked, tip);

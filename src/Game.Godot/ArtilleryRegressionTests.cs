@@ -11,10 +11,13 @@ internal static class ArtilleryRegressionTests
 {
     private static readonly ushort RocketPresentationId =
         WeaponPresentation.MakeId(WeaponPresentationKind.RocketArtillery, 1);
+    private static readonly ushort TubeArtilleryPresentationId =
+        WeaponPresentation.MakeId(WeaponPresentationKind.TubeArtillery, 2);
 
     internal static void Run(Node3D scene)
     {
         CheckBm21ModelRigAndLaunchTubes(scene);
+        CheckM109A2ModelRigWeatheringAndTubeArtilleryVfxZeroAlloc(scene);
         CheckRocketAndArtilleryImpactEffectsZeroAlloc(scene);
         CheckArtilleryAudioStreams();
         CheckArtilleryContextActionPanelZeroAlloc(scene);
@@ -51,6 +54,149 @@ internal static class ArtilleryRegressionTests
             Require(grad.ActiveLod == 1, $"Expected LOD1 at medium camera size, got {grad.ActiveLod}.");
             Require(grad.GunPitchNode is not null && MathF.Abs(grad.GunPitchNode.Rotation.X - pitchRad) < 0.001f,
                 "BM-21 LOD1 must inherit current GunPitch elevation.");
+        }
+        finally
+        {
+            parent.QueueFree();
+        }
+    }
+
+    private static void CheckM109A2ModelRigWeatheringAndTubeArtilleryVfxZeroAlloc(Node3D scene)
+    {
+        Node3D parent = new();
+        scene.AddChild(parent);
+        try
+        {
+            // 1. Verify M109A2 LOD0 rig hierarchy, weathering shader on dielectric paint, markings texture, and motion meshes
+            PackedScene lod0Scene = ResourceLoader.Load<PackedScene>("res://Assets/Vehicles/M109A2/m109a2.glb")
+                ?? throw new InvalidOperationException("Failed to load M109A2 LOD0 scene.");
+            Node3D lod0 = lod0Scene.Instantiate<Node3D>();
+            parent.AddChild(lod0);
+
+            Require(lod0.FindChild("Hull", recursive: true, owned: false) is Node3D, "M109A2 LOD0 missing Hull.");
+            Require(lod0.FindChild("LeftTrack", recursive: true, owned: false) is Node3D, "M109A2 LOD0 missing LeftTrack.");
+            Require(lod0.FindChild("RightTrack", recursive: true, owned: false) is Node3D, "M109A2 LOD0 missing RightTrack.");
+            Require(lod0.FindChild("TurretYaw", recursive: true, owned: false) is Node3D, "M109A2 LOD0 missing TurretYaw.");
+            Require(lod0.FindChild("GunPitch", recursive: true, owned: false) is Node3D, "M109A2 LOD0 missing GunPitch.");
+            Require(lod0.FindChild("BarrelRecoil", recursive: true, owned: false) is Node3D, "M109A2 LOD0 missing BarrelRecoil.");
+            Require(lod0.FindChild("Muzzle", recursive: true, owned: false) is Node3D, "M109A2 LOD0 missing Muzzle.");
+
+            bool foundPaint = false;
+            bool foundMarkings = false;
+            bool foundMotion = false;
+            foreach (Node node in lod0.FindChildren("*", "MeshInstance3D", recursive: true, owned: false))
+            {
+                if (node is not MeshInstance3D meshInst || meshInst.Mesh is null) continue;
+                if (meshInst.Name.ToString().Contains("_Motion_", StringComparison.Ordinal))
+                    foundMotion = true;
+
+                int surfCount = meshInst.Mesh.GetSurfaceCount();
+                for (int s = 0; s < surfCount; s++)
+                {
+                    Material? mat = meshInst.GetActiveMaterial(s);
+                    if (mat is null) continue;
+                    string matName = mat.ResourceName ?? string.Empty;
+                    if (matName.EndsWith("_Paint", StringComparison.Ordinal))
+                    {
+                        foundPaint = true;
+                        ShaderMaterial? shader = mat as ShaderMaterial;
+                        Require(shader is not null, "M109A2 paint must use weathering shader.");
+                        float paintMetallic = shader!.GetShaderParameter("metallic_value").AsSingle();
+                        Require(paintMetallic <= 0.15f, $"M109A2 paint must be dielectric, got metallic_value={paintMetallic:F3}.");
+                    }
+                    else if (matName.EndsWith("_Markings", StringComparison.Ordinal))
+                    {
+                        foundMarkings = true;
+                        Require(mat is StandardMaterial3D { AlbedoTexture: not null }, "M109A2 markings lost texture.");
+                    }
+                }
+            }
+            Require(foundPaint && foundMarkings && foundMotion, "M109A2 LOD0 missing paint shader, markings, or running-gear motion.");
+
+            // 2. Verify UnitView 3-LOD rig, GunPitch elevation, BarrelRecoil stroke, T-shaped muzzle-brake blast, and 0-alloc flight
+            HeightMap map = HeightMap.CreatePrototype();
+            UnitCatalog catalog = ColdWarContent.LoadCatalog();
+            UnitViewSet unitViews = new(parent, map, catalog);
+            CombatEffects effects = new(map);
+            parent.AddChild(effects);
+
+            ushort m109Def = catalog.RequireDefinitionIndex("m109a2");
+            ClientReplica replica = new();
+            byte[] snapBuf = new byte[WireProtocol.MaxMessageSize];
+            OwnUnitObservation howitzerObs = new(
+                new EntityId(201),
+                m109Def,
+                new NumericsVector2(30f, 30f),
+                0,
+                Health: 75,
+                Ammunition: 36,
+                GunPitchRad: Mathf.DegToRad(42f),
+                ArtilleryFlags: ArtilleryFlags.Firing);
+            int len = WireProtocol.WriteSnapshot(snapBuf, 1, 10, [howitzerObs]);
+            Require(replica.TryApply(snapBuf.AsSpan(0, len)), "Failed to apply M109A2 snapshot.");
+            unitViews.Sync(replica, 10);
+
+            Require(unitViews.Views.TryGetValue(new EntityId(201), out UnitView? m109View) && m109View is not null,
+                "UnitViewSet failed to spawn M109A2 UnitView.");
+            Require(m109View!.HasVehicleModel && m109View.LodCount == 3,
+                $"M109A2 must have 3 LODs, got {m109View.LodCount}.");
+            Require(m109View.GunPitchNode is not null && m109View.BarrelRecoilNode is not null,
+                "M109A2 UnitView must expose GunPitch and BarrelRecoil.");
+
+            CombatEventObservation launchEvent = new(
+                EventId: 8501,
+                ServerTick: 10,
+                Kind: CombatEventKind.RocketLaunched,
+                PresentationId: TubeArtilleryPresentationId,
+                Origin: new NumericsVector3(30f, 3.6f, 30f),
+                Target: new NumericsVector3(30f, 1.0f, 1230f),
+                ShooterUnitId: new EntityId(201));
+
+            effects.ProcessEvents([launchEvent], unitViews, currentTick: 10);
+            Require(effects.ActiveHowitzerBrakeJetsCount == 3,
+                $"M109A2 firing must spawn 3 volumetric muzzle-brake blast jets (forward + left/right), got {effects.ActiveHowitzerBrakeJetsCount}.");
+            Require(effects.ActiveShockwavesCount >= 1,
+                "M109A2 firing must spawn a concussive ground shockwave ring beneath the muzzle.");
+            Require(effects.ActiveRocketsCount == 1,
+                $"M109A2 firing must launch 1 ballistic 155 mm shell, got {effects.ActiveRocketsCount}.");
+            Require(m109View.RecoilAmount >= 0.55f,
+                $"M109A2 firing must trigger deep 155 mm barrel recoil, got {m109View.RecoilAmount:F3}.");
+
+            bool foundBallisticShell = false;
+            for (int i = 0; i < effects.Rockets.Length; i++)
+            {
+                if (!effects.Rockets[i].Active) continue;
+                foundBallisticShell = true;
+                Require(effects.Rockets[i].IsHowitzerShell, "M109A2 projectile must be marked as IsHowitzerShell.");
+                Require(!effects.Rockets[i].FlameMesh.Visible && !effects.Rockets[i].GlowMesh.Visible,
+                    "155 mm howitzer shell must not render a rocket motor flame.");
+            }
+            Require(foundBallisticShell, "Active 155 mm ballistic shell missing from rocket pool.");
+
+            // Warm up steady-state loop and assert zero managed allocations
+            effects.Update(0.05);
+            effects.Update(0.05);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 30; f++)
+            {
+                effects.Update(0.016);
+                m109View.UpdateRecoil(0.016);
+            }
+            long alloc = GC.GetAllocatedBytesForCurrentThread() - before;
+            Require(alloc == 0L, $"M109A2 shell flight and recoil recovery allocated {alloc} bytes.");
+
+            // 155 mm HE impact event
+            CombatEventObservation impactEvent = new(
+                EventId: 8502,
+                ServerTick: 140,
+                Kind: CombatEventKind.ArtilleryImpact,
+                PresentationId: TubeArtilleryPresentationId,
+                Origin: new NumericsVector3(30f, 3.6f, 30f),
+                Target: new NumericsVector3(30f, 1.0f, 1230f),
+                ShooterUnitId: new EntityId(201));
+            effects.ProcessEvents([impactEvent], unitViews, currentTick: 140);
+            Require(effects.ActiveExplosionsCount > 0 && effects.ActiveShockwavesCount > 0 && effects.ActiveArtilleryCratersCount > 0,
+                "155 mm HE impact must spawn fireball, shockwave, and crater.");
         }
         finally
         {

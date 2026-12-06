@@ -28,7 +28,8 @@ public enum WeaponPresentationKind : byte
     SurfaceToAirMissile = 5,
     RifleAk = 6,
     AntiTankRocket = 7,
-    RotaryAutocannon = 8
+    RotaryAutocannon = 8,
+    TubeArtillery = 9
 }
 
 public static class WeaponPresentation
@@ -49,6 +50,7 @@ public static class WeaponPresentation
             (byte)WeaponPresentationKind.RifleAk => WeaponPresentationKind.RifleAk,
             (byte)WeaponPresentationKind.AntiTankRocket => WeaponPresentationKind.AntiTankRocket,
             (byte)WeaponPresentationKind.RotaryAutocannon => WeaponPresentationKind.RotaryAutocannon,
+            (byte)WeaponPresentationKind.TubeArtillery => WeaponPresentationKind.TubeArtillery,
             _ => WeaponPresentationKind.None
         };
     }
@@ -73,6 +75,9 @@ public static class WeaponPresentation
 
     public static bool IsRocketArtillery(ushort presentationId) =>
         GetKind(presentationId) == WeaponPresentationKind.RocketArtillery;
+
+    public static bool IsTubeArtillery(ushort presentationId) =>
+        GetKind(presentationId) == WeaponPresentationKind.TubeArtillery;
 
     public static bool IsSurfaceToAirMissile(ushort presentationId) =>
         GetKind(presentationId) == WeaponPresentationKind.SurfaceToAirMissile;

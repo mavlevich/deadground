@@ -915,6 +915,7 @@ internal sealed partial class SelectionCard : PanelContainer
         "mg_7_62mm_pkt" => "7.62mm PKT Door Gun",
         "rifle_5_56mm_m16a1" => "5.56mm M16A1 Rifle",
         "rocket_122mm_9m22u" => "122mm 9M22U Rockets",
+        "howitzer_155mm_m185" => "155mm M185 Howitzer",
         "sam_9m37" => "9M37M IR SAM",
         "sam_mim72c" => "MIM-72C IR SAM",
         "autocannon_20mm_m168" => "20mm M168 Vulcan",

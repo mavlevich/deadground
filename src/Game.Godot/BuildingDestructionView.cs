@@ -797,6 +797,7 @@ internal sealed class BuildingDestructionView : IDisposable
             WeaponPresentationKind weaponKind = WeaponPresentation.GetKind(ev.PresentationId);
             bool heavyHit = weaponKind is WeaponPresentationKind.Cannon
                 or WeaponPresentationKind.RocketArtillery
+                or WeaponPresentationKind.TubeArtillery
                 or WeaponPresentationKind.AntiTankRocket
                 or WeaponPresentationKind.None;
 

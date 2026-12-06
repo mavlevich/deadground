@@ -650,7 +650,9 @@ public sealed class OpsCombatCatalog : IUnitCombatCatalog
                                             ? WeaponPresentationKind.SurfaceToAirMissile
                                             : string.Equals(w.PresentationKind, "rotary_autocannon", StringComparison.OrdinalIgnoreCase)
                                                 ? WeaponPresentationKind.RotaryAutocannon
-                                                : throw new InvalidOperationException($"Unsupported presentation_kind '{w.PresentationKind}'.");
+                                                : string.Equals(w.PresentationKind, "tube_artillery", StringComparison.OrdinalIgnoreCase)
+                                                    ? WeaponPresentationKind.TubeArtillery
+                                                    : throw new InvalidOperationException($"Unsupported presentation_kind '{w.PresentationKind}'.");
 
                 MissileGuidanceKind guidanceKind = ParseGuidanceKind(w.GuidanceKind);
 
@@ -1079,7 +1081,8 @@ public static class PrototypeScenario
                     !string.Equals(weapon.PresentationKind, "anti_tank_rocket", StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(weapon.PresentationKind, "rocket_artillery", StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(weapon.PresentationKind, "surface_to_air_missile", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(weapon.PresentationKind, "rotary_autocannon", StringComparison.OrdinalIgnoreCase))
+                    !string.Equals(weapon.PresentationKind, "rotary_autocannon", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(weapon.PresentationKind, "tube_artillery", StringComparison.OrdinalIgnoreCase))
                 {
                     throw new InvalidOperationException($"Unknown weapon presentation_kind '{weapon.PresentationKind}'.");
                 }

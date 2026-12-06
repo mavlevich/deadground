@@ -1,0 +1,145 @@
+{
+  "asset": "M109A2 155 mm Self-Propelled Howitzer (M185 L/39 gun with double-baffle muzzle brake)",
+  "configuration": "Combat-ready Cold War US Army 155 mm self-propelled howitzer with 7-road-wheel tracked chassis, twin rear recoil spades, rear-shifted aluminum turret with extended bustle rack, commander M2HB .50 cal pintle MG, and M185 155 mm howitzer",
+  "units": "meters",
+  "up": "+Y",
+  "forward": "-Z",
+  "right": "+X",
+  "ground_y": 0.0,
+  "node_scale": "1 on every node; no node rotation in the rest pose",
+  "color_authoring": "sRGB hex converted to linear glTF factors",
+  "vertex_colors": "rgb: tint x baked ambient occlusion, a: dirt mask",
+  "sources": [
+    "https://en.wikipedia.org/wiki/M109_howitzer",
+    "https://www.afvdatabase.com/usa/m109a2.html",
+    "https://man.fas.org/dod-101/sys/land/m109a2.htm"
+  ],
+  "reference_anchors": {
+    "hull_length_meters": 6.12,
+    "overall_length_meters": 9.12,
+    "overall_width_meters": 3.15,
+    "hull_roof_height_meters": 2.04,
+    "turret_roof_height_meters": 3.02,
+    "ground_clearance_meters": 0.45,
+    "track_gauge_meters": 2.66,
+    "track_width_meters": 0.38,
+    "road_wheels_per_side": 7,
+    "barrel_length_meters": 5.42
+  },
+  "measured": {
+    "bounds_min": [
+      -1.5725,
+      0.0,
+      -5.83
+    ],
+    "bounds_max": [
+      1.5725,
+      4.421,
+      3.39
+    ],
+    "overall_length_meters": 9.22,
+    "overall_width_meters": 3.145,
+    "combat_rest_height_meters": 4.421,
+    "lowest_point_meters": 0.0
+  },
+  "rig": {
+    "TurretYaw": {
+      "role": "M109A2 rear-shifted aluminum howitzer turret",
+      "position": [
+        0.0,
+        2.04,
+        0.88
+      ],
+      "axis": "+Y",
+      "rotation_y_range_degrees": [
+        -180.0,
+        180.0
+      ],
+      "continuous_traverse": true,
+      "note": "positive rotation about +Y turns the turret to the left"
+    },
+    "GunPitch": {
+      "role": "155 mm M185 howitzer elevation cradle and external recoil cylinders",
+      "parent": "TurretYaw",
+      "local_position": [
+        0.0,
+        0.48,
+        -1.16
+      ],
+      "rest_world_position": [
+        0.0,
+        2.52,
+        -0.28
+      ],
+      "axis": "+X",
+      "rotation_x_range_degrees": [
+        -3.0,
+        75.0
+      ],
+      "note": "positive rotation about +X elevates the 155 mm howitzer skyward"
+    },
+    "BarrelRecoil": {
+      "role": "155 mm M185 L/39 barrel, bore evacuator, and double-baffle muzzle brake",
+      "parent": "GunPitch",
+      "local_position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "axis": "+Z",
+      "note": "translates +Z along the elevated bore axis during heavy 155 mm recoil"
+    },
+    "Muzzle": {
+      "parent": "BarrelRecoil",
+      "role": "155 mm muzzle flash, lateral muzzle-brake jets, and ballistic shell origin",
+      "local_position": [
+        0.0,
+        0.0,
+        -5.54
+      ]
+    },
+    "tracks": {
+      "left_parent": "LeftTrack",
+      "right_parent": "RightTrack",
+      "motion_mesh_pattern": "*_Motion_*"
+    }
+  },
+  "lods": [
+    {
+      "file": "m109a2.glb",
+      "triangles": 17088,
+      "vertices": 23505,
+      "mesh_parts": 41,
+      "materials": 13,
+      "bytes": 1487780,
+      "lod": 0,
+      "triangle_budget": 18500,
+      "track_pattern_cycle": 0.2982101949492005,
+      "role": "close"
+    },
+    {
+      "file": "m109a2_lod1.glb",
+      "triangles": 4662,
+      "vertices": 5415,
+      "mesh_parts": 37,
+      "materials": 12,
+      "bytes": 349760,
+      "lod": 1,
+      "triangle_budget": 5400,
+      "role": "rts"
+    },
+    {
+      "file": "m109a2_lod2.glb",
+      "triangles": 1670,
+      "vertices": 2541,
+      "mesh_parts": 23,
+      "materials": 8,
+      "bytes": 153536,
+      "lod": 2,
+      "triangle_budget": 1900,
+      "role": "distant"
+    }
+  ],
+  "track_gauge_meters": 2.66,
+  "track_wrap_meters": 818.2887749406061
+}
