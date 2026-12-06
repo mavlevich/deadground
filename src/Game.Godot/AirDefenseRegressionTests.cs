@@ -104,7 +104,7 @@ internal static class AirDefenseRegressionTests
             {
                 if (fx.Tracers[i].Active) activeTracers++;
             }
-            Require(activeTracers == 10, $"M163 VADS Vulcan burst must emit 10 staggered 20 mm tracers, got {activeTracers}.");
+            Require(activeTracers == 24, $"M163 VADS Vulcan burst must emit 24 rapid-fire 20 mm tracers, got {activeTracers}.");
             unitViews.Views.Remove(new EntityId(77));
         }
         finally

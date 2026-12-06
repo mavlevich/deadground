@@ -28,7 +28,7 @@ public static class ProvingGroundScenario
         ("F1: AK-74 & Run Range", new Vector2(440f, 520f), 125f),
         ("F2: RPG-7V Anti-Tank Range", new Vector2(1480f, 640f), 170f),
         ("F3: Urban Panelka CQB", new Vector2(1024f, 1080f), 155f),
-        ("F4: Armor, Heli & Grad", new Vector2(460f, 1520f), 210f),
+        ("F4: Armor, Heli, AA & Arty", new Vector2(460f, 1520f), 210f),
         ("F5: Forest & Bridge", new Vector2(1560f, 1540f), 160f),
     ];
 
@@ -236,10 +236,8 @@ public static class ProvingGroundScenario
             int ammo = catalog.GetAmmoCapacity(def);
             float speed = def.Speed > 0f ? def.Speed : 18.0f;
             EntityId id = world.CreateUnit(owner, idx, new Vector2(x, z), speed, def.MaxHealth, ammo, yaw, passengerCapacity: def.PassengerCapacity);
-            if (stance.HasValue)
-            {
-                world.SetFireStance(id, stance.Value);
-            }
+            FireStance resolvedStance = stance ?? (owner == 1 ? FireStance.ReturnFire : FireStance.HoldFire);
+            world.SetFireStance(id, resolvedStance);
             return id;
         }
 
@@ -305,25 +303,37 @@ public static class ProvingGroundScenario
         Spawn(2, "m60a1", 1018f, 1158f, faceSouth, FireStance.HoldFire);
 
         // =========================================================================
-        // ZONE 4 (F4): Armor, Air-Assault CH-47D, Grad & Strela-10 (X ~ 460, Z ~ 1440..1860)
+        // ZONE 4 (F4): Armor, Air-Assault Helis, M109A2/Grad Arty & M163 VADS AA (X ~ 460, Z ~ 1375..1860)
         // =========================================================================
-        Spawn(1, "t62", 430f, 1440f, faceNorth);
-        Spawn(1, "t62", 455f, 1440f, faceNorth);
-        Spawn(1, "btr70", 480f, 1440f, faceNorth);
-        Spawn(1, "brdm2", 505f, 1440f, faceNorth);
-        Spawn(1, "bm21", 400f, 1390f, faceNorth);
+        Spawn(1, "t62", 430f, 1440f, faceNorth, FireStance.ReturnFire);
+        Spawn(1, "t62", 455f, 1440f, faceNorth, FireStance.ReturnFire);
+        Spawn(1, "btr70", 480f, 1440f, faceNorth, FireStance.ReturnFire);
+        Spawn(1, "brdm2", 505f, 1440f, faceNorth, FireStance.ReturnFire);
+        Spawn(1, "m109a2", 358f, 1390f, faceNorth);
+        Spawn(1, "m109a2", 378f, 1390f, faceNorth);
+        Spawn(1, "bm21", 402f, 1390f, faceNorth);
         Spawn(1, "strela10", 525f, 1390f, faceNorth);
-        EntityId ch47 = Spawn(1, "ch47d", 465f, 1375f, faceNorth);
+        Spawn(1, "m163_vads", 548f, 1390f, faceNorth, FireStance.ReturnFire);
+        Spawn(1, "m163_vads", 570f, 1390f, faceNorth, FireStance.ReturnFire);
+        EntityId ch47 = Spawn(1, "ch47d", 462f, 1365f, faceNorth);
         for (int r = 0; r < 4; r++)
         {
-            EntityId trooper = Spawn(1, "soviet_rifleman", 465f, 1375f, faceNorth);
+            EntityId trooper = Spawn(1, "soviet_rifleman", 462f, 1365f, faceNorth);
             world.Board(ch47, trooper);
         }
+        Spawn(1, "mi8mt", 495f, 1365f, faceNorth);
+        Spawn(1, "mi8mt", 522f, 1365f, faceNorth);
 
+        // OPFOR armor target column straight north (HoldFire on spawn; great target for M109A2 / Grad!)
         Spawn(2, "m60a1", 435f, 1860f, faceSouth, FireStance.HoldFire);
         Spawn(2, "m60a1", 475f, 1860f, faceSouth, FireStance.HoldFire);
         Spawn(2, "m113a1", 415f, 1830f, faceSouth, FireStance.HoldFire);
         Spawn(2, "m113a1", 495f, 1830f, faceSouth, FireStance.HoldFire);
+
+        // OPFOR AA battery on east flank (HoldFire on spawn until ordered or F6 toggles OPFOR stance)
+        Spawn(2, "m163_vads", 615f, 1835f, faceSouth, FireStance.HoldFire);
+        Spawn(2, "m163_vads", 655f, 1835f, faceSouth, FireStance.HoldFire);
+        Spawn(2, "m48_chaparral", 635f, 1865f, faceSouth, FireStance.HoldFire);
 
         // =========================================================================
         // ZONE 5 (F5): Forest, Canal & Bridge Navigation (X ~ 1560, Z ~ 1500..1670)

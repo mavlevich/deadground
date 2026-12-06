@@ -93,10 +93,10 @@ IDLER = (1.96, 0.66, 0.235)
 TURRET_POS = (0.0, REFERENCE_ROOF_HEIGHT, 0.44)
 TRUNNION_LOCAL = (0.0, 0.60, -0.10)         # world (0.0, 2.43, 0.34)
 BARREL_CLUSTER_LOCAL = (0.0, 0.0, -0.24)    # child of GunPitch, spins around -Z
-BARREL_LENGTH = 1.52
-BARREL_RING_RADIUS = 0.058
-BARREL_RADIUS = 0.017
-MUZZLE_Z = BARREL_CLUSTER_LOCAL[2] - BARREL_LENGTH - 0.04  # -1.80 m in GunPitch local
+BARREL_LENGTH = 1.72
+BARREL_RING_RADIUS = 0.080
+BARREL_RADIUS = 0.022
+MUZZLE_Z = BARREL_CLUSTER_LOCAL[2] - BARREL_LENGTH - 0.04  # -2.00 m in GunPitch local
 
 ELEVATION_MIN_DEG = -5.0
 ELEVATION_MAX_DEG = 80.0
@@ -109,7 +109,8 @@ def materials(m):
         "paint": m.material("Vads_Paint", "50543d", metal=0.08, rough=0.82),
         "paint_dark": m.material("Vads_PaintDark", "434733", metal=0.06, rough=0.85),
         "radome": m.material("Vads_Radome", "3b4034", metal=0.04, rough=0.72),
-        "gunmetal": m.material("Vads_Gunmetal", "2c302c", metal=0.58, rough=0.46),
+        "gunmetal": m.material("Vads_Gunmetal", "4d5350", metal=0.72, rough=0.38),
+        "machined": m.material("Vads_MachinedSteel", "737a76", metal=0.78, rough=0.30),
         "rubber": m.material("Vads_Rubber", "2d2d29", rough=0.96),
         "track": m.material("Vads_TrackSteel", "42423b", metal=0.38, rough=0.78),
         "steel": m.material("Vads_DarkSteel", "353831", metal=0.34, rough=0.68),
@@ -448,43 +449,56 @@ def build_turret(m, turret, mats, lod):
 
 def build_vulcan_cannon(m, pitch, barrel_spin, mats, lod):
     gunmetal = mats["gunmetal"]
+    machined = mats["machined"]
     steel = mats["steel"]
     paint_dark = mats["paint_dark"]
     brass = mats["brass"]
 
     # 1. Non-spinning M168 gun cradle, receiver housing, electric drive motor, and linkless feed chute (under GunPitch)
-    m.add_cylinder("ReceiverHousing", 0.145, 0.58, (0.0, 0.0, 0.04), steel, "z", (16, 10, 6)[lod], parent=pitch)
-    m.add_box("GunCradleFrame", (0.34, 0.22, 0.44), (0.0, -0.04, 0.02), paint_dark, pitch, tint=0.90)
+    m.add_cylinder("ReceiverHousing", 0.165, 0.58, (0.0, 0.0, 0.04), steel, "z", (16, 10, 6)[lod], parent=pitch)
+    m.add_box("GunCradleFrame", (0.36, 0.24, 0.46), (0.0, -0.04, 0.02), paint_dark, pitch, tint=0.90)
     if lod < 2:
         # Side electric drive motor + linkless ammunition feeder chute housing
-        m.add_cylinder("DriveMotor", 0.072, 0.34, (-0.18, -0.06, 0.08), steel, "z", (12, 8, 6)[lod], parent=pitch)
-        m.add_box("FeedChute", (0.14, 0.24, 0.22), (0.17, -0.10, 0.12), brass, pitch, tint=0.88)
-        m.add_box("BreechCap", (0.24, 0.24, 0.10), (0.0, 0.0, 0.35), gunmetal, pitch)
+        m.add_cylinder("DriveMotor", 0.078, 0.36, (-0.20, -0.06, 0.08), steel, "z", (12, 8, 6)[lod], parent=pitch)
+        m.add_box("FeedChute", (0.14, 0.24, 0.22), (0.19, -0.10, 0.12), brass, pitch, tint=0.88)
+        m.add_box("BreechCap", (0.26, 0.26, 0.10), (0.0, 0.0, 0.35), gunmetal, pitch)
 
     # 2. Rotating 6-barrel M168 Vulcan cluster (under BarrelSpin -> spins around local -Z!)
     barrel_sides = (10, 6, 4)[lod]
     barrel_mid_z = -BARREL_LENGTH / 2.0
     if lod < 2:
-        # All 6 individual 20 mm barrels arranged in a crisp 60-degree rotary ring
+        # All 6 individual 20 mm barrels arranged in a crisp 60-degree rotary ring with clear daylight gaps
         for i in range(6):
             angle = i * math.tau / 6.0
             bx = math.cos(angle) * BARREL_RING_RADIUS
             by = math.sin(angle) * BARREL_RING_RADIUS
+            # Slight alternating sheen on opposing barrels makes high-speed Gatling rotation unmistakable
+            b_mat = machined if (i % 3 == 0) else gunmetal
             m.add_cylinder(
                 f"VulcanBarrel_{i + 1}",
                 BARREL_RADIUS,
                 BARREL_LENGTH,
                 (bx, by, barrel_mid_z),
-                gunmetal,
+                b_mat,
                 "z",
                 barrel_sides,
                 parent=barrel_spin,
             )
             if lod == 0:
-                # Dark bore opening at each individual muzzle tip
+                # Individual muzzle flash-collar sleeve + dark bore opening at each barrel tip
+                m.add_cylinder(
+                    f"VulcanMuzzleTip_{i + 1}",
+                    BARREL_RADIUS * 1.18,
+                    0.075,
+                    (bx, by, -BARREL_LENGTH + 0.035),
+                    steel,
+                    "z",
+                    8,
+                    parent=barrel_spin,
+                )
                 m.add_disc(
                     f"VulcanBore_{i + 1}",
-                    BARREL_RADIUS * 0.62,
+                    BARREL_RADIUS * 0.65,
                     (bx, by, -BARREL_LENGTH - 0.002),
                     mats["cavity"],
                     "z",
@@ -496,12 +510,20 @@ def build_vulcan_cannon(m, pitch, barrel_spin, mats, lod):
         # LOD2 distant silhouette: crisp hexagonal rotary bundle cylinder + front muzzle ring
         m.add_cylinder("VulcanBundleLod2", BARREL_RING_RADIUS + BARREL_RADIUS, BARREL_LENGTH, (0.0, 0.0, barrel_mid_z), gunmetal, "z", 6, parent=barrel_spin)
 
-    # 3. Signature circular slotted Vulcan barrel clamps (breech rotor collar, mid clamp, and muzzle clamp)
-    clamp_r = BARREL_RING_RADIUS + BARREL_RADIUS + 0.018
+    # 3. Signature circular slotted Vulcan barrel clamps (breech rotor, mid clamp, forward clamp, muzzle collar)
+    clamp_r = BARREL_RING_RADIUS + BARREL_RADIUS + 0.016
     clamp_sides = (16, 10, 6)[lod]
-    m.add_cylinder("RotorCollar", clamp_r + 0.025, 0.12, (0.0, 0.0, -0.06), steel, "z", clamp_sides, parent=barrel_spin)
-    m.add_cylinder("MidBarrelClamp", clamp_r, 0.09, (0.0, 0.0, -0.78), steel, "z", clamp_sides, parent=barrel_spin)
-    m.add_cylinder("MuzzleClamp", clamp_r + 0.008, 0.11, (0.0, 0.0, -BARREL_LENGTH + 0.06), steel, "z", clamp_sides, parent=barrel_spin)
+    m.add_cylinder("RotorCollar", clamp_r + 0.028, 0.13, (0.0, 0.0, -0.06), steel, "z", clamp_sides, parent=barrel_spin)
+    m.add_cylinder("MidBarrelClamp", clamp_r, 0.085, (0.0, 0.0, -0.68), machined, "z", clamp_sides, parent=barrel_spin)
+    m.add_cylinder("FwdBarrelClamp", clamp_r, 0.085, (0.0, 0.0, -1.24), machined, "z", clamp_sides, parent=barrel_spin)
+    m.add_cylinder("MuzzleClamp", clamp_r + 0.006, 0.095, (0.0, 0.0, -BARREL_LENGTH + 0.14), steel, "z", clamp_sides, parent=barrel_spin)
+    if lod == 0:
+        # Three radial clamp bolt lugs spaced 120 deg apart so cluster spin reads clearly in motion
+        for i in range(3):
+            angle = i * math.tau / 3.0
+            lx = math.cos(angle) * (clamp_r + 0.014)
+            ly = math.sin(angle) * (clamp_r + 0.014)
+            m.add_box(f"ClampLug_{i + 1}", (0.032, 0.032, 0.11), (lx, ly, -BARREL_LENGTH + 0.14), steel, barrel_spin)
 
 
 # ----------------------------------------------------------------------------

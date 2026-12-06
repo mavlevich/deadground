@@ -24,7 +24,7 @@
     "track_gauge_meters": 2.16,
     "track_width_meters": 0.38,
     "road_wheels_per_side": 5,
-    "barrel_length_meters": 1.52,
+    "barrel_length_meters": 1.72,
     "barrel_count": 6
   },
   "measured": {
@@ -97,7 +97,7 @@
       "local_position": [
         0.0,
         0.0,
-        -1.8
+        -2.0
       ]
     },
     "tracks": {
@@ -109,11 +109,11 @@
   "lods": [
     {
       "file": "m163_vads.glb",
-      "triangles": 14419,
-      "vertices": 20768,
-      "mesh_parts": 36,
-      "materials": 13,
-      "bytes": 1312764,
+      "triangles": 14715,
+      "vertices": 21112,
+      "mesh_parts": 37,
+      "materials": 14,
+      "bytes": 1331232,
       "lod": 0,
       "triangle_budget": 18000,
       "track_pattern_cycle": 0.2666351066675026,
@@ -121,22 +121,22 @@
     },
     {
       "file": "m163_vads_lod1.glb",
-      "triangles": 3918,
-      "vertices": 4828,
-      "mesh_parts": 34,
-      "materials": 13,
-      "bytes": 315324,
+      "triangles": 3958,
+      "vertices": 4870,
+      "mesh_parts": 35,
+      "materials": 14,
+      "bytes": 318664,
       "lod": 1,
       "triangle_budget": 5200,
       "role": "rts"
     },
     {
       "file": "m163_vads_lod2.glb",
-      "triangles": 1492,
-      "vertices": 2340,
-      "mesh_parts": 21,
-      "materials": 8,
-      "bytes": 140172,
+      "triangles": 1516,
+      "vertices": 2366,
+      "mesh_parts": 22,
+      "materials": 9,
+      "bytes": 142696,
       "lod": 2,
       "triangle_budget": 1800,
       "role": "distant"
