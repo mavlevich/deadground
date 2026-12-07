@@ -115,6 +115,26 @@ class QualityGuardsTests(unittest.TestCase):
         guard.check_text_content("tests/Benchmarks/Program.cs", bad_test, errors)
         self.assertEqual(errors, [])
 
+    def test_guards_shader_tbdr_screen_depth_reads(self) -> None:
+        errors: list[str] = []
+        bad_shader = (
+            "shader_type spatial;\n"
+            "uniform sampler2D depth_tex : hint_depth_texture, filter_linear;\n"
+        ).encode("utf-8")
+        guard.check_text_content("src/Game.Godot/Sample.gdshader", bad_shader, errors)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("hint_depth_texture", errors[0])
+
+        # Commented mentions and explicit opt-in marker pass cleanly
+        allowed_shader = (
+            "shader_type spatial;\n"
+            "// No hint_depth_texture stall here\n"
+            "uniform sampler2D scr : hint_screen_texture; // perf-guard: allow-screen-read\n"
+        ).encode("utf-8")
+        errors.clear()
+        guard.check_text_content("src/Game.Godot/Sample.gdshader", allowed_shader, errors)
+        self.assertEqual(errors, [])
+
     def test_commit_msg_rules(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             msg = Path(td) / "COMMIT_EDITMSG"

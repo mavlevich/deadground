@@ -7,6 +7,8 @@ Checks:
    tests/Benchmarks/) must be lexically inside an active NoGcAllocationWindow using scope.
 3. No whitespace/conflict-marker errors when running in staged or diff-base mode.
 4. No AI attribution or Co-Authored-By trailers in commit messages.
+5. No accidental hint_depth_texture or hint_screen_texture reads in .gdshader files (causes Metal TBDR
+   MSAA resolve flushes on Apple Silicon) unless opted in with 'perf-guard: allow-screen-read'.
 """
 
 from __future__ import annotations
@@ -19,6 +21,8 @@ from pathlib import Path
 
 FORBIDDEN_DASHES = ("\u2013", "\u2014")
 ALLOC_CALL_RE = re.compile(r"\bGC\s*\.\s*GetAllocatedBytesForCurrentThread\b")
+SHADER_TBDR_FLUSH_RE = re.compile(r"\b(?:hint_depth_texture|hint_screen_texture)\b")
+SHADER_ALLOW_MARKER = "perf-guard: allow-screen-read"
 USING_DECL_RE = re.compile(
     r"\busing\s+(?:var|NoGcAllocationWindow\??)\s+\w+\s*=\s*[^;]*(?:new\s+NoGcAllocationWindow\s*\(|new\s*\()"
 )
@@ -174,6 +178,37 @@ def find_forbidden_dashes(text: str) -> list[tuple[int, str]]:
     return hits
 
 
+def find_shader_tbdr_flushes(text: str) -> list[tuple[int, str]]:
+    """Return 1-based lines in .gdshader files that read screen/depth textures without an explicit opt-in."""
+    if not SHADER_TBDR_FLUSH_RE.search(text):
+        return []
+    hits: list[tuple[int, str]] = []
+    in_block_comment = False
+    for line_no, raw_line in enumerate(text.splitlines(), start=1):
+        code_part = raw_line
+        if in_block_comment:
+            end_idx = code_part.find("*/")
+            if end_idx == -1:
+                continue
+            code_part = code_part[end_idx + 2 :]
+            in_block_comment = False
+        while "/*" in code_part:
+            start_idx = code_part.find("/*")
+            end_idx = code_part.find("*/", start_idx + 2)
+            if end_idx == -1:
+                code_part = code_part[:start_idx]
+                in_block_comment = True
+                break
+            code_part = code_part[:start_idx] + code_part[end_idx + 2 :]
+        slash_idx = code_part.find("//")
+        if slash_idx != -1:
+            code_part = code_part[:slash_idx]
+        match = SHADER_TBDR_FLUSH_RE.search(code_part)
+        if match and SHADER_ALLOW_MARKER not in raw_line:
+            hits.append((line_no, match.group(0)))
+    return hits
+
+
 def check_text_content(rel_path: str, data: bytes, errors: list[str]) -> None:
     if is_binary(data):
         return
@@ -187,6 +222,13 @@ def check_text_content(rel_path: str, data: bytes, errors: list[str]) -> None:
             errors.append(
                 f"{rel_path}:{line_no}: calls GC.GetAllocatedBytesForCurrentThread outside an active NoGcAllocationWindow scope. "
                 "Wrap each zero-allocation measurement in NoGcAllocationWindow to avoid parallel GC flakes."
+            )
+    normalized = rel_path.replace("\\", "/")
+    if normalized.endswith(".gdshader"):
+        for line_no, hint_name in find_shader_tbdr_flushes(text):
+            errors.append(
+                f"{rel_path}:{line_no}: uses {hint_name}, which triggers a full-screen Metal TBDR MSAA resolve flush. "
+                "Prefer vertex-baked depth or alpha blending, or document why it is required with '// perf-guard: allow-screen-read'."
             )
 
 

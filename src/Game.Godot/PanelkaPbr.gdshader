@@ -1,11 +1,11 @@
 shader_type spatial;
 render_mode cull_back, diffuse_lambert;
 
-uniform sampler2D concrete_albedo : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D concrete_normal : hint_normal, filter_linear_mipmap, repeat_enable;
-uniform sampler2D roof_albedo : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D roof_normal : hint_normal, filter_linear_mipmap, repeat_enable;
-uniform sampler2D macro_tex : filter_linear_mipmap, repeat_enable;
+uniform sampler2D concrete_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D concrete_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D roof_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D roof_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D macro_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D fog_texture : filter_linear, repeat_disable;
 
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
@@ -101,16 +101,24 @@ void fragment() {
         rough = mix(0.88, 0.24, wetness);
         spec = mix(0.08, 0.58, wetness);
     } else {
-        // Triplanar precast concrete PBR albedo + micro-relief normal map (works seamlessly on walls, balconies, and rubble)
+        // Fast single-axis concrete PBR mapping on axis-aligned walls/roofs (99% of intact buildings: 1 albedo + 1 normal tap),
+        // falling back to full 3-tap triplanar strictly on angled rubble fragments (cuts building texture bandwidth 3x).
         const float tile = 0.24;
         vec2 uv_x = local_pos.zy * tile;
         vec2 uv_y = local_pos.xz * tile;
         vec2 uv_z = local_pos.xy * tile;
 
-        vec3 alb_x = texture(concrete_albedo, uv_x).rgb;
-        vec3 alb_y = texture(concrete_albedo, uv_y).rgb;
-        vec3 alb_z = texture(concrete_albedo, uv_z).rgb;
-        vec3 conc_alb = alb_x * w_tri.x + alb_y * w_tri.y + alb_z * w_tri.z;
+        float max_n = max(n_loc.x, max(n_loc.y, n_loc.z));
+        vec3 conc_alb;
+        if (max_n > 0.92) {
+            vec2 dom_uv = (n_loc.x >= n_loc.y && n_loc.x >= n_loc.z) ? uv_x : (n_loc.y >= n_loc.z ? uv_y : uv_z);
+            conc_alb = texture(concrete_albedo, dom_uv).rgb;
+        } else {
+            vec3 alb_x = texture(concrete_albedo, uv_x).rgb;
+            vec3 alb_y = texture(concrete_albedo, uv_y).rgb;
+            vec3 alb_z = texture(concrete_albedo, uv_z).rgb;
+            conc_alb = alb_x * w_tri.x + alb_y * w_tri.y + alb_z * w_tri.z;
+        }
 
         // Broad multi-building weathering + vertical rainwater streaks + ground plinth splash-back grime
         vec4 macro = texture(macro_tex, world_pos.xz * 0.035 + vec2(0.0, local_pos.y * 0.045));
@@ -127,15 +135,29 @@ void fragment() {
         vec3 tint = (is_soot || is_metal) ? vec3(1.0) : v_building_tint;
         col = vc * tint * (conc_alb * 1.18) * mix(0.90, 1.10, macro.g) * weather;
 
-        // Triplanar concrete normal perturbation on close/mid RTS zoom
+        // Concrete normal perturbation on close/mid RTS zoom (single tap on axis-aligned walls, triplanar on rubble)
         if (norm_fade > 0.01 && !is_soot) {
-            vec2 nx = texture(concrete_normal, uv_x).xy * 2.0 - 1.0;
-            vec2 ny = texture(concrete_normal, uv_y).xy * 2.0 - 1.0;
-            vec2 nz = texture(concrete_normal, uv_z).xy * 2.0 - 1.0;
-            vec3 n_off_loc =
-                vec3(0.0, nx.y, nx.x) * w_tri.x +
-                vec3(ny.x, 0.0, ny.y) * w_tri.y +
-                vec3(nz.x, nz.y, 0.0) * w_tri.z;
+            vec3 n_off_loc;
+            if (max_n > 0.92) {
+                if (n_loc.x >= n_loc.y && n_loc.x >= n_loc.z) {
+                    vec2 nx = texture(concrete_normal, uv_x).xy * 2.0 - 1.0;
+                    n_off_loc = vec3(0.0, nx.y, nx.x);
+                } else if (n_loc.y >= n_loc.z) {
+                    vec2 ny = texture(concrete_normal, uv_y).xy * 2.0 - 1.0;
+                    n_off_loc = vec3(ny.x, 0.0, ny.y);
+                } else {
+                    vec2 nz = texture(concrete_normal, uv_z).xy * 2.0 - 1.0;
+                    n_off_loc = vec3(nz.x, nz.y, 0.0);
+                }
+            } else {
+                vec2 nx = texture(concrete_normal, uv_x).xy * 2.0 - 1.0;
+                vec2 ny = texture(concrete_normal, uv_y).xy * 2.0 - 1.0;
+                vec2 nz = texture(concrete_normal, uv_z).xy * 2.0 - 1.0;
+                n_off_loc =
+                    vec3(0.0, nx.y, nx.x) * w_tri.x +
+                    vec3(ny.x, 0.0, ny.y) * w_tri.y +
+                    vec3(nz.x, nz.y, 0.0) * w_tri.z;
+            }
             vec3 n_off_world = (MODEL_MATRIX * vec4(n_off_loc, 0.0)).xyz;
             vec3 perturbed = normalize(wnorm + n_off_world * (0.42 * norm_fade));
             NORMAL = normalize(mat3(VIEW_MATRIX) * perturbed);

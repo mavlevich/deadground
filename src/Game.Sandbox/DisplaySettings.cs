@@ -49,11 +49,13 @@ public sealed record DisplaySettings(
     AmbientOcclusionPreset AmbientOcclusion = AmbientOcclusionPreset.Auto)
 {
     public const float AutoRenderTargetPixels = 2560f * 1440f;
+    public const float UltraHiDpiAutoRenderTargetPixels = 2_450_000f;
     public const float MsaaAutoCutoffPixels = 3_700_000f;
     public const float MinAutoRenderScale = 0.35f;
     public const float MinDiagnosticRenderScale = 0.25f;
     public const float MaxAutoRenderScale = 1.0f;
     public const long LargeOutputBilinearCutoffPixels = 4_000_000L;
+    public const long UltraHiDpiOutputCutoffPixels = 10_000_000L;
     public static readonly int[] ValidFpsLimits = [0, 30, 60, 120, 144, 165, 240];
     public static readonly (string Id, string Label)[] EnvironmentProfileCatalog =
     [
@@ -151,8 +153,11 @@ public sealed record DisplaySettings(
             case RenderScalePreset.Auto:
             default:
                 if (windowWidth <= 0 || windowHeight <= 0) return 1.0f;
-                float windowPixels = (float)windowWidth * windowHeight;
-                return Math.Clamp(MathF.Sqrt(AutoRenderTargetPixels / windowPixels), MinAutoRenderScale, MaxAutoRenderScale);
+                long outputPixels = (long)windowWidth * windowHeight;
+                float targetPixels = outputPixels >= UltraHiDpiOutputCutoffPixels
+                    ? UltraHiDpiAutoRenderTargetPixels
+                    : AutoRenderTargetPixels;
+                return Math.Clamp(MathF.Sqrt(targetPixels / outputPixels), MinAutoRenderScale, MaxAutoRenderScale);
         }
     }
 
@@ -183,6 +188,10 @@ public sealed record DisplaySettings(
             case AntiAliasingPreset.Auto:
             default:
                 if (windowWidth <= 0 || windowHeight <= 0) return 2;
+                long outputPixels = (long)windowWidth * windowHeight;
+                // On 5K/6K Retina outputs (>= 10M pixels, e.g. 6880x2880), swapchain blit bandwidth is already high;
+                // use screen-space FXAA in Auto mode to avoid MSAA 2x sample-resolve bottlenecks on integrated GPUs.
+                if (outputPixels >= UltraHiDpiOutputCutoffPixels) return 0;
                 float scale = Math.Clamp(effectiveRenderScale, MinDiagnosticRenderScale, MaxAutoRenderScale);
                 float internalPixels = (windowWidth * scale) * (windowHeight * scale);
                 return internalPixels > MsaaAutoCutoffPixels ? 0 : 2;
@@ -237,6 +246,22 @@ public sealed record DisplaySettings(
         // Auto disables expensive screen-space SSAO on large/HiDPI outputs (>= 4.0M output pixels, including 2560x1600 Retina)
         long outputPixels = (long)Math.Max(0, windowWidth) * Math.Max(0, windowHeight);
         return outputPixels < LargeOutputBilinearCutoffPixels;
+    }
+
+    public static bool ResolveGlowEnabled(
+        EnvironmentQuality quality,
+        bool profileGlowEnabled,
+        int windowWidth,
+        int windowHeight)
+    {
+        if (!profileGlowEnabled || quality == EnvironmentQuality.Low)
+        {
+            return false;
+        }
+
+        // Disable multi-pass bloom mip chains on 5K/6K Retina outputs (>= 10M pixels) to protect frame pacing
+        long outputPixels = (long)Math.Max(0, windowWidth) * Math.Max(0, windowHeight);
+        return outputPixels < UltraHiDpiOutputCutoffPixels;
     }
 
     public static DisplaySettings CreateDefault() => new();

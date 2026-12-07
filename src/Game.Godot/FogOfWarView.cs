@@ -24,13 +24,13 @@ shader_type spatial;
 render_mode cull_back, diffuse_burley;
 
 uniform sampler2D fog_texture : filter_linear, repeat_disable;
-uniform sampler2D meadow_albedo : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D meadow_normal : hint_normal, filter_linear_mipmap, repeat_enable;
-uniform sampler2D dry_albedo : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D dry_normal : hint_normal, filter_linear_mipmap, repeat_enable;
-uniform sampler2D slope_albedo : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D slope_normal : hint_normal, filter_linear_mipmap, repeat_enable;
-uniform sampler2D macro_tex : filter_linear_mipmap, repeat_enable;
+uniform sampler2D meadow_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D meadow_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D dry_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D dry_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D slope_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D slope_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D macro_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 
 uniform vec2 map_size;
 uniform bool fog_enabled = true;
@@ -80,7 +80,10 @@ void fragment() {
         if (h_above_water < 1.85) {
             // Medium & fine shoreline irregularity breaks up uniform contour sand stripes into natural coves and grassy headlands
             vec4 macro_shore = texture(macro_tex, xz * 0.022);
-            vec4 macro_edge = px_size < 1.2 ? texture(macro_tex, rot_xz * 0.072 + vec2(0.17, 0.43)) : macro_shore;
+            float shore_edge_fade = smoothstep(1.40, 0.70, px_size);
+            vec4 macro_edge = shore_edge_fade > 0.001
+                ? mix(macro_shore, texture(macro_tex, rot_xz * 0.072 + vec2(0.17, 0.43)), shore_edge_fade)
+                : macro_shore;
             float shore_warp = (macro_shore.a - 0.5) * 0.65 + (macro_edge.g - 0.5) * 0.45 + (macro_mid.a - 0.5) * 0.35;
             float cove_sand = smoothstep(0.36, 0.72, macro_shore.r * 0.62 + macro_mid.g * 0.38);
             float h_warped = h_above_water + shore_warp * 0.42;
@@ -98,9 +101,11 @@ void fragment() {
         }
     }
 
-    // Distance-culled normals save 3 texture fetches per pixel at wide RTS zoom
-    float norm_fade = smoothstep(0.65, 0.14, px_size) * detail_strength;
+    // Continuous distance-culled normals & near detail: smooth blend prevents any camera-pan texture pop while
+    // skipping near albedo/normal fetches cleanly at wide RTS zoom.
+    float norm_fade = smoothstep(0.48, 0.12, px_size) * detail_strength;
     bool use_normals = norm_fade > 0.01;
+    float near_albedo_fade = smoothstep(0.66, 0.22, px_size);
 
     vec2 uv_meadow = xz * 0.068;
     vec2 uv_meadow_far = rot_xz * 0.019;
@@ -110,10 +115,10 @@ void fragment() {
     vec3 col_meadow = vec3(0.0);
     vec2 n_meadow = vec2(0.0);
     if (dry_mask < 0.99) {
-        col_meadow = mix(
-            texture(meadow_albedo, uv_meadow).rgb,
-            texture(meadow_albedo, uv_meadow_far).rgb,
-            0.36);
+        vec3 meadow_far = texture(meadow_albedo, uv_meadow_far).rgb;
+        col_meadow = near_albedo_fade > 0.001
+            ? mix(meadow_far, texture(meadow_albedo, uv_meadow).rgb, 0.64 * near_albedo_fade)
+            : meadow_far;
         if (use_normals) {
             n_meadow = texture(meadow_normal, uv_meadow).xy * 2.0 - 1.0;
         }
@@ -122,10 +127,10 @@ void fragment() {
     vec3 col_dry = vec3(0.0);
     vec2 n_dry = vec2(0.0);
     if (dry_mask > 0.01) {
-        col_dry = mix(
-            texture(dry_albedo, uv_dry).rgb,
-            texture(dry_albedo, uv_dry_far).rgb,
-            0.38);
+        vec3 dry_far = texture(dry_albedo, uv_dry_far).rgb;
+        col_dry = near_albedo_fade > 0.001
+            ? mix(dry_far, texture(dry_albedo, uv_dry).rgb, 0.62 * near_albedo_fade)
+            : dry_far;
         if (use_normals) {
             // uv_dry uses rot_xz = (0.80*x - 0.60*z, 0.60*x + 0.80*z); transform normal back to world XZ
             vec2 n_dry_uv = texture(dry_normal, uv_dry).xy * 2.0 - 1.0;
@@ -224,10 +229,10 @@ void fragment() {
         ALBEDO = base_color;
     }
 
-    float base_rough = mix(0.93, 0.28, bank_wet * 0.88);
+    float base_rough = mix(0.93, 0.20, bank_wet * 0.92);
     base_rough = min(base_rough, mix(0.93, 0.58, terrain_wetness));
     ROUGHNESS = mix(base_rough, 0.12, puddle);
-    float base_spec = max(mix(0.05, 0.48, bank_wet * 0.88), mix(0.05, 0.28, terrain_wetness));
+    float base_spec = max(mix(0.05, 0.58, bank_wet * 0.92), mix(0.05, 0.28, terrain_wetness));
     SPECULAR = mix(base_spec, 0.68, puddle);
 }
 ";

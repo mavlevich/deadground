@@ -281,7 +281,8 @@ void fragment() {
                 _sun.DirectionalShadowMode = DirectionalLight3D.ShadowMode.Parallel2Splits;
                 _sun.DirectionalShadowMaxDistance = 1600f;
                 ApplyCascadeSplits(DirectionalLight3D.ShadowMode.Parallel2Splits);
-                env.GlowEnabled = _activeProfile.Glow?.Enabled ?? false;
+                env.GlowEnabled = DisplaySettings.ResolveGlowEnabled(
+                    quality, _activeProfile.Glow?.Enabled ?? false, _outputPixelSize.X, _outputPixelSize.Y);
                 env.FogAerialPerspective = _activeProfile.Haze.AerialPerspective * 0.75f;
                 break;
 
@@ -290,7 +291,8 @@ void fragment() {
                 _sun.DirectionalShadowMode = DirectionalLight3D.ShadowMode.Parallel4Splits;
                 _sun.DirectionalShadowMaxDistance = _activeProfile.Sun.ShadowMaxDistance;
                 ApplyCascadeSplits(DirectionalLight3D.ShadowMode.Parallel4Splits);
-                env.GlowEnabled = _activeProfile.Glow?.Enabled ?? false;
+                env.GlowEnabled = DisplaySettings.ResolveGlowEnabled(
+                    quality, _activeProfile.Glow?.Enabled ?? false, _outputPixelSize.X, _outputPixelSize.Y);
                 env.FogAerialPerspective = _activeProfile.Haze.AerialPerspective;
                 break;
         }
@@ -343,12 +345,32 @@ void fragment() {
         }
     }
 
+    public int ActiveDirectionalShadowAtlasSize { get; private set; } = 4096;
+
     public void SetDisplayOutputAndSsao(AmbientOcclusionPreset preset, Vector2I outputPixelSize)
     {
         _ambientOcclusionPreset = preset;
         if (outputPixelSize is { X: > 0, Y: > 0 })
         {
             _outputPixelSize = outputPixelSize;
+            // On 5K/6K Retina ultrawide displays (>= 8.0M output pixels, e.g. 6880x2880), step down
+            // default 4096 shadow atlas to 2048 + SoftLow unless CLI benchmark overrides specify otherwise.
+            if (_benchmarkOverrides?.ShadowSize is null && _benchmarkOverrides?.ShadowFilter is null)
+            {
+                long outPx = (long)outputPixelSize.X * outputPixelSize.Y;
+                if (outPx >= 8_000_000L)
+                {
+                    ActiveDirectionalShadowAtlasSize = 2048;
+                    RenderingServer.DirectionalShadowAtlasSetSize(2048, true);
+                    RenderingServer.DirectionalSoftShadowFilterSetQuality(RenderingServer.ShadowQuality.SoftLow);
+                }
+                else
+                {
+                    ActiveDirectionalShadowAtlasSize = 4096;
+                    RenderingServer.DirectionalShadowAtlasSetSize(4096, true);
+                    RenderingServer.DirectionalSoftShadowFilterSetQuality(RenderingServer.ShadowQuality.SoftMedium);
+                }
+            }
         }
         if (_activeProfile is not null)
         {
@@ -356,6 +378,11 @@ void fragment() {
                 _ambientOcclusionPreset,
                 _activeQuality,
                 _activeProfile.Ssao?.Enabled ?? false,
+                _outputPixelSize.X,
+                _outputPixelSize.Y);
+            _worldEnvironment.Environment.GlowEnabled = DisplaySettings.ResolveGlowEnabled(
+                _activeQuality,
+                _activeProfile.Glow?.Enabled ?? false,
                 _outputPixelSize.X,
                 _outputPixelSize.Y);
         }

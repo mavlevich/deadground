@@ -30,6 +30,7 @@ public static class UstyeMapPreviewRegressionTests
             CheckCameraNavigation(preview);
             CheckCameraInput(preview);
             CheckUltrawideAnd32By9WindowPolicy(preview);
+            CheckSceneDrawCallAndRenderBudgets(preview);
 
             GD.Print("USTYE_MAP_PREVIEW_SMOKE_OK: All geometry, terrain chunks, crossings, structures, landmarks, vegetation, and camera targets verified.");
             return true;
@@ -853,5 +854,66 @@ public static class UstyeMapPreviewRegressionTests
             envView?.ApplyProfile(EnvironmentProfile.Load(origDisplaySettings.EnvironmentProfile), origDisplaySettings.Quality);
             preview.ApplyPreviewWindowPolicy();
         }
+    }
+
+    private static int CountVisualDrawNodes(Node root)
+    {
+        int count = 0;
+        if (root is MeshInstance3D || root is MultiMeshInstance3D) count++;
+        foreach (Node child in root.GetChildren())
+        {
+            count += CountVisualDrawNodes(child);
+        }
+        return count;
+    }
+
+    private static void CheckSceneDrawCallAndRenderBudgets(UstyeMapPreview preview)
+    {
+        // Guard against accidental draw-call inflation when adding urban roads, plazas, buildings, or props.
+        const uint reflectionExcludeLayer = 1u << 2;
+
+        MeshInstance3D? mergedStreets = preview.RoadsRoot.FindChild("TownStreets_Merged", false, false) as MeshInstance3D;
+        Require(mergedStreets is not null, "TownStreets_Merged missing; town streets must stay batched into one mesh.");
+        Require(mergedStreets!.CastShadow == GeometryInstance3D.ShadowCastingSetting.Off,
+            "TownStreets_Merged must not cast shadows.");
+        Require(mergedStreets.Layers == reflectionExcludeLayer,
+            "TownStreets_Merged must stay on ReflectionExcludeLayer so planar water reflections skip road ribbons.");
+
+        int directRoadMeshes = 0;
+        foreach (Node child in preview.RoadsRoot.GetChildren())
+        {
+            if (child is MeshInstance3D) directRoadMeshes++;
+        }
+        Require(directRoadMeshes <= 16,
+            $"RoadsRoot direct MeshInstance3D count ({directRoadMeshes}) exceeded budget (<= 16). Batch repeated streets.");
+
+        MeshInstance3D? mergedPlazas = preview.ContextRoot.FindChild("UrbanPlazas_Merged", false, false) as MeshInstance3D;
+        Require(mergedPlazas is not null, "UrbanPlazas_Merged missing; civic squares must stay batched into one mesh.");
+        Require(mergedPlazas!.CastShadow == GeometryInstance3D.ShadowCastingSetting.Off,
+            "UrbanPlazas_Merged must not cast shadows.");
+        Require(mergedPlazas.Layers == reflectionExcludeLayer,
+            "UrbanPlazas_Merged must stay on ReflectionExcludeLayer.");
+
+        MultiMeshInstance3D? courtyardPads = preview.ContextRoot.FindChild("CourtyardPadsBatch", false, false) as MultiMeshInstance3D;
+        Require(courtyardPads is not null, "CourtyardPadsBatch missing from ContextRoot.");
+        Require(courtyardPads!.CastShadow == GeometryInstance3D.ShadowCastingSetting.Off,
+            "CourtyardPadsBatch must not cast shadows.");
+        Require(courtyardPads.Layers == reflectionExcludeLayer,
+            "CourtyardPadsBatch must stay on ReflectionExcludeLayer.");
+
+        int contextDrawNodes = CountVisualDrawNodes(preview.ContextRoot);
+        Require(contextDrawNodes <= 36,
+            $"ContextRoot visual draw nodes ({contextDrawNodes}) exceeded budget (<= 36). Use MultiMesh or merged meshes.");
+
+        int structureDrawNodes = CountVisualDrawNodes(preview.StructuresRoot);
+        Require(structureDrawNodes <= 190,
+            $"StructuresRoot visual draw nodes ({structureDrawNodes}) exceeded budget (<= 190 across all LOD roots). Batch buildings into MultiMesh.");
+
+        MeshInstance3D? riverWater = preview.WaterRoot.FindChild("RiverWater", false, false) as MeshInstance3D;
+        MeshInstance3D? bayWater = preview.WaterRoot.FindChild("BayWater", false, false) as MeshInstance3D;
+        Require(riverWater is not null && riverWater.CastShadow == GeometryInstance3D.ShadowCastingSetting.Off,
+            "RiverWater must not cast shadows.");
+        Require(bayWater is not null && bayWater.CastShadow == GeometryInstance3D.ShadowCastingSetting.Off,
+            "BayWater must not cast shadows.");
     }
 }
