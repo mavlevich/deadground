@@ -368,13 +368,13 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         _reflectionViewport = new SubViewport
         {
             Name = "WaterReflectionViewport",
-            Size = new Vector2I(480, 270),
+            Size = new Vector2I(360, 202),
             RenderTargetUpdateMode = SubViewport.UpdateMode.Disabled,
             TransparentBg = false,
             Msaa3D = Viewport.Msaa.Disabled,
             ScreenSpaceAA = Viewport.ScreenSpaceAAEnum.Disabled,
             PositionalShadowAtlasSize = 0,
-            MeshLodThreshold = 4.0f,
+            MeshLodThreshold = 5.0f,
             UseOcclusionCulling = false,
             HandleInputLocally = false
         };
@@ -492,7 +492,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         float viewExtent = mainCam.Projection == Camera3D.ProjectionType.Orthogonal
             ? mainCam.Size * 0.85f
             : MathF.Max(140f, effectiveHeight * 1.45f);
-        bool nearWater = effectiveHeight < 440f && IsWaterNearPoint(lookX, lookZ, viewExtent + 190f);
+        bool nearWater = effectiveHeight < 340f && IsWaterNearPoint(lookX, lookZ, viewExtent + 180f);
 
         if (!nearWater)
         {
@@ -508,8 +508,8 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             return;
         }
 
-        // Smooth fade-out between 290m and 440m height so strategic zoom-out has zero reflection pop
-        float targetStrength = Mathf.Clamp((440f - effectiveHeight) / 150f, 0f, 1f);
+        // Smooth fade-out between 200m and 340m height so strategic zoom-out has zero reflection pop
+        float targetStrength = Mathf.Clamp((340f - effectiveHeight) / 140f, 0f, 1f);
         if (MathF.Abs(targetStrength - _lastPlanarStrength) > 0.005f)
         {
             _waterMaterial.SetShaderParameter("planar_reflection_strength", targetStrength);
@@ -523,15 +523,21 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
 
         SyncReflectionEnvironment(mainVp.World3D?.Environment);
 
-        // Adaptive update cadence: instant 1:1 update while camera moves, every 3rd frame when stationary (66% GPU savings)
-        bool cameraMoved = float.IsNaN(_lastReflCamPos.X) ||
+        // Adaptive update cadence: immediate on first frame, half-rate during camera pan (FFT wave distortion masks 30Hz seamlessly),
+        // and every 4th frame when stationary to cut Apple M1 reflection pass GPU cost by 50-75%.
+        bool firstReflFrame = float.IsNaN(_lastReflCamPos.X);
+        bool cameraMoved = firstReflFrame ||
             pos.DistanceSquaredTo(_lastReflCamPos) > 0.04f ||
             fwd.Dot(_lastReflCamFwd) < 0.99995f;
         _reflectionIdleFrameCounter++;
-        if (!cameraMoved && (_reflectionIdleFrameCounter % 3) != 0)
+        if (!firstReflFrame)
         {
-            _reflectionViewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Disabled;
-            return;
+            int interval = cameraMoved ? 2 : 4;
+            if ((_reflectionIdleFrameCounter % interval) != 0)
+            {
+                _reflectionViewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Disabled;
+                return;
+            }
         }
 
         _lastReflCamPos = pos;
@@ -540,10 +546,10 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         Vector2 vpSize = mainVp.GetVisibleRect().Size;
         if (vpSize.X > 64f && vpSize.Y > 64f)
         {
-            // Cap to 480px wide (~0.35x); FFT normal distortion masks half/third-res seamlessly while cutting fill-rate >2.5x
-            float scale = MathF.Min(0.35f, 480f / vpSize.X);
-            int targetW = Math.Clamp((int)MathF.Round(vpSize.X * scale), 160, 480);
-            int targetH = Math.Clamp((int)MathF.Round(vpSize.Y * scale), 90, 320);
+            // Cap to 360px wide (~0.26x); FFT normal distortion masks quarter-res seamlessly while cutting reflection fill-rate >4x
+            float scale = MathF.Min(0.26f, 360f / vpSize.X);
+            int targetW = Math.Clamp((int)MathF.Round(vpSize.X * scale), 160, 360);
+            int targetH = Math.Clamp((int)MathF.Round(vpSize.Y * scale), 90, 224);
             if (_reflectionViewport.Size.X != targetW || _reflectionViewport.Size.Y != targetH)
             {
                 _reflectionViewport.Size = new Vector2I(targetW, targetH);
@@ -564,7 +570,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         _reflectionCamera.Fov = mainCam.Fov;
         _reflectionCamera.Size = mainCam.Size;
         _reflectionCamera.Near = mainCam.Near;
-        _reflectionCamera.Far = MathF.Min(mainCam.Far, 1050f);
+        _reflectionCamera.Far = MathF.Min(mainCam.Far, 650f);
         // Hide water (bit 1) and small ground/shoreline detail clutter (bit 2) from reflection pass
         _reflectionCamera.CullMask = mainCam.CullMask & ~(WaterVisualLayer | ReflectionExcludeLayer);
         _reflectionViewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Once;
@@ -982,7 +988,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         if (GD.Load<Texture2D>("res://Assets/Terrain/macro_noise.png") is Texture2D waterMacro)
             _waterMaterial.SetShaderParameter("macro_tex", waterMacro);
 
-        // Subdivide river spline smoothly (~24m steps) with 2 gentle smoothing passes so bends curve with zero kinks or UV shear
+        // Subdivide river spline smoothly (~16m steps) with 2 gentle smoothing passes so bends curve with zero kinks or UV shear
         List<NumericsVector2> denseSpline = [];
         NumericsVector2[] rawSpline = _plan.RiverSpline;
         for (int i = 0; i < rawSpline.Length; i++)
@@ -995,7 +1001,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             NumericsVector2 p0 = rawSpline[i - 1];
             NumericsVector2 p1 = rawSpline[i];
             float segDist = NumericsVector2.Distance(p0, p1);
-            int subSteps = Math.Max(1, (int)MathF.Ceiling(segDist / 24f));
+            int subSteps = Math.Max(1, (int)MathF.Ceiling(segDist / 16f));
             for (int s = 1; s <= subSteps; s++)
             {
                 denseSpline.Add(NumericsVector2.Lerp(p0, p1, (float)s / subSteps));
@@ -1009,13 +1015,25 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             }
         }
 
-        float halfWidth = _plan.RiverWidth * 0.56f;
+        // Encode signed vertical depth (UstyeWaterLevel - terrainY) into [0..1] for [-0.5m..+1.5m].
+        // Using signed depth ensures linear interpolation crosses 0.0m at the exact geometric waterline (zero seam or step).
+        static float EncodeSignedWaterDepth(float terrainY) =>
+            Math.Clamp(((UstyeWaterLevel - terrainY) + 0.5f) / 2.0f, 0f, 1f);
+
+        // 21 cross-river columns densely concentrated along the shelving shallows and waterline (0.30..0.58 * RiverWidth)
+        float[] crossFractions =
+        [
+            -0.58f, -0.54f, -0.51f, -0.48f, -0.45f, -0.42f, -0.39f, -0.35f, -0.30f, -0.22f,
+            0.00f,
+            0.22f, 0.30f, 0.35f, 0.39f, 0.42f, 0.45f, 0.48f, 0.51f, 0.54f, 0.58f
+        ];
+        int cols = crossFractions.Length;
         int splineCount = denseSpline.Count;
-        Vector3[] riverVerts = new Vector3[splineCount * 2];
+        Vector3[] riverVerts = new Vector3[splineCount * cols];
         Vector3[] riverNorms = new Vector3[riverVerts.Length];
         Vector2[] riverUvs = new Vector2[riverVerts.Length];
         Color[] riverColors = new Color[riverVerts.Length];
-        int[] riverIndices = new int[(splineCount - 1) * 6];
+        int[] riverIndices = new int[(splineCount - 1) * (cols - 1) * 6];
 
         float cumulativeLength = 0f;
 
@@ -1038,40 +1056,44 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                 tangent = NumericsVector2.Normalize(curr - denseSpline[i - 1]);
             }
             NumericsVector2 normal = new(-tangent.Y, tangent.X);
+            float encDirX = tangent.X * 0.5f + 0.5f;
+            float encDirY = tangent.Y * 0.5f + 0.5f;
 
-            NumericsVector2 left = curr - normal * halfWidth;
-            NumericsVector2 right = curr + normal * halfWidth;
+            for (int c = 0; c < cols; c++)
+            {
+                float offset = crossFractions[c] * _plan.RiverWidth;
+                NumericsVector2 pt = curr + normal * offset;
+                float terrainY = _plan.SampleTerrainElevation(pt.X, pt.Y);
+                float encodedDepth = EncodeSignedWaterDepth(terrainY);
 
-            riverVerts[i * 2] = new Vector3(left.X, 2.0f, left.Y);
-            riverVerts[i * 2 + 1] = new Vector3(right.X, 2.0f, right.Y);
-            riverNorms[i * 2] = Vector3.Up;
-            riverNorms[i * 2 + 1] = Vector3.Up;
-
-            // Exact metric spline-aligned coordinates (meters across river, meters downstream along spline -> zero bend shear!)
-            riverUvs[i * 2] = new Vector2(-halfWidth, cumulativeLength);
-            riverUvs[i * 2 + 1] = new Vector2(halfWidth, cumulativeLength);
-
-            // Pack river current tangent direction into vertex color (rg = flow dir, b = 1 for river)
-            Color flowCol = new(tangent.X * 0.5f + 0.5f, tangent.Y * 0.5f + 0.5f, 1.0f, 1.0f);
-            riverColors[i * 2] = flowCol;
-            riverColors[i * 2 + 1] = flowCol;
+                int vi = i * cols + c;
+                riverVerts[vi] = new Vector3(pt.X, UstyeWaterLevel, pt.Y);
+                riverNorms[vi] = Vector3.Up;
+                // Exact metric spline-aligned coordinates (meters across river, meters downstream along spline -> zero bend shear)
+                riverUvs[vi] = new Vector2(offset, cumulativeLength);
+                // rg = flow dir, b = 1 for river, a = encoded signed vertical water depth
+                riverColors[vi] = new Color(encDirX, encDirY, 1.0f, encodedDepth);
+            }
         }
 
         int rOffset = 0;
         for (int i = 0; i < splineCount - 1; i++)
         {
-            int a = i * 2;
-            int b = i * 2 + 1;
-            int c = (i + 1) * 2;
-            int d = (i + 1) * 2 + 1;
+            for (int c = 0; c < cols - 1; c++)
+            {
+                int a = i * cols + c;
+                int b = a + 1;
+                int d = (i + 1) * cols + c;
+                int e = d + 1;
 
-            riverIndices[rOffset++] = a;
-            riverIndices[rOffset++] = b;
-            riverIndices[rOffset++] = c;
+                riverIndices[rOffset++] = a;
+                riverIndices[rOffset++] = b;
+                riverIndices[rOffset++] = d;
 
-            riverIndices[rOffset++] = b;
-            riverIndices[rOffset++] = d;
-            riverIndices[rOffset++] = c;
+                riverIndices[rOffset++] = b;
+                riverIndices[rOffset++] = e;
+                riverIndices[rOffset++] = d;
+            }
         }
 
         using Godot.Collections.Array riverArrays = new();
@@ -1090,49 +1112,84 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             Name = "RiverWater",
             Mesh = riverMesh,
             MaterialOverride = _waterMaterial,
-            Layers = 1u << 1,
+            Layers = WaterVisualLayer,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         };
         _waterRoot.AddChild(riverInstance);
 
-        NumericsVector2[] bayCoast = _plan.BayCoastSpline;
+        // Subdivided 20m bay grid across the southeast basin with per-vertex signed water depth
+        // so the coastal shoreline has the same smooth Beer-Lambert shallows and meniscus as the river.
+        const float bayMin = 3220f;
+        const float bayMax = 5000f;
+        const float bayStep = 20f;
+        int bayCells = (int)MathF.Ceiling((bayMax - bayMin) / bayStep);
+        int bayGridW = bayCells + 1;
+        float[] bayTerrainY = new float[bayGridW * bayGridW];
+        int[] bayVertIndex = new int[bayGridW * bayGridW];
+        Array.Fill(bayVertIndex, -1);
+
+        for (int gz = 0; gz < bayGridW; gz++)
+        {
+            float wz = MathF.Min(bayMax, bayMin + gz * bayStep);
+            for (int gx = 0; gx < bayGridW; gx++)
+            {
+                float wx = MathF.Min(bayMax, bayMin + gx * bayStep);
+                bayTerrainY[gz * bayGridW + gx] = _plan.SampleTerrainElevation(wx, wz);
+            }
+        }
+
         List<Vector3> bayVerts = [];
         List<Vector3> bayNorms = [];
         List<Vector2> bayUvs = [];
         List<Color> bayColors = [];
         List<int> bayIndices = [];
-        Color bayFlowCol = new(0.82f, 0.82f, 0.0f, 1.0f);
 
-        Vector2 bayCenter = new(4500f, 4500f);
-        bayVerts.Add(new Vector3(bayCenter.X, 2.0f, bayCenter.Y));
-        bayNorms.Add(Vector3.Up);
-        bayUvs.Add(bayCenter);
-        bayColors.Add(bayFlowCol);
-
-        for (int i = 0; i < bayCoast.Length; i++)
+        int GetOrAddBayVertex(int gx, int gz)
         {
-            NumericsVector2 p = bayCoast[i];
-            bayVerts.Add(new Vector3(p.X, 2.0f, p.Y));
+            int flat = gz * bayGridW + gx;
+            int existing = bayVertIndex[flat];
+            if (existing >= 0) return existing;
+
+            float wx = MathF.Min(bayMax, bayMin + gx * bayStep);
+            float wz = MathF.Min(bayMax, bayMin + gz * bayStep);
+            float encodedDepth = EncodeSignedWaterDepth(bayTerrainY[flat]);
+            int idx = bayVerts.Count;
+            bayVertIndex[flat] = idx;
+            bayVerts.Add(new Vector3(wx, UstyeWaterLevel, wz));
             bayNorms.Add(Vector3.Up);
-            bayUvs.Add(new Vector2(p.X, p.Y));
-            bayColors.Add(bayFlowCol);
+            bayUvs.Add(new Vector2(wx, wz));
+            bayColors.Add(new Color(0.82f, 0.82f, 0.0f, encodedDepth));
+            return idx;
         }
 
-        bayVerts.Add(new Vector3(5000f, 2.0f, 5000f));
-        bayNorms.Add(Vector3.Up);
-        bayUvs.Add(new Vector2(5000f, 5000f));
-        bayColors.Add(bayFlowCol);
-
-        int totalBay = bayVerts.Count;
-        for (int i = 1; i < totalBay - 1; i++)
+        for (int gz = 0; gz < bayCells; gz++)
         {
-            bayIndices.Add(0);
-            bayIndices.Add(i);
-            bayIndices.Add(i + 1);
+            for (int gx = 0; gx < bayCells; gx++)
+            {
+                int i00 = gz * bayGridW + gx;
+                int i10 = i00 + 1;
+                int i01 = i00 + bayGridW;
+                int i11 = i01 + 1;
+                if (bayTerrainY[i00] >= 2.55f && bayTerrainY[i10] >= 2.55f &&
+                    bayTerrainY[i01] >= 2.55f && bayTerrainY[i11] >= 2.55f)
+                {
+                    continue;
+                }
+
+                int v00 = GetOrAddBayVertex(gx, gz);
+                int v10 = GetOrAddBayVertex(gx + 1, gz);
+                int v01 = GetOrAddBayVertex(gx, gz + 1);
+                int v11 = GetOrAddBayVertex(gx + 1, gz + 1);
+
+                bayIndices.Add(v00);
+                bayIndices.Add(v10);
+                bayIndices.Add(v01);
+
+                bayIndices.Add(v10);
+                bayIndices.Add(v11);
+                bayIndices.Add(v01);
+            }
         }
-        bayIndices.Add(0);
-        bayIndices.Add(totalBay - 1);
-        bayIndices.Add(1);
 
         using Godot.Collections.Array bayArrays = new();
         bayArrays.Resize((int)Mesh.ArrayType.Max);
@@ -1150,7 +1207,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             Name = "BayWater",
             Mesh = bayMesh,
             MaterialOverride = _waterMaterial,
-            Layers = 1u << 1,
+            Layers = WaterVisualLayer,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         };
         _waterRoot.AddChild(bayInstance);
@@ -1244,10 +1301,37 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             BuildRoadRibbon(access.Points, access.Width, _gravelMaterial, $"Road_{access.Id}", null);
         }
 
+        // Batch all 29 town streets into one draw call sharing _asphaltMaterial (saves 28 transparent passes/frame)
+        List<Vector3> streetVerts = [];
+        List<Vector3> streetNorms = [];
+        List<Vector2> streetUvs = [];
+        List<Vector2> streetUv2s = [];
+        List<int> streetIndices = [];
         for (int i = 0; i < TownStreets.Length; i++)
         {
-            (string id, float width, NumericsVector2[] points) = TownStreets[i];
-            BuildRoadRibbon(points, width, _asphaltMaterial, $"Street_{id}", null);
+            (_, float width, NumericsVector2[] points) = TownStreets[i];
+            AppendRoadRibbonGeometry(points, width, null, streetVerts, streetNorms, streetUvs, streetUv2s, streetIndices);
+        }
+        if (streetIndices.Count > 0)
+        {
+            using Godot.Collections.Array streetArrays = new();
+            streetArrays.Resize((int)Mesh.ArrayType.Max);
+            streetArrays[(int)Mesh.ArrayType.Vertex] = streetVerts.ToArray();
+            streetArrays[(int)Mesh.ArrayType.Normal] = streetNorms.ToArray();
+            streetArrays[(int)Mesh.ArrayType.TexUV] = streetUvs.ToArray();
+            streetArrays[(int)Mesh.ArrayType.TexUV2] = streetUv2s.ToArray();
+            streetArrays[(int)Mesh.ArrayType.Index] = streetIndices.ToArray();
+
+            ArrayMesh streetMesh = new();
+            streetMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, streetArrays);
+            _roadsRoot.AddChild(new MeshInstance3D
+            {
+                Name = "TownStreets_Merged",
+                Mesh = streetMesh,
+                MaterialOverride = _asphaltMaterial,
+                Layers = ReflectionExcludeLayer,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            });
         }
     }
 
@@ -1355,18 +1439,55 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
     {
         if (numericsPoints.Length < 2) return;
 
+        List<Vector3> verts = [];
+        List<Vector3> norms = [];
+        List<Vector2> uvs = [];
+        List<Vector2> uv2s = [];
+        List<int> indices = [];
+
+        AppendRoadRibbonGeometry(numericsPoints, width, crossing, verts, norms, uvs, uv2s, indices);
+        if (indices.Count == 0) return;
+
+        using Godot.Collections.Array arrays = new();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = verts.ToArray();
+        arrays[(int)Mesh.ArrayType.Normal] = norms.ToArray();
+        arrays[(int)Mesh.ArrayType.TexUV] = uvs.ToArray();
+        arrays[(int)Mesh.ArrayType.TexUV2] = uv2s.ToArray();
+        arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
+
+        ArrayMesh mesh = new();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+
+        MeshInstance3D inst = new()
+        {
+            Name = name,
+            Mesh = mesh,
+            MaterialOverride = material,
+            Layers = ReflectionExcludeLayer,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _roadsRoot.AddChild(inst);
+    }
+
+    private void AppendRoadRibbonGeometry(
+        NumericsVector2[] numericsPoints,
+        float width,
+        UstyePlanData.Crossing? crossing,
+        List<Vector3> verts,
+        List<Vector3> norms,
+        List<Vector2> uvs,
+        List<Vector2> uv2s,
+        List<int> indices)
+    {
+        if (numericsPoints.Length < 2) return;
+
         Vector2[] points = new Vector2[numericsPoints.Length];
         for (int i = 0; i < numericsPoints.Length; i++)
             points[i] = new Vector2(numericsPoints[i].X, numericsPoints[i].Y);
 
         List<List<Vector2>> strips = SplitRoadAtCrossing(points, crossing);
         float halfWidth = width * 0.5f;
-
-        List<Vector3> verts = [];
-        List<Vector3> norms = [];
-        List<Vector2> uvs = [];
-        List<Vector2> uv2s = [];
-        List<int> indices = [];
 
         foreach (List<Vector2> strip in strips)
         {
@@ -1424,29 +1545,6 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                 }
             }
         }
-
-        if (indices.Count == 0) return;
-
-        using Godot.Collections.Array arrays = new();
-        arrays.Resize((int)Mesh.ArrayType.Max);
-        arrays[(int)Mesh.ArrayType.Vertex] = verts.ToArray();
-        arrays[(int)Mesh.ArrayType.Normal] = norms.ToArray();
-        arrays[(int)Mesh.ArrayType.TexUV] = uvs.ToArray();
-        arrays[(int)Mesh.ArrayType.TexUV2] = uv2s.ToArray();
-        arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
-
-        ArrayMesh mesh = new();
-        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
-
-        MeshInstance3D inst = new()
-        {
-            Name = name,
-            Mesh = mesh,
-            MaterialOverride = material,
-            Layers = ReflectionExcludeLayer,
-            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
-        };
-        _roadsRoot.AddChild(inst);
     }
 
     private void SetupCrossings()
@@ -2839,25 +2937,23 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                 Name = "CourtyardPadsBatch",
                 Multimesh = padMm,
                 MaterialOverride = concretePadMat,
+                Layers = ReflectionExcludeLayer,
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
             };
             _contextRoot.AddChild(padBatch);
         }
 
-        // Terrain-conforming concrete civic squares (strictly bounded between streets so zero curb overlap
-        // and zero sloped-corner clipping, with elevation +0.055m safely below road ribbons at +0.12m).
-        for (int p = 0; p < UrbanCivicPlazas.Length; p++)
+        // Batch all terrain-conforming concrete civic squares into one mesh (strictly bounded between streets so zero
+        // curb overlap and zero sloped-corner clipping, with elevation +0.055m safely below road ribbons at +0.12m).
+        ArrayMesh mergedPlazasMesh = BuildMergedTerrainConformingPlazas(cellStep: 4.0f, liftY: 0.055f);
+        _contextRoot.AddChild(new MeshInstance3D
         {
-            (string plazaName, float minX, float minZ, float maxX, float maxZ) = UrbanCivicPlazas[p];
-            ArrayMesh plazaMesh = BuildTerrainConformingPlaza(minX, minZ, maxX, maxZ, cellStep: 4.0f, liftY: 0.055f);
-            _contextRoot.AddChild(new MeshInstance3D
-            {
-                Name = $"Plaza_{plazaName}",
-                Mesh = plazaMesh,
-                MaterialOverride = concretePadMat,
-                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
-            });
-        }
+            Name = "UrbanPlazas_Merged",
+            Mesh = mergedPlazasMesh,
+            MaterialOverride = concretePadMat,
+            Layers = ReflectionExcludeLayer,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        });
 
         SetupUrbanStreetFurniture(courtyardAlb, courtyardNrm);
 
@@ -3236,52 +3332,54 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         ("EastClinicCourt",   3068f, 2592f, 3122f, 2634f),
     ];
 
-    private ArrayMesh BuildTerrainConformingPlaza(float minX, float minZ, float maxX, float maxZ, float cellStep, float liftY)
+    private ArrayMesh BuildMergedTerrainConformingPlazas(float cellStep, float liftY)
     {
-        int cols = Math.Max(2, (int)MathF.Ceiling((maxX - minX) / cellStep));
-        int rows = Math.Max(2, (int)MathF.Ceiling((maxZ - minZ) / cellStep));
-        int vCols = cols + 1;
-        int vRows = rows + 1;
+        List<Vector3> verts = [];
+        List<Vector3> norms = [];
+        List<Vector2> uvs = [];
+        List<int> indices = [];
 
-        Vector3[] verts = new Vector3[vCols * vRows];
-        Vector3[] norms = new Vector3[verts.Length];
-        Vector2[] uvs = new Vector2[verts.Length];
-        int[] indices = new int[cols * rows * 6];
-
-        for (int r = 0; r <= rows; r++)
+        for (int p = 0; p < UrbanCivicPlazas.Length; p++)
         {
-            float wz = Mathf.Lerp(minZ, maxZ, (float)r / rows);
-            for (int c = 0; c <= cols; c++)
+            (_, float minX, float minZ, float maxX, float maxZ) = UrbanCivicPlazas[p];
+            int cols = Math.Max(2, (int)MathF.Ceiling((maxX - minX) / cellStep));
+            int rows = Math.Max(2, (int)MathF.Ceiling((maxZ - minZ) / cellStep));
+            int vCols = cols + 1;
+            int baseVert = verts.Count;
+
+            for (int r = 0; r <= rows; r++)
             {
-                float wx = Mathf.Lerp(minX, maxX, (float)c / cols);
-                float wy = _plan.SampleTerrainElevation(wx, wz) + liftY;
-                int idx = r * vCols + c;
-                verts[idx] = new Vector3(wx, wy, wz);
-                norms[idx] = Vector3.Up;
-                uvs[idx] = new Vector2((wx - minX) * 0.12f, (wz - minZ) * 0.12f);
+                float wz = Mathf.Lerp(minZ, maxZ, (float)r / rows);
+                for (int c = 0; c <= cols; c++)
+                {
+                    float wx = Mathf.Lerp(minX, maxX, (float)c / cols);
+                    float wy = _plan.SampleTerrainElevation(wx, wz) + liftY;
+                    verts.Add(new Vector3(wx, wy, wz));
+                    norms.Add(Vector3.Up);
+                    uvs.Add(new Vector2((wx - minX) * 0.12f, (wz - minZ) * 0.12f));
+                }
             }
-        }
 
-        int io = 0;
-        for (int r = 0; r < rows; r++)
-        {
-            for (int c = 0; c < cols; c++)
+            for (int r = 0; r < rows; r++)
             {
-                int a = r * vCols + c;
-                int b = a + 1;
-                int d = (r + 1) * vCols + c;
-                int e = d + 1;
-                indices[io++] = a; indices[io++] = b; indices[io++] = d;
-                indices[io++] = b; indices[io++] = e; indices[io++] = d;
+                for (int c = 0; c < cols; c++)
+                {
+                    int a = baseVert + r * vCols + c;
+                    int b = a + 1;
+                    int d = baseVert + (r + 1) * vCols + c;
+                    int e = d + 1;
+                    indices.Add(a); indices.Add(b); indices.Add(d);
+                    indices.Add(b); indices.Add(e); indices.Add(d);
+                }
             }
         }
 
         using Godot.Collections.Array arr = new();
         arr.Resize((int)Mesh.ArrayType.Max);
-        arr[(int)Mesh.ArrayType.Vertex] = verts;
-        arr[(int)Mesh.ArrayType.Normal] = norms;
-        arr[(int)Mesh.ArrayType.TexUV] = uvs;
-        arr[(int)Mesh.ArrayType.Index] = indices;
+        arr[(int)Mesh.ArrayType.Vertex] = verts.ToArray();
+        arr[(int)Mesh.ArrayType.Normal] = norms.ToArray();
+        arr[(int)Mesh.ArrayType.TexUV] = uvs.ToArray();
+        arr[(int)Mesh.ArrayType.Index] = indices.ToArray();
         ArrayMesh mesh = new();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arr);
         return mesh;

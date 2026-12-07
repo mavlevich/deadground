@@ -244,9 +244,9 @@ public sealed class FramePacingTests
         Assert.Equal(RenderScalePreset.Scale50, DisplaySettings.ParseRenderScale("50%"));
         Assert.Equal(RenderScalePreset.Native100, DisplaySettings.ParseRenderScale("bogus", RenderScalePreset.Native100));
 
-        // Pixel-budget Auto scaling: clamp(sqrt(TargetPixels / windowPixels), 0.35, 1.0)
+        // Pixel-budget Auto scaling: standard <= 4K targets 2560x1440 (3.69M); 5K/6K Ultra-HiDPI (>= 10M) targets 2.45M
         float scale6880 = DisplaySettings.ResolveRenderScaleFactor(RenderScalePreset.Auto, 6880, 2880);
-        Assert.True(MathF.Abs(scale6880 - 0.4313f) < 0.002f, $"Expected ~0.431 on 6880x2880, got {scale6880}");
+        Assert.True(MathF.Abs(scale6880 - 0.3516f) < 0.002f, $"Expected ~0.352 on 6880x2880, got {scale6880}");
         float scale2560 = DisplaySettings.ResolveRenderScaleFactor(RenderScalePreset.Auto, 2560, 1600);
         Assert.True(MathF.Abs(scale2560 - 0.9487f) < 0.01f, $"Expected ~0.95 on 2560x1600, got {scale2560}");
         float scale1440 = DisplaySettings.ResolveRenderScaleFactor(RenderScalePreset.Auto, 1440, 900);
@@ -257,18 +257,24 @@ public sealed class FramePacingTests
         Assert.Equal(0.75f, DisplaySettings.ResolveRenderScaleFactor(RenderScalePreset.Scale75, 1440, 900));
         Assert.Equal(0.50f, DisplaySettings.ResolveRenderScaleFactor(RenderScalePreset.Scale50, 1440, 900));
 
-        // Anti-aliasing parsing & Auto cutoff (~3.7M internal pixels)
+        // Anti-aliasing parsing & Auto cutoff (~3.7M internal pixels, FXAA on 5K/6K Ultra-HiDPI >= 10M outputs)
         Assert.Equal(AntiAliasingPreset.Auto, DisplaySettings.ParseAntiAliasing("auto"));
         Assert.Equal(AntiAliasingPreset.Off, DisplaySettings.ParseAntiAliasing("off"));
         Assert.Equal(AntiAliasingPreset.Msaa2x, DisplaySettings.ParseAntiAliasing("2x"));
         Assert.Equal(AntiAliasingPreset.Msaa4x, DisplaySettings.ParseAntiAliasing("4x"));
         Assert.Equal(2, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Auto, 1440, 900, scale1440));
         Assert.Equal(2, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Auto, 2560, 1600, scale2560));
-        Assert.Equal(2, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Auto, 6880, 2880, scale6880));
+        Assert.Equal(0, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Auto, 6880, 2880, scale6880));
         Assert.Equal(0, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Auto, 6880, 2880, 0.50f));
         Assert.Equal(0, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Off, 1440, 900, 1.0f));
         Assert.Equal(2, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Msaa2x, 6880, 2880, 1.0f));
         Assert.Equal(4, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Msaa4x, 6880, 2880, 1.0f));
+
+        // Glow policy: ON below 10M output pixels (except Low), OFF on 5K/6K Retina outputs (>= 10M pixels)
+        Assert.True(DisplaySettings.ResolveGlowEnabled(EnvironmentQuality.High, true, 1920, 1080));
+        Assert.True(DisplaySettings.ResolveGlowEnabled(EnvironmentQuality.High, true, 3840, 2160));
+        Assert.False(DisplaySettings.ResolveGlowEnabled(EnvironmentQuality.High, true, 6880, 2880));
+        Assert.False(DisplaySettings.ResolveGlowEnabled(EnvironmentQuality.Low, true, 1920, 1080));
 
         // Ambient occlusion (SSAO) Auto policy: ON below 4.0M output pixels (except Low), OFF on >= 4.0M WQXGA/Retina/UWQHD/HiDPI outputs
         Assert.True(DisplaySettings.ResolveSsaoEnabled(AmbientOcclusionPreset.Auto, EnvironmentQuality.High, true, 1920, 1080));
@@ -499,9 +505,10 @@ public sealed class FramePacingTests
         Assert.NotNull(active.RenderScaleOverride);
         Assert.True(MathF.Abs(active.RenderScaleOverride!.Value - 0.43f) < 0.001f);
 
-        // Auto AA computes against actual effectiveRenderScale (< 0.50 not clamped up to 0.50)
-        // 6880*0.43 * 2880*0.43 ~= 3.665M <= 3.7M -> MSAA 2x enabled
-        Assert.Equal(2, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Auto, 6880, 2880, 0.43f));
+        // Auto AA computes against actual effectiveRenderScale on <= 4K outputs, and falls back to FXAA on >= 10M Ultra-HiDPI outputs
+        Assert.Equal(2, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Auto, 3840, 2160, 0.66f));
+        Assert.Equal(0, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Auto, 3840, 2160, 0.80f));
+        Assert.Equal(0, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Auto, 6880, 2880, 0.43f));
         Assert.Equal(0, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Auto, 6880, 2880, 0.50f));
         Assert.Equal(0, DisplaySettings.ResolveMsaaSamples(AntiAliasingPreset.Fxaa, 1440, 900, 1.0f));
 

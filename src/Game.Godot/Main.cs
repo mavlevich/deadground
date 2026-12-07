@@ -2135,7 +2135,7 @@ public partial class Main : Node3D
                         : "off";
                     bool glowOn = _environmentView?.GodotEnvironment?.GlowEnabled == true;
                     string shadowSplits = _environmentView?.Sun.DirectionalShadowMode.ToString() ?? "Unknown";
-                    string shadowSize = _benchmarkOverrides.ShadowSize?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "4096";
+                    string shadowSize = (_benchmarkOverrides.ShadowSize ?? _environmentView?.ActiveDirectionalShadowAtlasSize ?? 4096).ToString(System.Globalization.CultureInfo.InvariantCulture);
                     string shadowFilter = _benchmarkOverrides.ShadowFilter ?? "default";
                     string terrainDiffuse = _benchmarkOverrides.TerrainShader ?? "lambert";
                     string resolution = string.Create(
