@@ -655,6 +655,32 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             meadowBase = meadowBase.Lerp(new Color("5a5c43"), ridgeFactor);
         }
 
+        // Subtle urban district ground blend (desaturated mowed courtyard turf & compacted verge earth)
+        // and industrial gravel yard inside DEPOT-AREA, keeping the riverfront embankment lush green.
+        if (wy > 2.6f && wx >= 1740f && wx <= 3740f && wz >= 1890f && wz <= 2950f)
+        {
+            NumericsVector2 pt = new(wx, wz);
+            foreach (UstyePlanData.Region reg in _plan.Regions)
+            {
+                if (reg.Kind == "urban" && UstyePlanData.PointInPolygon(pt, reg.Polygon))
+                {
+                    float rDist = UstyePlanData.DistanceToPolyline(pt, _plan.RiverSpline) - _plan.RiverWidth * 0.5f;
+                    float inlandBlend = Math.Clamp((rDist - 28f) / 24f, 0f, 1f);
+                    float urbanPatch = SmoothNoise2D(wx + 19f, wz - 37f, 0.014f);
+                    Color urbanTurf = new Color("474c3b").Lerp(new Color("565445"), urbanPatch);
+                    meadowBase = meadowBase.Lerp(urbanTurf, 0.52f * inlandBlend);
+                    break;
+                }
+                if (reg.Id == "DEPOT-AREA" && UstyePlanData.PointInPolygon(pt, reg.Polygon))
+                {
+                    float yardNoise = SmoothNoise2D(wx - 43f, wz + 23f, 0.022f);
+                    Color gravelYard = new Color("5a584c").Lerp(new Color("686457"), yardNoise);
+                    meadowBase = meadowBase.Lerp(gravelYard, 0.68f);
+                    break;
+                }
+            }
+        }
+
         float shade = Mathf.Clamp(0.55f + 0.45f * norm.Dot(lightDir), 0.35f, 1.0f);
         float forestAlpha = wy > 2.4f ? SampleForestFloorAlpha(wx, wz) : 1.0f;
         return new Color(meadowBase.R * shade, meadowBase.G * shade, meadowBase.B * shade, forestAlpha);
@@ -1227,27 +1253,36 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
 
     internal static readonly (string Id, float Width, NumericsVector2[] Points)[] TownStreets =
     [
-        // West bank: curved river embankment, town square loop, staggered older avenues
-        ("W_Embankment", 9.5f, [new(2300f, 2070f), new(2354f, 2106f), new(2354f, 2178f), new(2406f, 2248f), new(2438f, 2328f), new(2438f, 2380f), new(2422f, 2454f), new(2422f, 2624f), new(2392f, 2684f), new(2392f, 2762f)]),
-        ("W_NorthAve", 10.0f, [new(1850f, 2116f), new(2068f, 2116f), new(2136f, 2070f), new(2370f, 2070f)]),
-        ("W_SquareNorth", 9.5f, [new(1890f, 2206f), new(2136f, 2206f), new(2388f, 2206f)]),
-        ("W_SquareSouth", 9.5f, [new(1860f, 2304f), new(2136f, 2304f), new(2324f, 2304f)]),
-        ("W_WestLoop", 9.0f, [new(1890f, 2116f), new(1890f, 2324f), new(1956f, 2394f), new(2024f, 2466f)]),
-        ("W_SquareWest", 9.5f, [new(2136f, 2070f), new(2136f, 2364f), new(2114f, 2462f)]),
-        ("W_SquareEast", 9.0f, [new(2324f, 2162f), new(2324f, 2456f)]),
-        ("W_SouthSpine", 9.5f, [new(2274f, 2456f), new(2274f, 2648f), new(2294f, 2762f)]),
-        ("W_SouthCross", 9.0f, [new(2020f, 2566f), new(2136f, 2566f), new(2274f, 2634f), new(2422f, 2634f)]),
-        ("W_GarageLane", 8.5f, [new(1976f, 2804f), new(2044f, 2804f), new(2044f, 2758f), new(2392f, 2758f)]),
-        // East bank: dry-land microdistrict boulevard anchored at CROSS-C east bridgehead (2792, 2450),
-        // ring road around schoolyard park, and connected south loop (no submerged riverbank stubs).
-        ("E_NorthRing", 10.0f, [new(2802f, 2046f), new(2946f, 2046f), new(3064f, 2088f), new(3204f, 2088f)]),
-        ("E_MicroWest", 9.5f, [new(2802f, 2046f), new(2802f, 2288f), new(2792f, 2358f), new(2792f, 2450f)]),
-        ("E_SchoolLoopS", 9.0f, [new(2802f, 2288f), new(3064f, 2288f)]),
-        ("E_EastRing", 9.5f, [new(3064f, 2088f), new(3064f, 2334f), new(3078f, 2454f), new(3058f, 2642f), new(3058f, 2826f)]),
-        ("E_CentralN", 9.5f, [new(2792f, 2354f), new(2938f, 2354f), new(2968f, 2334f), new(3204f, 2334f)]),
-        ("E_SouthCollector", 9.5f, [new(2792f, 2450f), new(2792f, 2638f), new(2868f, 2638f), new(2868f, 2796f), new(3058f, 2826f)]),
-        ("E_SouthMid", 9.0f, [new(2868f, 2550f), new(3190f, 2550f)]),
-        ("E_SouthEdge", 8.5f, [new(2868f, 2722f), new(3058f, 2722f), new(3058f, 2826f), new(3180f, 2826f)]),
+        // West bank: complete connected avenue grid, dry-land riverfront embankment, and flush T-junctions on central highway
+        ("W_Embankment", 9.5f, [new(2136f, 2002f), new(2336f, 2002f), new(2336f, 2088f), new(2392f, 2116f), new(2392f, 2170f), new(2428f, 2216f), new(2434f, 2358f), new(2422f, 2450f), new(2422f, 2634f), new(2412f, 2700f), new(2412f, 2834f)]),
+        ("W_NorthOuter", 8.5f, [new(1814f, 2002f), new(2136f, 2002f)]),
+        ("W_NorthAve", 9.5f, [new(1814f, 2112f), new(2068f, 2112f), new(2136f, 2088f), new(2336f, 2088f)]),
+        ("W_SquareNorth", 9.5f, [new(1814f, 2204f), new(2136f, 2204f), new(2368f, 2204f)]),
+        ("W_SquareSouth", 9.5f, [new(1814f, 2304f), new(2136f, 2304f), new(2324f, 2304f), new(2324f, 2358f), new(2434f, 2358f)]),
+        ("W_WestOuter", 8.5f, [new(1814f, 2002f), new(1814f, 2394f), new(1916f, 2394f), new(1916f, 2466f), new(2050f, 2600f)]),
+        ("W_WestMid", 8.5f, [new(1904f, 2112f), new(1904f, 2394f)]),
+        ("W_SquareWest", 9.5f, [new(2136f, 2002f), new(2136f, 2368f), new(2114f, 2386f), new(2114f, 2573f)]),
+        ("W_SquareEast", 9.0f, [new(2324f, 2088f), new(2324f, 2483f)]),
+        ("W_SouthSpine", 9.5f, [new(2274f, 2504f), new(2274f, 2648f), new(2294f, 2766f), new(2412f, 2766f)]),
+        ("W_SouthCross", 9.0f, [new(2114f, 2573f), new(2136f, 2573f), new(2274f, 2634f), new(2422f, 2634f)]),
+        ("W_SouthWestLoop", 8.5f, [new(2000f, 2636f), new(2000f, 2662f), new(2058f, 2662f), new(2058f, 2762f)]),
+        ("W_GarageLane", 8.5f, [new(1976f, 2804f), new(2058f, 2804f), new(2058f, 2762f), new(2294f, 2762f)]),
+        ("W_SouthRing", 8.0f, [new(2058f, 2834f), new(2412f, 2834f)]),
+        // East bank: dry-land promenade boulevard at X=2794 (zero building intersections) and connected microdistrict loops
+        ("E_NorthOuter", 8.5f, [new(2602f, 1972f), new(2794f, 1972f), new(3196f, 1972f), new(3196f, 2088f)]),
+        ("E_NorthRing", 10.0f, [new(2602f, 2046f), new(2794f, 2046f), new(2946f, 2046f), new(3064f, 2088f), new(3196f, 2088f)]),
+        ("E_RiverWalkN", 8.5f, [new(2602f, 1972f), new(2602f, 2172f), new(2668f, 2172f), new(2668f, 2262f), new(2704f, 2338f), new(2794f, 2354f)]),
+        ("E_Boulevard", 10.0f, [new(2794f, 1972f), new(2794f, 2354f), new(2794f, 2450f), new(2794f, 2646f), new(2794f, 2882f)]),
+        ("E_SchoolLoopS", 9.0f, [new(2794f, 2288f), new(3064f, 2288f)]),
+        ("E_EastRing", 9.5f, [new(3064f, 2088f), new(3064f, 2334f), new(3074f, 2494f), new(3058f, 2642f), new(3058f, 2826f)]),
+        ("E_EastOuter", 8.5f, [new(3196f, 2088f), new(3196f, 2334f), new(3180f, 2520f)]),
+        ("E_CentralN", 9.5f, [new(2794f, 2354f), new(2938f, 2354f), new(2968f, 2334f), new(3196f, 2334f)]),
+        ("E_SouthMid", 9.0f, [new(2794f, 2550f), new(3185f, 2550f)]),
+        ("E_SouthInner", 8.5f, [new(2932f, 2550f), new(2932f, 2658f), new(2794f, 2646f)]),
+        ("E_SouthEdge", 8.5f, [new(2794f, 2722f), new(3058f, 2722f), new(3058f, 2826f), new(3185f, 2826f)]),
+        ("E_SouthOuter", 8.0f, [new(2716f, 2882f), new(3058f, 2882f), new(3058f, 2826f)]),
+        ("E_RiverLoopS", 8.0f, [new(2716f, 2634f), new(2716f, 2882f)]),
+        ("E_RiverTieS", 8.0f, [new(2716f, 2634f), new(2794f, 2634f)]),
         ("E_GarageSpur", 8.0f, [new(3058f, 2688f), new(3185f, 2688f)])
     ];
 
@@ -2320,6 +2355,9 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             out Dictionary<int, BuildingDestructionView.PanelkaStoryMeshSet> storyVariants);
         List<(int Floors, Transform3D Transform, Color Tint)> panelkaSections = [];
         List<(Transform3D Transform, Color Tint)> garageBays = [];
+        List<(Transform3D Transform, Color Tint)> brickHouses = [];
+        List<(Transform3D Transform, Color Tint)> brickBoilers = [];
+        List<(Transform3D Transform, Color Tint)> brickSubstations = [];
         uint blockOrdinal = 0;
 
         foreach (UstyePlanData.Structure structure in _plan.Structures)
@@ -2441,17 +2479,49 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                     garageBays.Add((new Transform3D(rotScale, new Vector3(bx, by, bz)), garageTint));
                 }
             }
+            else if (structure.Kind == "brick_house")
+            {
+                bool isBoiler = structure.Id.Contains("BOILER", StringComparison.OrdinalIgnoreCase);
+                bool isSubstation = structure.Id.Contains("-TP", StringComparison.OrdinalIgnoreCase);
+                bool vertical = size.Y > size.X;
+                float length = vertical ? size.Y : size.X;
+                float depth = vertical ? size.X : size.Y;
+                float refW = isSubstation ? 12.0f : 24.0f;
+                float refD = isSubstation ? 10.0f : 13.0f;
+                float refH = isSubstation ? 4.5f : 7.2f;
+                float scaleX = length / refW;
+                float scaleY = Math.Clamp(structure.Height / refH, 0.85f, 1.25f);
+                float scaleZ = depth / refD;
+                float yaw = vertical ? (center.X < 2550f ? MathF.PI * 0.5f : -MathF.PI * 0.5f) : (center.Y >= 2450f ? MathF.PI : 0f);
+                Basis rotScale = new Basis(Vector3.Up, yaw).Scaled(new Vector3(scaleX, scaleY, scaleZ));
+                uint idx = blockOrdinal++;
+                Color brickTint = isBoiler
+                    ? new Color(0.92f, 0.80f, 0.72f, 1.0f)
+                    : isSubstation
+                        ? new Color(0.94f, 0.90f, 0.82f, 1.0f)
+                        : (idx % 3u) switch
+                        {
+                            0u => new Color(1.04f, 0.88f, 0.78f, 1.0f), // warm red Soviet brick
+                            1u => new Color(1.06f, 0.98f, 0.84f, 1.0f), // pale ochre silicate brick
+                            _ => new Color(0.96f, 0.94f, 0.88f, 1.0f)   // cream-plastered brick shop
+                        };
+                Transform3D tr = new(rotScale, new Vector3(center.X, baseElevation, center.Y));
+                if (isBoiler) brickBoilers.Add((tr, brickTint));
+                else if (isSubstation) brickSubstations.Add((tr, brickTint));
+                else brickHouses.Add((tr, brickTint));
+            }
             else if (structure.Kind == "warehouse")
             {
                 float wallHeight = structure.Height * 0.70f;
                 float roofHeight = structure.Height * 0.30f;
+                const float foundationSkirt = 2.6f;
 
                 MeshInstance3D wallMesh = new()
                 {
                     Name = "WarehouseWalls",
-                    Mesh = new BoxMesh { Size = new Vector3(size.X, wallHeight, size.Y) },
+                    Mesh = new BoxMesh { Size = new Vector3(size.X, wallHeight + foundationSkirt, size.Y) },
                     MaterialOverride = warehouseWallMat,
-                    Position = new Vector3(center.X, baseElevation + wallHeight * 0.5f, center.Y)
+                    Position = new Vector3(center.X, baseElevation + (wallHeight - foundationSkirt) * 0.5f, center.Y)
                 };
                 node.AddChild(wallMesh);
 
@@ -2500,7 +2570,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             }
         }
 
-        if ((hasPanelkaGlb && panelkaSections.Count > 0) || garageBays.Count > 0)
+        if ((hasPanelkaGlb && panelkaSections.Count > 0) || garageBays.Count > 0 || brickHouses.Count > 0 || brickBoilers.Count > 0 || brickSubstations.Count > 0)
         {
             _panelkaMaterial = BuildingDestructionView.CreatePanelkaPbrMaterial();
 
@@ -2675,6 +2745,33 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                 _structuresRoot.AddChild(garageBatch);
             }
 
+            void AddBrickBatch(string batchName, Mesh mesh, List<(Transform3D Transform, Color Tint)> items, float padH)
+            {
+                if (items.Count == 0) return;
+                Vector3 bMin = new(float.MaxValue, float.MaxValue, float.MaxValue);
+                Vector3 bMax = new(float.MinValue, float.MinValue, float.MinValue);
+                foreach ((Transform3D Transform, Color Tint) item in items)
+                {
+                    Vector3 o = item.Transform.Origin;
+                    bMin = new Vector3(MathF.Min(bMin.X, o.X), MathF.Min(bMin.Y, o.Y), MathF.Min(bMin.Z, o.Z));
+                    bMax = new Vector3(MathF.Max(bMax.X, o.X), MathF.Max(bMax.Y, o.Y), MathF.Max(bMax.Z, o.Z));
+                }
+                _structuresRoot.AddChild(new MultiMeshInstance3D
+                {
+                    Name = batchName,
+                    Multimesh = BuildSectionMultiMesh(mesh, items),
+                    MaterialOverride = _panelkaMaterial,
+                    CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
+                    CustomAabb = new Aabb(
+                        new Vector3(bMin.X - 18f, bMin.Y - 2f, bMin.Z - 18f),
+                        new Vector3(bMax.X - bMin.X + 36f, bMax.Y - bMin.Y + padH, bMax.Z - bMin.Z + 36f))
+                });
+            }
+
+            AddBrickBatch("BrickHousesBatch", BuildingDestructionView.BuildSovietBrickHouseMesh(hasChimney: false, isSubstation: false), brickHouses, 14f);
+            AddBrickBatch("BrickBoilersBatch", BuildingDestructionView.BuildSovietBrickHouseMesh(hasChimney: true, isSubstation: false), brickBoilers, 26f);
+            AddBrickBatch("BrickSubstationsBatch", BuildingDestructionView.BuildSovietBrickHouseMesh(hasChimney: false, isSubstation: true), brickSubstations, 9f);
+
             SyncRoadFogParameters();
         }
     }
@@ -2714,13 +2811,13 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         List<Transform3D> courtyardTransforms = [];
         foreach (UstyePlanData.Structure st in _plan.Structures)
         {
-            if (st.Kind is "panel_block" or "garage")
+            if (st.Kind is "panel_block" or "brick_house" or "garage")
             {
-                float margin = st.Kind == "garage" ? 4.5f : 9f;
+                float margin = st.Kind == "garage" ? 4.0f : st.Kind == "brick_house" ? 5.2f : 7.0f;
                 Vector2 center = new Vector2(st.Min.X, st.Min.Y) + new Vector2(st.Size.X, st.Size.Y) * 0.5f;
                 float y = _plan.SampleTerrainElevation(center.X, center.Y);
-                Basis padScale = Basis.Identity.Scaled(new Vector3(st.Size.X + margin, 0.15f, st.Size.Y + margin));
-                courtyardTransforms.Add(new Transform3D(padScale, new Vector3(center.X, y + 0.04f, center.Y)));
+                Basis padScale = Basis.Identity.Scaled(new Vector3(st.Size.X + margin, 0.55f, st.Size.Y + margin));
+                courtyardTransforms.Add(new Transform3D(padScale, new Vector3(center.X, y - 0.17f, center.Y)));
             }
         }
 
@@ -2746,6 +2843,23 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             };
             _contextRoot.AddChild(padBatch);
         }
+
+        // Terrain-conforming concrete civic squares (strictly bounded between streets so zero curb overlap
+        // and zero sloped-corner clipping, with elevation +0.055m safely below road ribbons at +0.12m).
+        for (int p = 0; p < UrbanCivicPlazas.Length; p++)
+        {
+            (string plazaName, float minX, float minZ, float maxX, float maxZ) = UrbanCivicPlazas[p];
+            ArrayMesh plazaMesh = BuildTerrainConformingPlaza(minX, minZ, maxX, maxZ, cellStep: 4.0f, liftY: 0.055f);
+            _contextRoot.AddChild(new MeshInstance3D
+            {
+                Name = $"Plaza_{plazaName}",
+                Mesh = plazaMesh,
+                MaterialOverride = concretePadMat,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            });
+        }
+
+        SetupUrbanStreetFurniture(courtyardAlb, courtyardNrm);
 
         Vector3[] lumberPiles =
         [
@@ -2788,6 +2902,402 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             };
             _contextRoot.AddChild(berm);
         }
+    }
+
+    private void SetupUrbanStreetFurniture(Texture2D? concreteAlb, Texture2D? concreteNrm)
+    {
+        if (_contextRoot is null) return;
+
+        // 1. Boulevard concrete/steel streetlight poles along main town avenues & central highway
+        List<Transform3D> lampTransforms = [];
+        void CollectLampsAlong(NumericsVector2[] pts, float roadHalfW, float spacing, bool bothSides)
+        {
+            float accum = spacing * 0.5f;
+            for (int i = 0; i < pts.Length - 1; i++)
+            {
+                NumericsVector2 a = pts[i];
+                NumericsVector2 b = pts[i + 1];
+                float segLen = NumericsVector2.Distance(a, b);
+                if (segLen < 1f) continue;
+                NumericsVector2 dir = (b - a) / segLen;
+                NumericsVector2 perp = new(-dir.Y, dir.X);
+                float yaw = MathF.Atan2(perp.X, perp.Y);
+
+                float d = accum;
+                while (d < segLen)
+                {
+                    NumericsVector2 p = a + dir * d;
+                    if (p.X >= 1800f && p.X <= 3240f && p.Y >= 1940f && p.Y <= 2900f)
+                    {
+                        float rDist = UstyePlanData.DistanceToPolyline(p, _plan.RiverSpline) - _plan.RiverWidth * 0.5f;
+                        if (rDist > 22f)
+                        {
+                            int sideCount = bothSides ? 2 : 1;
+                            for (int s = 0; s < sideCount; s++)
+                            {
+                                float sign = s == 0 ? 1f : -1f;
+                                NumericsVector2 lp = p + perp * (sign * (roadHalfW + 1.8f));
+                                if (!IsPointInsideAnyStructure(lp, pad: 2.2f))
+                                {
+                                    float ly = _plan.SampleTerrainElevation(lp.X, lp.Y);
+                                    if (ly > 2.8f)
+                                    {
+                                        float poleYaw = sign > 0f ? yaw + MathF.PI : yaw;
+                                        lampTransforms.Add(new Transform3D(new Basis(Vector3.Up, poleYaw), new Vector3(lp.X, ly, lp.Y)));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    d += spacing;
+                }
+                accum = d - segLen;
+            }
+        }
+
+        UstyePlanData.Road? centralRoad = _plan.Roads.FirstOrDefault(r => r.Id == "central");
+        if (centralRoad is not null)
+        {
+            CollectLampsAlong(centralRoad.Points, centralRoad.Width * 0.5f, spacing: 46f, bothSides: true);
+        }
+        foreach ((string id, float w, NumericsVector2[] pts) in TownStreets)
+        {
+            if (id is "W_Embankment" or "W_SquareNorth" or "W_SquareSouth" or "W_SquareWest"
+                or "E_Boulevard" or "E_NorthRing" or "E_EastRing" or "E_CentralN" or "E_SouthMid")
+            {
+                CollectLampsAlong(pts, w * 0.5f, spacing: 56f, bothSides: false);
+            }
+        }
+
+        if (lampTransforms.Count > 0)
+        {
+            SurfaceTool st = new();
+            st.Begin(Mesh.PrimitiveType.Triangles);
+            void AddBox(Vector3 c, Vector3 sz, Color col)
+            {
+                float hx = sz.X * 0.5f, hy = sz.Y * 0.5f, hz = sz.Z * 0.5f;
+                Vector3[] p =
+                [
+                    c + new Vector3(-hx,-hy,hz), c + new Vector3(-hx,hy,hz), c + new Vector3(hx,hy,hz), c + new Vector3(hx,-hy,hz),
+                    c + new Vector3(hx,-hy,-hz), c + new Vector3(hx,hy,-hz), c + new Vector3(-hx,hy,-hz), c + new Vector3(-hx,-hy,-hz),
+                    c + new Vector3(hx,-hy,hz), c + new Vector3(hx,hy,hz), c + new Vector3(hx,hy,-hz), c + new Vector3(hx,-hy,-hz),
+                    c + new Vector3(-hx,-hy,-hz), c + new Vector3(-hx,hy,-hz), c + new Vector3(-hx,hy,hz), c + new Vector3(-hx,-hy,hz),
+                    c + new Vector3(-hx,hy,hz), c + new Vector3(-hx,hy,-hz), c + new Vector3(hx,hy,-hz), c + new Vector3(hx,hy,hz),
+                ];
+                Vector3[] n = [Vector3.Back, Vector3.Forward, Vector3.Right, Vector3.Left, Vector3.Up];
+                for (int f = 0; f < 5; f++)
+                {
+                    st.SetColor(col); st.SetNormal(n[f]);
+                    st.AddVertex(p[f * 4 + 0]); st.AddVertex(p[f * 4 + 1]); st.AddVertex(p[f * 4 + 2]);
+                    st.AddVertex(p[f * 4 + 0]); st.AddVertex(p[f * 4 + 2]); st.AddVertex(p[f * 4 + 3]);
+                }
+            }
+            Color poleCol = new("5f6468");
+            Color armCol = new("4a4f54");
+            Color headCol = new("9e9c90");
+            AddBox(new Vector3(0f, 3.8f, 0f), new Vector3(0.26f, 8.2f, 0.26f), poleCol);
+            AddBox(new Vector3(0f, 7.95f, 0.95f), new Vector3(0.14f, 0.14f, 2.0f), armCol);
+            AddBox(new Vector3(0f, 7.82f, 1.88f), new Vector3(0.42f, 0.20f, 0.72f), headCol);
+            ArrayMesh lampMesh = st.Commit();
+
+            StandardMaterial3D lampMat = new()
+            {
+                VertexColorUseAsAlbedo = true,
+                Roughness = 0.78f,
+                Metallic = 0.20f
+            };
+            MultiMesh lampMm = new()
+            {
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                Mesh = lampMesh,
+                InstanceCount = lampTransforms.Count,
+                VisibleInstanceCount = lampTransforms.Count
+            };
+            for (int i = 0; i < lampTransforms.Count; i++) lampMm.SetInstanceTransform(i, lampTransforms[i]);
+            _contextRoot.AddChild(new MultiMeshInstance3D
+            {
+                Name = "StreetlightsBatch",
+                Multimesh = lampMm,
+                MaterialOverride = lampMat,
+                Layers = ReflectionExcludeLayer,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                VisibilityRangeEnd = 520f,
+                VisibilityRangeEndMargin = 40f
+            });
+        }
+
+        // 2. Classic Soviet concrete & blue-steel bus stop pavilions along town boulevards
+        (float X, float Z, float Yaw)[] busStops =
+        [
+            (2438f, 2436f, 0f),
+            (2780f, 2464f, MathF.PI),
+            (2216f, 2314f, 0f),
+            (2294f, 2194f, MathF.PI),
+            (2808f, 2248f, -MathF.PI * 0.5f),
+            (2808f, 2594f, -MathF.PI * 0.5f),
+            (3048f, 2422f, MathF.PI * 0.5f),
+            (2262f, 2618f, MathF.PI * 0.5f),
+        ];
+        List<Transform3D> busStopTransforms = [];
+        foreach ((float bx, float bz, float byaw) in busStops)
+        {
+            if (IsPointInsideAnyStructure(new NumericsVector2(bx, bz), pad: 2.5f)) continue;
+            float y = _plan.SampleTerrainElevation(bx, bz);
+            busStopTransforms.Add(new Transform3D(new Basis(Vector3.Up, byaw), new Vector3(bx, y, bz)));
+        }
+        if (busStopTransforms.Count > 0)
+        {
+            SurfaceTool bst = new();
+            bst.Begin(Mesh.PrimitiveType.Triangles);
+            void AddBusBox(Vector3 c, Vector3 sz, Color col)
+            {
+                float hx = sz.X * 0.5f, hy = sz.Y * 0.5f, hz = sz.Z * 0.5f;
+                Vector3[] p =
+                [
+                    c + new Vector3(-hx,-hy,hz), c + new Vector3(-hx,hy,hz), c + new Vector3(hx,hy,hz), c + new Vector3(hx,-hy,hz),
+                    c + new Vector3(hx,-hy,-hz), c + new Vector3(hx,hy,-hz), c + new Vector3(-hx,hy,-hz), c + new Vector3(-hx,-hy,-hz),
+                    c + new Vector3(hx,-hy,hz), c + new Vector3(hx,hy,hz), c + new Vector3(hx,hy,-hz), c + new Vector3(hx,-hy,-hz),
+                    c + new Vector3(-hx,-hy,-hz), c + new Vector3(-hx,hy,-hz), c + new Vector3(-hx,hy,hz), c + new Vector3(-hx,-hy,hz),
+                    c + new Vector3(-hx,hy,hz), c + new Vector3(-hx,hy,-hz), c + new Vector3(hx,hy,-hz), c + new Vector3(hx,hy,hz),
+                ];
+                Vector3[] n = [Vector3.Back, Vector3.Forward, Vector3.Right, Vector3.Left, Vector3.Up];
+                for (int f = 0; f < 5; f++)
+                {
+                    bst.SetColor(col); bst.SetNormal(n[f]);
+                    bst.AddVertex(p[f * 4 + 0]); bst.AddVertex(p[f * 4 + 1]); bst.AddVertex(p[f * 4 + 2]);
+                    bst.AddVertex(p[f * 4 + 0]); bst.AddVertex(p[f * 4 + 2]); bst.AddVertex(p[f * 4 + 3]);
+                }
+            }
+            Color shelterBlue = new("4d6b7a");
+            Color roofConcrete = new("8b8e8c");
+            Color benchWood = new("7a5838");
+            AddBusBox(new Vector3(0f, 1.25f, -0.92f), new Vector3(4.4f, 2.5f, 0.16f), shelterBlue);
+            AddBusBox(new Vector3(-2.12f, 1.25f, 0f), new Vector3(0.16f, 2.5f, 2.0f), shelterBlue);
+            AddBusBox(new Vector3(2.12f, 1.25f, 0f), new Vector3(0.16f, 2.5f, 2.0f), shelterBlue);
+            AddBusBox(new Vector3(0f, 2.58f, 0.18f), new Vector3(4.9f, 0.22f, 2.5f), roofConcrete);
+            AddBusBox(new Vector3(0f, 0.48f, -0.58f), new Vector3(3.6f, 0.12f, 0.48f), benchWood);
+            MultiMesh busMm = new()
+            {
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                Mesh = bst.Commit(),
+                InstanceCount = busStopTransforms.Count,
+                VisibleInstanceCount = busStopTransforms.Count
+            };
+            for (int i = 0; i < busStopTransforms.Count; i++) busMm.SetInstanceTransform(i, busStopTransforms[i]);
+            _contextRoot.AddChild(new MultiMeshInstance3D
+            {
+                Name = "BusStopsBatch",
+                Multimesh = busMm,
+                MaterialOverride = new StandardMaterial3D { VertexColorUseAsAlbedo = true, Roughness = 0.85f },
+                Layers = ReflectionExcludeLayer,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                VisibilityRangeEnd = 580f,
+                VisibilityRangeEndMargin = 40f
+            });
+        }
+
+        // 3. Soviet PO-2 precast concrete perimeter fences around schoolyard, depot, and garage cooperatives
+        List<Transform3D> fenceTransforms = [];
+        void CollectFenceLine(Vector2 a, Vector2 b)
+        {
+            float dist = a.DistanceTo(b);
+            int panels = Math.Max(1, (int)MathF.Floor(dist / 3.2f));
+            Vector2 dir = (b - a) / MathF.Max(dist, 0.01f);
+            float yaw = MathF.Atan2(dir.X, dir.Y) + MathF.PI * 0.5f;
+            for (int i = 0; i < panels; i++)
+            {
+                Vector2 p = a + dir * ((i + 0.5f) * (dist / panels));
+                if (IsPointInsideAnyStructure(new NumericsVector2(p.X, p.Y), pad: 1.5f)) continue;
+                float y = _plan.SampleTerrainElevation(p.X, p.Y);
+                fenceTransforms.Add(new Transform3D(new Basis(Vector3.Up, yaw), new Vector3(p.X, y + 0.95f, p.Y)));
+            }
+        }
+        // Schoolyard northern & eastern concrete perimeter
+        CollectFenceLine(new(2888f, 2124f), new(2978f, 2124f));
+        CollectFenceLine(new(2978f, 2124f), new(2978f, 2230f));
+        // West garage cooperative rear wall & East garage perimeter
+        CollectFenceLine(new(1982f, 2834f), new(2104f, 2834f));
+        CollectFenceLine(new(3176f, 2658f), new(3176f, 2806f));
+        // DEPOT-AREA industrial compound fence
+        CollectFenceLine(new(3318f, 2584f), new(3700f, 2584f));
+        CollectFenceLine(new(3318f, 2884f), new(3700f, 2884f));
+
+        if (fenceTransforms.Count > 0)
+        {
+            StandardMaterial3D fenceMat = new()
+            {
+                AlbedoColor = new Color("868984"),
+                AlbedoTexture = concreteAlb,
+                NormalEnabled = concreteNrm is not null,
+                NormalTexture = concreteNrm,
+                NormalScale = 0.50f,
+                Uv1Triplanar = true,
+                Uv1Scale = new Vector3(0.35f, 0.35f, 0.35f),
+                Roughness = 0.92f
+            };
+            MultiMesh fenceMm = new()
+            {
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                Mesh = new BoxMesh { Size = new Vector3(3.05f, 2.2f, 0.22f) },
+                InstanceCount = fenceTransforms.Count,
+                VisibleInstanceCount = fenceTransforms.Count
+            };
+            for (int i = 0; i < fenceTransforms.Count; i++) fenceMm.SetInstanceTransform(i, fenceTransforms[i]);
+            _contextRoot.AddChild(new MultiMeshInstance3D
+            {
+                Name = "ConcreteFencesBatch",
+                Multimesh = fenceMm,
+                MaterialOverride = fenceMat,
+                Layers = ReflectionExcludeLayer,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                VisibilityRangeEnd = 560f,
+                VisibilityRangeEndMargin = 40f
+            });
+        }
+
+        // 4. Courtyard wooden gazebos / pergola pavilions tucked inside panelka microdistrict yards
+        Vector2[] gazebos =
+        [
+            new(2216f, 2166f), new(1966f, 2134f), new(2016f, 2266f), new(2370f, 2558f),
+            new(2210f, 2736f), new(2872f, 2124f), new(2908f, 2318f), new(2996f, 2436f),
+            new(2856f, 2616f), new(2996f, 2738f), new(3132f, 2262f), new(2666f, 2050f),
+        ];
+        List<Transform3D> gazeboTransforms = [];
+        foreach (Vector2 g in gazebos)
+        {
+            if (IsPointInsideAnyStructure(new NumericsVector2(g.X, g.Y), pad: 3.5f)) continue;
+            float y = _plan.SampleTerrainElevation(g.X, g.Y);
+            if (y > 2.8f)
+            {
+                gazeboTransforms.Add(new Transform3D(Basis.Identity, new Vector3(g.X, y, g.Y)));
+            }
+        }
+        if (gazeboTransforms.Count > 0)
+        {
+            SurfaceTool gst = new();
+            gst.Begin(Mesh.PrimitiveType.Triangles);
+            void AddGazBox(Vector3 c, Vector3 sz, Color col)
+            {
+                float hx = sz.X * 0.5f, hy = sz.Y * 0.5f, hz = sz.Z * 0.5f;
+                Vector3[] p =
+                [
+                    c + new Vector3(-hx,-hy,hz), c + new Vector3(-hx,hy,hz), c + new Vector3(hx,hy,hz), c + new Vector3(hx,-hy,hz),
+                    c + new Vector3(hx,-hy,-hz), c + new Vector3(hx,hy,-hz), c + new Vector3(-hx,hy,-hz), c + new Vector3(-hx,-hy,-hz),
+                    c + new Vector3(hx,-hy,hz), c + new Vector3(hx,hy,hz), c + new Vector3(hx,hy,-hz), c + new Vector3(hx,-hy,-hz),
+                    c + new Vector3(-hx,-hy,-hz), c + new Vector3(-hx,hy,-hz), c + new Vector3(-hx,hy,hz), c + new Vector3(-hx,-hy,hz),
+                    c + new Vector3(-hx,hy,hz), c + new Vector3(-hx,hy,-hz), c + new Vector3(hx,hy,-hz), c + new Vector3(hx,hy,hz),
+                ];
+                Vector3[] n = [Vector3.Back, Vector3.Forward, Vector3.Right, Vector3.Left, Vector3.Up];
+                for (int f = 0; f < 5; f++)
+                {
+                    gst.SetColor(col); gst.SetNormal(n[f]);
+                    gst.AddVertex(p[f * 4 + 0]); gst.AddVertex(p[f * 4 + 1]); gst.AddVertex(p[f * 4 + 2]);
+                    gst.AddVertex(p[f * 4 + 0]); gst.AddVertex(p[f * 4 + 2]); gst.AddVertex(p[f * 4 + 3]);
+                }
+            }
+            Color woodCol = new("73583c");
+            Color roofCol = new("4b5e4c");
+            foreach (float px in new[] { -1.45f, 1.45f })
+            {
+                foreach (float pz in new[] { -1.45f, 1.45f })
+                {
+                    AddGazBox(new Vector3(px, 1.15f, pz), new Vector3(0.16f, 2.3f, 0.16f), woodCol);
+                }
+            }
+            AddGazBox(new Vector3(0f, 2.42f, 0f), new Vector3(3.6f, 0.24f, 3.6f), roofCol);
+            AddGazBox(new Vector3(0f, 2.70f, 0f), new Vector3(2.3f, 0.34f, 2.3f), roofCol);
+            AddGazBox(new Vector3(0f, 0.72f, 0f), new Vector3(1.1f, 0.10f, 1.4f), woodCol);
+            MultiMesh gazMm = new()
+            {
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                Mesh = gst.Commit(),
+                InstanceCount = gazeboTransforms.Count,
+                VisibleInstanceCount = gazeboTransforms.Count
+            };
+            for (int i = 0; i < gazeboTransforms.Count; i++) gazMm.SetInstanceTransform(i, gazeboTransforms[i]);
+            _contextRoot.AddChild(new MultiMeshInstance3D
+            {
+                Name = "CourtyardGazebosBatch",
+                Multimesh = gazMm,
+                MaterialOverride = new StandardMaterial3D { VertexColorUseAsAlbedo = true, Roughness = 0.88f },
+                Layers = ReflectionExcludeLayer,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                VisibilityRangeEnd = 520f,
+                VisibilityRangeEndMargin = 40f
+            });
+        }
+    }
+
+    private static readonly (string Name, float MinX, float MinZ, float MaxX, float MaxZ)[] UrbanCivicPlazas =
+    [
+        ("WestCentralSquare", 2152f, 2248f, 2284f, 2297f),
+        ("WestShopSquare",    2206f, 2311f, 2278f, 2366f),
+        ("EastSchoolyard",    2888f, 2162f, 2974f, 2236f),
+        ("EastClinicCourt",   3068f, 2592f, 3122f, 2634f),
+    ];
+
+    private ArrayMesh BuildTerrainConformingPlaza(float minX, float minZ, float maxX, float maxZ, float cellStep, float liftY)
+    {
+        int cols = Math.Max(2, (int)MathF.Ceiling((maxX - minX) / cellStep));
+        int rows = Math.Max(2, (int)MathF.Ceiling((maxZ - minZ) / cellStep));
+        int vCols = cols + 1;
+        int vRows = rows + 1;
+
+        Vector3[] verts = new Vector3[vCols * vRows];
+        Vector3[] norms = new Vector3[verts.Length];
+        Vector2[] uvs = new Vector2[verts.Length];
+        int[] indices = new int[cols * rows * 6];
+
+        for (int r = 0; r <= rows; r++)
+        {
+            float wz = Mathf.Lerp(minZ, maxZ, (float)r / rows);
+            for (int c = 0; c <= cols; c++)
+            {
+                float wx = Mathf.Lerp(minX, maxX, (float)c / cols);
+                float wy = _plan.SampleTerrainElevation(wx, wz) + liftY;
+                int idx = r * vCols + c;
+                verts[idx] = new Vector3(wx, wy, wz);
+                norms[idx] = Vector3.Up;
+                uvs[idx] = new Vector2((wx - minX) * 0.12f, (wz - minZ) * 0.12f);
+            }
+        }
+
+        int io = 0;
+        for (int r = 0; r < rows; r++)
+        {
+            for (int c = 0; c < cols; c++)
+            {
+                int a = r * vCols + c;
+                int b = a + 1;
+                int d = (r + 1) * vCols + c;
+                int e = d + 1;
+                indices[io++] = a; indices[io++] = b; indices[io++] = d;
+                indices[io++] = b; indices[io++] = e; indices[io++] = d;
+            }
+        }
+
+        using Godot.Collections.Array arr = new();
+        arr.Resize((int)Mesh.ArrayType.Max);
+        arr[(int)Mesh.ArrayType.Vertex] = verts;
+        arr[(int)Mesh.ArrayType.Normal] = norms;
+        arr[(int)Mesh.ArrayType.TexUV] = uvs;
+        arr[(int)Mesh.ArrayType.Index] = indices;
+        ArrayMesh mesh = new();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arr);
+        return mesh;
+    }
+
+    private bool IsPointInsideAnyStructure(NumericsVector2 p, float pad)
+    {
+        foreach (UstyePlanData.Structure st in _plan.Structures)
+        {
+            if (p.X >= st.Min.X - pad && p.X <= st.Min.X + st.Size.X + pad &&
+                p.Y >= st.Min.Y - pad && p.Y <= st.Min.Y + st.Size.Y + pad)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void SetupLandmarkSites()
@@ -3769,23 +4279,27 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         float minZ = poly.Min(p => p.Y);
         float maxZ = poly.Max(p => p.Y);
 
-        const float step = 42f;
+        const float step = 38f;
         for (float z = minZ + 12f; z <= maxZ - 12f; z += step)
         {
             for (float x = minX + 12f; x <= maxX - 12f; x += step)
             {
-                float jx = (SmoothNoise2D(x + 31f, z + 17f, 0.08f) - 0.5f) * 18f;
-                float jz = (SmoothNoise2D(x - 19f, z + 53f, 0.08f) - 0.5f) * 18f;
+                float jx = (SmoothNoise2D(x + 31f, z + 17f, 0.08f) - 0.5f) * 14f;
+                float jz = (SmoothNoise2D(x - 19f, z + 53f, 0.08f) - 0.5f) * 14f;
                 Vector2 pt = new(x + jx, z + jz);
                 if (!UstyePlanData.PointInPolygon(new NumericsVector2(pt.X, pt.Y), poly)) continue;
-                bool inTownPark =
+                float riverBankDist = UstyePlanData.DistanceToPolyline(new NumericsVector2(pt.X, pt.Y), _plan.RiverSpline) - _plan.RiverWidth * 0.5f;
+                bool inRiverPark = riverBankDist >= 22f && riverBankDist <= 46f;
+                bool inTownPark = inRiverPark ||
                     (pt.X >= 2810f && pt.X <= 3030f && pt.Y >= 2095f && pt.Y <= 2280f) ||
                     (pt.X >= 2145f && pt.X <= 2295f && pt.Y >= 2255f && pt.Y <= 2335f);
-                if (SmoothNoise2D(pt.X, pt.Y, 0.045f) < (inTownPark ? 0.34f : 0.52f)) continue;
+                if (SmoothNoise2D(pt.X, pt.Y, 0.045f) < (inTownPark ? 0.34f : 0.48f)) continue;
 
-                // Keep Setup 2/3 recon spawn pockets clear for clean armor lanes
+                // Keep Setup 0/2/3 spawn pockets and central plazas clear for clean armor lanes
                 if (pt.X >= 2250f && pt.X <= 2365f && pt.Y >= 2205f && pt.Y <= 2315f) continue;
                 if (pt.X >= 2045f && pt.X <= 2125f && pt.Y >= 2060f && pt.Y <= 2265f) continue;
+                if (pt.X >= 2438f && pt.X <= 2498f && pt.Y >= 2420f && pt.Y <= 2474f) continue;
+                if (pt.X >= 2728f && pt.X <= 2784f && pt.Y >= 2420f && pt.Y <= 2474f) continue;
 
                 float y = _plan.SampleTerrainElevation(pt.X, pt.Y);
                 if (y <= 3.0f) continue;
@@ -3836,6 +4350,12 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         }
         if (UstyePlanData.DistanceToPolyline(npt, _plan.RiverSpline) < _plan.RiverWidth * 0.5f + 16f)
             return true;
+        for (int i = 0; i < UrbanCivicPlazas.Length; i++)
+        {
+            (_, float minX, float minZ, float maxX, float maxZ) = UrbanCivicPlazas[i];
+            if (pt.X >= minX - 2.5f && pt.X <= maxX + 2.5f && pt.Y >= minZ - 2.5f && pt.Y <= maxZ + 2.5f)
+                return true;
+        }
         return false;
     }
 

@@ -1849,6 +1849,99 @@ internal sealed class BuildingDestructionView : IDisposable
         return CreateColoredArrayMesh(verts, norms, cols, idxs);
     }
 
+    internal static Mesh BuildSovietBrickHouseMesh(bool hasChimney, bool isSubstation)
+    {
+        // Authentic Cold War Soviet low-rise brick urban infill (2-story shops/houses, boiler houses
+        // with tall brick smokestacks, or 1-story courtyard transformer substations) calibrated to
+        // PanelkaPbr.gdshader vertex colors. Includes a -1.4m foundation skirt for sloped ground.
+        List<Vector3> verts = [];
+        List<Vector3> norms = [];
+        List<Color> cols = [];
+        List<int> idxs = [];
+
+        Color wallCol = new(0.32f, 0.24f, 0.19f, 1.0f);
+        Color trimCol = new(0.34f, 0.34f, 0.31f, 1.0f);
+        Color socleCol = new(0.18f, 0.19f, 0.18f, 1.0f);
+        Color glassCol = new(0.016f, 0.030f, 0.044f, 1.0f);
+        Color roofCol = new(0.05f, 0.05f, 0.05f, 1.0f);
+        Color doorCol = new(0.05f, 0.08f, 0.06f, 1.0f);
+
+        if (isSubstation)
+        {
+            const float sw = 12.0f;
+            const float sd = 10.0f;
+            const float sh = 4.5f;
+            // Foundation plinth extending -1.2m underground
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, -0.35f, 0f), new Vector3(sw + 0.18f, 1.70f, sd + 0.18f), socleCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, sh * 0.5f, 0f), new Vector3(sw, sh, sd), wallCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, sh + 0.14f, 0f), new Vector3(sw + 0.45f, 0.28f, sd + 0.45f), trimCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, sh + 0.32f, 0f), new Vector3(sw - 0.50f, 0.14f, sd - 0.50f), roofCol);
+            // Heavy steel transformer bay doors + louvered vents
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(-2.4f, 1.45f, sd * 0.5f + 0.05f), new Vector3(2.4f, 2.5f, 0.10f), doorCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(2.4f, 1.45f, sd * 0.5f + 0.05f), new Vector3(2.4f, 2.5f, 0.10f), doorCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, 3.45f, sd * 0.5f + 0.05f), new Vector3(7.6f, 0.55f, 0.10f), doorCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, 3.45f, -sd * 0.5f - 0.05f), new Vector3(7.6f, 0.55f, 0.10f), doorCol);
+            return CreateColoredArrayMesh(verts, norms, cols, idxs);
+        }
+
+        const float w = 24.0f;
+        const float d = 13.0f;
+        const float h = 7.2f;
+        // Grounded plinth skirt (-1.4m to +0.60m)
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, -0.40f, 0f), new Vector3(w + 0.22f, 2.00f, d + 0.22f), socleCol);
+        // Main 2-story brick mass
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, h * 0.5f, 0f), new Vector3(w, h, d), wallCol);
+        // Classic white-plaster Soviet floor belt & overhanging eaves cornice
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, 3.55f, 0f), new Vector3(w + 0.24f, 0.24f, d + 0.24f), trimCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, h + 0.12f, 0f), new Vector3(w + 0.56f, 0.28f, d + 0.56f), trimCol);
+        // Stepped hipped slate/tar roof profile
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, h + 0.56f, 0f), new Vector3(w - 0.4f, 0.62f, d - 0.4f), roofCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, h + 1.12f, 0f), new Vector3(w - 2.6f, 0.56f, d - 2.4f), roofCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, h + 1.56f, 0f), new Vector3(w - 5.4f, 0.36f, d - 5.0f), roofCol);
+
+        // Front entrance canopy & steel door
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, 1.35f, d * 0.5f + 0.05f), new Vector3(2.2f, 2.3f, 0.12f), doorCol);
+        AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, 2.68f, d * 0.5f + 0.65f), new Vector3(3.2f, 0.22f, 1.3f), trimCol);
+
+        // Two rows of crisp windows with white sills/lintels on front & rear facades + gable ends
+        float[] winXs = [-8.6f, -4.6f, 4.6f, 8.6f];
+        for (int f = 0; f < 2; f++)
+        {
+            float wy = f == 0 ? 1.85f : 5.25f;
+            foreach (float wx in winXs)
+            {
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(wx, wy, d * 0.5f + 0.04f), new Vector3(2.15f, 1.48f, 0.08f), glassCol);
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(wx, wy - 0.80f, d * 0.5f + 0.08f), new Vector3(2.40f, 0.14f, 0.18f), trimCol);
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(wx, wy, -d * 0.5f - 0.04f), new Vector3(2.15f, 1.48f, 0.08f), glassCol);
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(wx, wy - 0.80f, -d * 0.5f - 0.08f), new Vector3(2.40f, 0.14f, 0.18f), trimCol);
+            }
+            if (f == 1)
+            {
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, wy, d * 0.5f + 0.04f), new Vector3(2.4f, 1.48f, 0.08f), glassCol);
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, wy, -d * 0.5f - 0.04f), new Vector3(2.4f, 1.48f, 0.08f), glassCol);
+            }
+            foreach (float wz in new[] { -2.8f, 2.8f })
+            {
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(-w * 0.5f - 0.04f, wy, wz), new Vector3(0.08f, 1.42f, 1.65f), glassCol);
+                AppendColoredBox(verts, norms, cols, idxs, new Vector3(w * 0.5f + 0.04f, wy, wz), new Vector3(0.08f, 1.42f, 1.65f), glassCol);
+            }
+        }
+
+        if (hasChimney)
+        {
+            // Iconic tapered brick district boiler-house smokestack (+12m above roof)
+            float cx = w * 0.30f;
+            float cz = -d * 0.20f;
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(cx, h + 3.2f, cz), new Vector3(2.4f, 6.4f, 2.4f), wallCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(cx, h + 8.6f, cz), new Vector3(1.85f, 5.2f, 1.85f), wallCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(cx, h + 13.0f, cz), new Vector3(1.45f, 4.2f, 1.45f), wallCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(cx, h + 11.4f, cz), new Vector3(1.95f, 0.35f, 1.95f), trimCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(cx, h + 15.1f, cz), new Vector3(1.65f, 0.32f, 1.65f), roofCol);
+        }
+
+        return CreateColoredArrayMesh(verts, norms, cols, idxs);
+    }
+
     private static ArrayMesh BuildSovietCivic2StoryMesh(bool detailed)
     {
         // Authentic 2-story Soviet civic facade (school, kindergarten, DK, univermag, clinic):
@@ -2018,6 +2111,13 @@ internal sealed class BuildingDestructionView : IDisposable
             AppendColoredBox(verts, norms, cols, idxs, new Vector3(2.3f, wy, d * 0.5f + 0.03f), new Vector3(8.4f, 1.28f, 0.08f), glassCol);
             AppendColoredBox(verts, norms, cols, idxs, new Vector3(-5.1f, wy, d * 0.5f + 0.03f), new Vector3(2.8f, 1.28f, 0.08f), glassCol);
             AppendColoredBox(verts, norms, cols, idxs, new Vector3(0f, wy, -d * 0.5f - 0.03f), new Vector3(12.2f, 1.28f, 0.08f), glassCol);
+
+            // Gable end-wall windows on -X / +X at z = +/-2.7 m matching LOD0
+            float endWy = f * floorH + 1.44f;
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(-w * 0.5f - 0.03f, endWy, -2.7f), new Vector3(0.06f, 1.16f, 0.84f), glassCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(-w * 0.5f - 0.03f, endWy, 2.7f), new Vector3(0.06f, 1.16f, 0.84f), glassCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(w * 0.5f + 0.03f, endWy, -2.7f), new Vector3(0.06f, 1.16f, 0.84f), glassCol);
+            AppendColoredBox(verts, norms, cols, idxs, new Vector3(w * 0.5f + 0.03f, endWy, 2.7f), new Vector3(0.06f, 1.16f, 0.84f), glassCol);
 
             if (f > 0)
             {

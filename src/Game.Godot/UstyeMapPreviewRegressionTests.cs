@@ -525,16 +525,18 @@ public static class UstyeMapPreviewRegressionTests
     private static void CheckStructuresAndLandmarks(UstyeMapPreview preview)
     {
         UstyePlanData plan = preview.Plan;
-        Require(plan.Structures.Length == 99, $"Expected 99 structures in layout.json, got {plan.Structures.Length}");
+        Require(plan.Structures.Length == 131, $"Expected 131 structures in layout.json, got {plan.Structures.Length}");
 
         int panelCount = plan.Structures.Count(s => s.Kind == "panel_block");
+        int brickCount = plan.Structures.Count(s => s.Kind == "brick_house");
         int garageCount = plan.Structures.Count(s => s.Kind == "garage");
         int shedCount = plan.Structures.Count(s => s.Kind == "warehouse");
         int logCount = plan.Structures.Count(s => s.Kind == "log_stack");
         int towerCount = plan.Structures.Count(s => s.Kind == "water_tower");
 
-        Require(panelCount == 81, $"Expected 81 multi-story town blocks, got {panelCount}");
-        Require(garageCount == 7, $"Expected 7 garage cooperative rows, got {garageCount}");
+        Require(panelCount == 83, $"Expected 83 multi-story town blocks, got {panelCount}");
+        Require(brickCount == 22, $"Expected 22 Soviet brick infill houses/shops/boilers, got {brickCount}");
+        Require(garageCount == 15, $"Expected 15 garage cooperative rows, got {garageCount}");
         Require(shedCount == 6, $"Expected 6 warehouse sheds, got {shedCount}");
         Require(logCount == 4, $"Expected 4 log stacks, got {logCount}");
         Require(towerCount == 1, $"Expected 1 water tower, got {towerCount}");
