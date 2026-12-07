@@ -128,10 +128,11 @@ public static class UstyeGroundScenario
 
         // 2. Opaque structures:
         //    - Multi-story residential panel_blocks (3F/5F/9F) split into contiguous destructible and
-        //      garrisonable pod'ezd sections (247 sections) for section-by-section collapse and CQB.
+        //      garrisonable pod'ezd sections (251 sections) for section-by-section collapse and CQB.
         //    - 2-story civic buildings (5 halls: DK, Univermag, School, Kindergarten, Clinic) register
-        //      as destructible and garrisonable halls (total 252 <= MaxDestructibleStructures 256).
-        //    - Garages, warehouses, log stacks, and water tower remain static opaque cover (18).
+        //      as destructible and garrisonable halls (total 256 == MaxDestructibleStructures 256).
+        //    - Brick houses/shops/boilers/substations, garages, warehouses, log stacks, and water tower
+        //      remain static opaque cover.
         List<OpaqueStructure> structures = [];
         List<DestructibleBuildingSpec> destructibleSpecs = [];
         int structId = 101;
@@ -139,7 +140,7 @@ public static class UstyeGroundScenario
 
         foreach (UstyePlanData.Structure st in plan.Structures)
         {
-            if (st.Kind is not ("panel_block" or "garage" or "warehouse" or "water_tower" or "log_stack"))
+            if (st.Kind is not ("panel_block" or "brick_house" or "garage" or "warehouse" or "water_tower" or "log_stack"))
                 continue;
 
             if (st.Kind == "panel_block")
@@ -429,24 +430,48 @@ public static class UstyeGroundScenario
         float sx = MathF.Max(hw * 0.55f, 2.5f);
         float sz = MathF.Max(hd * 0.50f, 2.0f);
 
-        int[] portFloors = floors switch
+        // Single-floor firing ports (LocalY is relative to floor deck, matching GarrisonSystem and
+        // BuildingGarrisonView conventions). Align X/Z coordinates to actual window bays of
+        // panelka_1_464.glb (4 front/rear bays at +/-1.8, +/-5.4 and 2 gable bays at +/-2.7 m).
+        float wy = floors == 2 ? MathF.Min(1.55f, floorH * 0.50f) : 1.42f;
+        List<BuildingFiringPort> ports = new(12);
+        if (floors == 2)
         {
-            2 => [0, 1],
-            3 => [0, 1, 2],
-            9 => [1, 3, 5, 6, 7],
-            _ => [1, 2, 3, 4]
-        };
-
-        List<BuildingFiringPort> ports = new(portFloors.Length * 6);
-        foreach (int f in portFloors)
+            float bxInner = hw * 0.30f;
+            float bxOuter = hw * 0.72f;
+            float gz = hd * 0.44f;
+            ports.Add(new BuildingFiringPort(-bxOuter, wy, hd, 0f, 1f));
+            ports.Add(new BuildingFiringPort(-bxInner, wy, hd, 0f, 1f));
+            ports.Add(new BuildingFiringPort(bxInner, wy, hd, 0f, 1f));
+            ports.Add(new BuildingFiringPort(bxOuter, wy, hd, 0f, 1f));
+            ports.Add(new BuildingFiringPort(-bxOuter, wy, -hd, 0f, -1f));
+            ports.Add(new BuildingFiringPort(-bxInner, wy, -hd, 0f, -1f));
+            ports.Add(new BuildingFiringPort(bxInner, wy, -hd, 0f, -1f));
+            ports.Add(new BuildingFiringPort(bxOuter, wy, -hd, 0f, -1f));
+            ports.Add(new BuildingFiringPort(-hw, wy, -gz, -1f, 0f));
+            ports.Add(new BuildingFiringPort(-hw, wy, gz, -1f, 0f));
+            ports.Add(new BuildingFiringPort(hw, wy, -gz, 1f, 0f));
+            ports.Add(new BuildingFiringPort(hw, wy, gz, 1f, 0f));
+        }
+        else
         {
-            float wy = f * floorH + (floors == 2 ? 1.55f : 1.42f);
-            ports.Add(new BuildingFiringPort(-sx, wy, hd, 0f, 1f));
-            ports.Add(new BuildingFiringPort(sx, wy, hd, 0f, 1f));
-            ports.Add(new BuildingFiringPort(-sx, wy, -hd, 0f, -1f));
-            ports.Add(new BuildingFiringPort(sx, wy, -hd, 0f, -1f));
-            ports.Add(new BuildingFiringPort(-hw, wy, 0f, -1f, 0f));
-            ports.Add(new BuildingFiringPort(hw, wy, 0f, 1f, 0f));
+            float scaleX = localW / 14.4f;
+            float scaleZ = localD / 11.8f;
+            float bxOuter = 5.4f * scaleX;
+            float bxInner = 1.8f * scaleX;
+            float gz = 2.7f * scaleZ;
+            ports.Add(new BuildingFiringPort(-bxOuter, wy, hd, 0f, 1f));
+            ports.Add(new BuildingFiringPort(-bxInner, wy, hd, 0f, 1f));
+            ports.Add(new BuildingFiringPort(bxInner, wy, hd, 0f, 1f));
+            ports.Add(new BuildingFiringPort(bxOuter, wy, hd, 0f, 1f));
+            ports.Add(new BuildingFiringPort(-bxOuter, wy, -hd, 0f, -1f));
+            ports.Add(new BuildingFiringPort(-bxInner, wy, -hd, 0f, -1f));
+            ports.Add(new BuildingFiringPort(bxInner, wy, -hd, 0f, -1f));
+            ports.Add(new BuildingFiringPort(bxOuter, wy, -hd, 0f, -1f));
+            ports.Add(new BuildingFiringPort(-hw, wy, -gz, -1f, 0f));
+            ports.Add(new BuildingFiringPort(-hw, wy, gz, -1f, 0f));
+            ports.Add(new BuildingFiringPort(hw, wy, -gz, 1f, 0f));
+            ports.Add(new BuildingFiringPort(hw, wy, gz, 1f, 0f));
         }
 
         BuildingRoofPort[] roofPorts =
@@ -642,8 +667,8 @@ public static class UstyeGroundScenario
 
                     // US (Side 2): Bridgehead infantry strongpoints entrenched in East 9-story towers
                     // (BLOCK-EAST-T1 north of CROSS-C and BLOCK-EAST-T2 south of CROSS-C)
-                    Vector2 eastTowerNorthPos = new(2712f, 2383f);
-                    Vector2 eastTowerSouthPos = new(2723f, 2506f);
+                    Vector2 eastTowerNorthPos = new(2738f, 2383f);
+                    Vector2 eastTowerSouthPos = new(2753f, 2506f);
                     for (int g = 0; g < 3; g++)
                     {
                         EntityId usN = SpawnUnit(world, catalog, 2, usRifleIdx, usRifleDef, eastTowerNorthPos, new Vector2(2460f, 2450f));

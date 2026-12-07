@@ -1150,7 +1150,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-WEST",
       "min": [
-        2422,
+        2384,
         2196
       ],
       "size": [
@@ -1165,7 +1165,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-WEST",
       "min": [
-        2368,
+        2334,
         2120
       ],
       "size": [
@@ -1180,7 +1180,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-WEST",
       "min": [
-        2314,
+        2254,
         2036
       ],
       "size": [
@@ -1210,7 +1210,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-WEST",
       "min": [
-        2418,
+        2442,
         2652
       ],
       "size": [
@@ -1240,7 +1240,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-WEST",
       "min": [
-        2368,
+        2332,
         2794
       ],
       "size": [
@@ -1735,7 +1735,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2704,
+        2730,
         2376
       ],
       "size": [
@@ -1750,7 +1750,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2714,
+        2744,
         2498
       ],
       "size": [
@@ -1765,7 +1765,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2658,
+        2684,
         2196
       ],
       "size": [
@@ -1780,8 +1780,8 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2714,
-        2656
+        2740,
+        2658
       ],
       "size": [
         18,
@@ -1795,7 +1795,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2608,
+        2620,
         2076
       ],
       "size": [
@@ -1840,7 +1840,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2778,
+        2814,
         2486
       ],
       "size": [
@@ -1855,8 +1855,8 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2704,
-        2566
+        2744,
+        2568
       ],
       "size": [
         14,
@@ -1870,7 +1870,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2722,
+        2728,
         2736
       ],
       "size": [
@@ -1885,7 +1885,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2704,
+        2728,
         2816
       ],
       "size": [
@@ -1975,7 +1975,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2774,
+        2768,
         2076
       ],
       "size": [
@@ -2110,7 +2110,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2796,
+        2814,
         2386
       ],
       "size": [
@@ -2170,7 +2170,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2854,
+        2874,
         2504
       ],
       "size": [
@@ -2185,7 +2185,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2920,
+        2926,
         2498
       ],
       "size": [
@@ -2230,7 +2230,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2786,
+        2814,
         2576
       ],
       "size": [
@@ -2290,7 +2290,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2796,
+        2814,
         2668
       ],
       "size": [
@@ -2320,7 +2320,7 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2846,
+        2864,
         2748
       ],
       "size": [
@@ -2350,8 +2350,8 @@
       "kind": "panel_block",
       "region_id": "TOWN-EAST",
       "min": [
-        2778,
-        2826
+        2814,
+        2834
       ],
       "size": [
         78,
@@ -2418,6 +2418,454 @@
         8
       ],
       "height_m": 3.6
+    },
+    {
+      "id": "BLOCK-WEST-N15",
+      "kind": "panel_block",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2068,
+        2736
+      ],
+      "size": [
+        32,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "BLOCK-EAST-R8",
+      "kind": "panel_block",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2620,
+        2138
+      ],
+      "size": [
+        32,
+        14
+      ],
+      "height_m": 15
+    },
+    {
+      "id": "GARAGE-WEST-4",
+      "kind": "garage",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2146,
+        2848
+      ],
+      "size": [
+        38,
+        8
+      ],
+      "height_m": 3.6
+    },
+    {
+      "id": "GARAGE-WEST-5",
+      "kind": "garage",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2206,
+        2848
+      ],
+      "size": [
+        38,
+        8
+      ],
+      "height_m": 3.6
+    },
+    {
+      "id": "GARAGE-WEST-6",
+      "kind": "garage",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2012,
+        2684
+      ],
+      "size": [
+        36,
+        8
+      ],
+      "height_m": 3.6
+    },
+    {
+      "id": "GARAGE-WEST-7",
+      "kind": "garage",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2332,
+        2852
+      ],
+      "size": [
+        46,
+        8
+      ],
+      "height_m": 3.6
+    },
+    {
+      "id": "GARAGE-EAST-5",
+      "kind": "garage",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2618,
+        1996
+      ],
+      "size": [
+        44,
+        8
+      ],
+      "height_m": 3.6
+    },
+    {
+      "id": "GARAGE-EAST-6",
+      "kind": "garage",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2618,
+        2020
+      ],
+      "size": [
+        44,
+        8
+      ],
+      "height_m": 3.6
+    },
+    {
+      "id": "GARAGE-EAST-7",
+      "kind": "garage",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3128,
+        2582
+      ],
+      "size": [
+        44,
+        8
+      ],
+      "height_m": 3.6
+    },
+    {
+      "id": "GARAGE-EAST-8",
+      "kind": "garage",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2964,
+        2846
+      ],
+      "size": [
+        46,
+        8
+      ],
+      "height_m": 3.6
+    },
+    {
+      "id": "BRICK-WEST-SHOP1",
+      "kind": "brick_house",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2346,
+        2738
+      ],
+      "size": [
+        24,
+        14
+      ],
+      "height_m": 7.4
+    },
+    {
+      "id": "BRICK-WEST-CAFE",
+      "kind": "brick_house",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2344,
+        2274
+      ],
+      "size": [
+        22,
+        13
+      ],
+      "height_m": 6.8
+    },
+    {
+      "id": "BRICK-WEST-BOILER",
+      "kind": "brick_house",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2356,
+        2678
+      ],
+      "size": [
+        26,
+        16
+      ],
+      "height_m": 8.2
+    },
+    {
+      "id": "BRICK-WEST-TP1",
+      "kind": "brick_house",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2254,
+        2154
+      ],
+      "size": [
+        12,
+        10
+      ],
+      "height_m": 4.6
+    },
+    {
+      "id": "BRICK-WEST-TP2",
+      "kind": "brick_house",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2366,
+        2608
+      ],
+      "size": [
+        12,
+        10
+      ],
+      "height_m": 4.6
+    },
+    {
+      "id": "BRICK-WEST-HOUSE1",
+      "kind": "brick_house",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2146,
+        2678
+      ],
+      "size": [
+        26,
+        12
+      ],
+      "height_m": 7.2
+    },
+    {
+      "id": "BRICK-WEST-HOUSE2",
+      "kind": "brick_house",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2204,
+        2736
+      ],
+      "size": [
+        24,
+        12
+      ],
+      "height_m": 7.2
+    },
+    {
+      "id": "BRICK-WEST-HOUSE3",
+      "kind": "brick_house",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2016,
+        2734
+      ],
+      "size": [
+        24,
+        13
+      ],
+      "height_m": 7.4
+    },
+    {
+      "id": "BRICK-WEST-HOUSE4",
+      "kind": "brick_house",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2026,
+        2514
+      ],
+      "size": [
+        24,
+        13
+      ],
+      "height_m": 7.2
+    },
+    {
+      "id": "BRICK-WEST-HOUSE5",
+      "kind": "brick_house",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2146,
+        2518
+      ],
+      "size": [
+        26,
+        13
+      ],
+      "height_m": 7.2
+    },
+    {
+      "id": "BRICK-WEST-HOUSE6",
+      "kind": "brick_house",
+      "region_id": "TOWN-WEST",
+      "min": [
+        2256,
+        2792
+      ],
+      "size": [
+        28,
+        13
+      ],
+      "height_m": 7.2
+    },
+    {
+      "id": "BRICK-EAST-BOILER",
+      "kind": "brick_house",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2894,
+        2070
+      ],
+      "size": [
+        26,
+        16
+      ],
+      "height_m": 8.2
+    },
+    {
+      "id": "BRICK-EAST-SHOP1",
+      "kind": "brick_house",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2962,
+        2302
+      ],
+      "size": [
+        26,
+        14
+      ],
+      "height_m": 7.4
+    },
+    {
+      "id": "BRICK-EAST-SHOP2",
+      "kind": "brick_house",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3082,
+        2514
+      ],
+      "size": [
+        24,
+        14
+      ],
+      "height_m": 7.4
+    },
+    {
+      "id": "BRICK-EAST-TP1",
+      "kind": "brick_house",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2824,
+        2178
+      ],
+      "size": [
+        12,
+        10
+      ],
+      "height_m": 4.6
+    },
+    {
+      "id": "BRICK-EAST-TP2",
+      "kind": "brick_house",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2964,
+        2634
+      ],
+      "size": [
+        12,
+        10
+      ],
+      "height_m": 4.6
+    },
+    {
+      "id": "BRICK-EAST-HOUSE1",
+      "kind": "brick_house",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2678,
+        2096
+      ],
+      "size": [
+        24,
+        13
+      ],
+      "height_m": 7.2
+    },
+    {
+      "id": "BRICK-EAST-HOUSE2",
+      "kind": "brick_house",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2714,
+        2224
+      ],
+      "size": [
+        26,
+        13
+      ],
+      "height_m": 7.2
+    },
+    {
+      "id": "BRICK-EAST-HOUSE3",
+      "kind": "brick_house",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3100,
+        2106
+      ],
+      "size": [
+        26,
+        13
+      ],
+      "height_m": 7.2
+    },
+    {
+      "id": "BRICK-EAST-HOUSE4",
+      "kind": "brick_house",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3154,
+        2106
+      ],
+      "size": [
+        26,
+        13
+      ],
+      "height_m": 7.2
+    },
+    {
+      "id": "BRICK-EAST-HOUSE5",
+      "kind": "brick_house",
+      "region_id": "TOWN-EAST",
+      "min": [
+        3098,
+        2216
+      ],
+      "size": [
+        26,
+        13
+      ],
+      "height_m": 7.2
+    },
+    {
+      "id": "BRICK-EAST-HOUSE6",
+      "kind": "brick_house",
+      "region_id": "TOWN-EAST",
+      "min": [
+        2730,
+        2852
+      ],
+      "size": [
+        28,
+        13
+      ],
+      "height_m": 7.2
     }
   ],
   "access_roads": [

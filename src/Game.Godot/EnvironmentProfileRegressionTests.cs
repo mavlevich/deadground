@@ -555,9 +555,9 @@ internal static class EnvironmentProfileRegressionTests
                 }
             }
 
-            // Verify Ustye panelka PBR MultiMesh batching (400 chained sections across 88 Soviet blocks), wetness, FoW, and LOD switching
-            Require(mapView.PanelkaSectionCount == 259,
-                $"UstyeMapView must batch 259 multi-story panelka sections across 81 town blocks, got {mapView.PanelkaSectionCount}.");
+            // Verify Ustye panelka PBR MultiMesh batching (263 chained sections across 83 Soviet blocks), wetness, FoW, and LOD switching
+            Require(mapView.PanelkaSectionCount == 263,
+                $"UstyeMapView must batch 263 multi-story panelka sections across 83 town blocks, got {mapView.PanelkaSectionCount}.");
             ShaderMaterial panelkaMat = mapView.PanelkaMaterial
                 ?? throw new InvalidOperationException("UstyeMapView.PanelkaMaterial must be initialized.");
             Require(panelkaMat.Shader is not null, "PanelkaMaterial must bind PanelkaPbr.gdshader.");
@@ -589,8 +589,8 @@ internal static class EnvironmentProfileRegressionTests
                     lod0ChunkCount++;
                 }
             }
-            Require(lod0VisualSections == 259 && lod0ChunkCount >= 4,
-                $"PanelkaBlocks_LOD0 must batch 259 sections across spatial multi-story chunks, got {lod0VisualSections} sections in {lod0ChunkCount} chunks.");
+            Require(lod0VisualSections == 263 && lod0ChunkCount >= 4,
+                $"PanelkaBlocks_LOD0 must batch 263 sections across spatial multi-story chunks, got {lod0VisualSections} sections in {lod0ChunkCount} chunks.");
             MultiMeshInstance3D garageBatch = mapView.StructuresRoot.GetNodeOrNull<MultiMeshInstance3D>("GarageRowsBatch")
                 ?? throw new InvalidOperationException("GarageRowsBatch must exist in StructuresRoot.");
             Require(garageBatch is { Multimesh: { UseCustomData: true, InstanceCount: > 40 } },

@@ -778,7 +778,7 @@ internal sealed class BuildingGarrisonView : IDisposable
                     WorldFiringPort wp = e.FiringPorts[portIdx];
                     int maxSpan = Math.Min(3, (int)e.ObservedFloorsStanding);
                     int floorOffset = 1 + (e.CqbVfxStep % maxSpan);
-                    float floorY = e.Bounds.MinY + (e.ObservedFloorsStanding - floorOffset) * e.DestructionProfile.FloorHeight;
+                    float floorY = ComputeVisualFloorBaseY(e, floorOffset);
                     Vector3 winPos = new(wp.WorldX + wp.NormalX * 0.60f, floorY + wp.LocalY, wp.WorldZ + wp.NormalZ * 0.60f);
                     Vector3 outNorm = new(wp.NormalX, 0.12f, wp.NormalZ);
                     bool isGrenade = (e.CqbVfxStep % 4) == 0;
@@ -994,7 +994,7 @@ internal sealed class BuildingGarrisonView : IDisposable
             }
 
             WorldFiringPort wp = e.FiringPorts[chosenIdx];
-            float floorY = e.Bounds.MinY + (e.ObservedFloorsStanding - floorOffset) * e.DestructionProfile.FloorHeight;
+            float floorY = ComputeVisualFloorBaseY(e, floorOffset);
             Vector3 targetPos = new(wp.WorldX, floorY + 0.08f, wp.WorldZ);
             float targetYaw = e.OwnInteriorHasAim[k] ? e.OwnInteriorAimYaws[k] : wp.YawRad;
             if (destructionView is not null)
@@ -1160,7 +1160,7 @@ internal sealed class BuildingGarrisonView : IDisposable
             }
 
             WorldFiringPort wp = e.FiringPorts[chosenIdx];
-            float floorY = e.Bounds.MinY + (e.ObservedFloorsStanding - floorOffset) * e.DestructionProfile.FloorHeight;
+            float floorY = ComputeVisualFloorBaseY(e, floorOffset);
             Vector3 pos = new(wp.WorldX, floorY + 0.08f, wp.WorldZ);
             float yaw = wp.YawRad;
             if (destructionView is not null)
@@ -1209,6 +1209,24 @@ internal sealed class BuildingGarrisonView : IDisposable
             }
             figCount++;
         }
+    }
+
+    private static float ComputeVisualFloorBaseY(BuildingVisualEntry e, int floorOffset)
+    {
+        // 9-story towers map 9 visual 2.75 m stories (24.75 m) onto MaxSupportedFloors (8) logical collapse tiers
+        // (3.09375 m each). When intact, snap interior soldiers and CQB flashes to actual 2.75 m visual slabs
+        // so figures never straddle precast horizontal joints between floors.
+        if (e.DestructionProfile.FloorsTotal == StructureDestructionProfile.MaxSupportedFloors &&
+            e.ObservedFloorsStanding == e.DestructionProfile.FloorsTotal &&
+            e.DestructionProfile.FloorHeight > 2.95f)
+        {
+            float visualFloorH = (e.DestructionProfile.FloorsTotal * e.DestructionProfile.FloorHeight) / 9f;
+            int visualFloorIndex = Math.Max(0, 9 - floorOffset);
+            return e.Bounds.MinY + visualFloorIndex * visualFloorH;
+        }
+
+        int floorIndex = Math.Max(0, e.ObservedFloorsStanding - floorOffset);
+        return e.Bounds.MinY + floorIndex * e.DestructionProfile.FloorHeight;
     }
 
     private static void MarkPortsBlockedByNeighbor(BuildingVisualEntry entry, BuildingVisualEntry neighbor)

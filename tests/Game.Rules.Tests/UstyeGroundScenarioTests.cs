@@ -47,8 +47,8 @@ public sealed class UstyeGroundScenarioTests
         Assert.NotEqual(0UL, hash1);
 
         Assert.Equal(3, geo1.Bridges.Count);
-        Assert.Equal(270, geo1.Structures.Count);
-        Assert.Equal(252, geo1.DestructibleBuildings.Count);
+        Assert.Equal(304, geo1.Structures.Count);
+        Assert.Equal(256, geo1.DestructibleBuildings.Count);
         Assert.Equal(590, geo1.TerrainObstacles.Count);
 
         Assert.Equal(1, geo1.Bridges[0].Id.Value); // CROSS-N
@@ -479,24 +479,24 @@ public sealed class UstyeGroundScenarioTests
         StaticGeometry geometry = UstyeGroundScenario.CreateStaticGeometry();
         UnitCatalog catalog = ColdWarContent.LoadCatalog();
 
-        Assert.Equal(252, geometry.DestructibleBuildings.Count);
+        Assert.Equal(256, geometry.DestructibleBuildings.Count);
 
         using Simulation sim = UstyeGroundScenario.CreateSimulation(geometry, catalog, setupIndex: 0);
         Assert.NotNull(sim.BuildingDestruction);
         Assert.NotNull(sim.Garrison);
-        Assert.Equal(252, sim.Garrison!.RegisteredBuildingCount);
+        Assert.Equal(256, sim.Garrison!.RegisteredBuildingCount);
 
         // Verify initial bridgehead garrisons: 2 Soviet in West Tower, 3 US in East Tower N, 3 US in East Tower S
         StructureId westTower = UstyeGroundScenario.FindDestructibleStructureNear(geometry, new Vector2(2465f, 2394f));
-        StructureId eastTowerN = UstyeGroundScenario.FindDestructibleStructureNear(geometry, new Vector2(2712f, 2383f));
-        StructureId eastTowerS = UstyeGroundScenario.FindDestructibleStructureNear(geometry, new Vector2(2723f, 2506f));
+        StructureId eastTowerN = UstyeGroundScenario.FindDestructibleStructureNear(geometry, new Vector2(2738f, 2383f));
+        StructureId eastTowerS = UstyeGroundScenario.FindDestructibleStructureNear(geometry, new Vector2(2753f, 2506f));
         Assert.True(westTower != default && eastTowerN != default && eastTowerS != default);
         Assert.Equal(2, sim.Garrison.GetOccupantCount(westTower));
         Assert.Equal(3, sim.Garrison.GetOccupantCount(eastTowerN));
         Assert.Equal(3, sim.Garrison.GetOccupantCount(eastTowerS));
 
         // Verify adjacent pod'ezd linkage on multi-section bridgehead slab (BLOCK-EAST-T1 has 3 contiguous sections)
-        StructureId eastTowerNMid = UstyeGroundScenario.FindDestructibleStructureNear(geometry, new Vector2(2728f, 2383f));
+        StructureId eastTowerNMid = UstyeGroundScenario.FindDestructibleStructureNear(geometry, new Vector2(2754f, 2383f));
         Assert.NotEqual(eastTowerN, eastTowerNMid);
         Assert.True(sim.Garrison.AreSectionsAdjacent(eastTowerN, eastTowerNMid),
             "Multi-section East bridgehead block must link adjacent pod'ezd sections for interior CQB transfers.");

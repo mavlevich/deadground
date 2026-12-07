@@ -545,6 +545,7 @@ public sealed class UstyeRaidMissionTests
         bool leadOrderedAcross = false;
         bool trailOrderedAcross = false;
         bool advanceSouthOrdered = false;
+        bool ralliedEast = false;
         bool trailTookLead = false;
         bool approachedDepotNorth = false;
         bool depotPushOrdered = false;
@@ -583,6 +584,8 @@ public sealed class UstyeRaidMissionTests
             if (p2.X >= 2520f) crossedNorthTrail = true;
 
             // Tactical engagement: Once both tanks reach eastern bank, engage spotted threats
+            bool t1AliveNow = session.Replica.TryGetOwnUnit(tank1Id, out _);
+            bool t2AliveNow = session.Replica.TryGetOwnUnit(tank2Id, out _);
             ContactId threatContact = default;
             if (crossedNorthLead && crossedNorthTrail)
             {
@@ -598,8 +601,8 @@ public sealed class UstyeRaidMissionTests
                         var contact = session.Replica.Contacts[c];
                         if (contact.State == ContactState.Current)
                         {
-                            float d1 = Vector2.DistanceSquared(p1, contact.Position);
-                            float d2 = Vector2.DistanceSquared(p2, contact.Position);
+                            float d1 = t1AliveNow ? Vector2.DistanceSquared(p1, contact.Position) : float.MaxValue;
+                            float d2 = t2AliveNow ? Vector2.DistanceSquared(p2, contact.Position) : float.MaxValue;
                             float d = MathF.Min(d1, d2);
                             if (d <= 1600f * 1600f && d < minThreatDistSq)
                             {
@@ -615,8 +618,8 @@ public sealed class UstyeRaidMissionTests
             {
                 if (lastAttackTarget.Value != threatContact.Value)
                 {
-                    session.Attack(tank1Id, threatContact);
-                    session.Attack(tank2Id, threatContact);
+                    if (t1AliveNow) session.Attack(tank1Id, threatContact);
+                    if (t2AliveNow) session.Attack(tank2Id, threatContact);
                     lastAttackTarget = threatContact;
                     wasInCombat = true;
                 }
@@ -674,12 +677,21 @@ public sealed class UstyeRaidMissionTests
                 trailOrderedAcross = true;
             }
 
-            // Phase 4: Advance down east bank towards Depot north approach once both tanks cross
-            if (crossedNorthLead && crossedNorthTrail && !advanceSouthOrdered)
+            // Phase 4: Rally both tanks on east flank without crossing paths, then advance together on Depot
+            if (crossedNorthLead && crossedNorthTrail && !advanceSouthOrdered && !approachedDepotNorth)
             {
-                session.Move(tank1Id, new Vector2(3450f, 2050f));
-                session.Move(tank2Id, new Vector2(3300f, 1200f));
-                advanceSouthOrdered = true;
+                if (!ralliedEast)
+                {
+                    session.Move(tank2Id, new Vector2(3420f, 1450f));
+                    session.Move(tank1Id, new Vector2(3330f, 1450f));
+                    ralliedEast = true;
+                }
+                else if (p1.X >= 3260f && p2.X >= 3340f)
+                {
+                    session.Move(tank1Id, new Vector2(3380f, 2050f));
+                    session.Move(tank2Id, new Vector2(3440f, 2050f));
+                    advanceSouthOrdered = true;
+                }
             }
             else if (advanceSouthOrdered && !trailTookLead && !approachedDepotNorth && !wasInCombat &&
                      !session.Replica.TryGetOwnUnit(tank1Id, out _) &&

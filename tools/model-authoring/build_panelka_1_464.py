@@ -195,8 +195,8 @@ def _add_balcony(m, prefix, cx, z_face, sign_z, mats, parent, slumped=False):
     for tag, px in (("PL", cx - bw * 0.5 + 0.04), ("PR", cx + bw * 0.5 - 0.04)):
         _add_box(m, f"{prefix}_{tag}", (0.045, guard_h, 0.045), (px, slab_h + 0.03 + guard_h * 0.5, z_front), mats["rail"], parent)
 
-    _add_box(m, f"{prefix}_DoorGlass", (0.72, 1.92, 0.03), (cx - 0.54, 1.12, z_face + sign_z * 0.006), mats["glass"], parent)
-    _add_box(m, f"{prefix}_DoorFrame", (0.82, 2.02, 0.05), (cx - 0.54, 1.12, z_face + sign_z * 0.002), mats["frame"], parent)
+    _add_box(m, f"{prefix}_DoorFrame", (0.82, 2.02, 0.03), (cx - 0.54, 1.12, z_face + sign_z * 0.012), mats["frame"], parent)
+    _add_box(m, f"{prefix}_DoorGlass", (0.68, 1.24, 0.02), (cx - 0.54, 1.44, z_face + sign_z * 0.024), mats["glass"], parent)
     _add_window_z(m, f"{prefix}_Win", cx + 0.48, 1.42, z_face, sign_z, 1.12, 1.28, mats, parent)
 
 
@@ -204,10 +204,12 @@ def _add_end_wall_details(m, prefix, parent, mats):
     """Narrow stairwell/utility gable windows on -X / +X end walls."""
     for tag, sx in (("L", -1.0), ("R", 1.0)):
         x_face = sx * HALF_W
+        x_frame = x_face + sx * 0.012
+        x_glass = x_face + sx * 0.024
         for w_idx, wz in enumerate((-2.7, 2.7)):
-            _add_box(m, f"{prefix}_EW_{tag}{w_idx}_G", (0.03, 1.18, 0.84), (x_face + sx * 0.008, 1.44, wz), mats["glass"], parent)
-            _add_box(m, f"{prefix}_EW_{tag}{w_idx}_F", (0.05, 1.28, 0.94), (x_face + sx * 0.004, 1.44, wz), mats["frame"], parent)
-            _add_box(m, f"{prefix}_EW_{tag}{w_idx}_S", (0.14, 0.06, 1.04), (x_face + sx * 0.05, 0.80, wz), mats["seam"], parent)
+            _add_box(m, f"{prefix}_EW_{tag}{w_idx}_F", (0.03, 1.28, 0.94), (x_frame, 1.44, wz), mats["frame"], parent)
+            _add_box(m, f"{prefix}_EW_{tag}{w_idx}_G", (0.02, 1.14, 0.80), (x_glass, 1.44, wz), mats["glass"], parent)
+            _add_box(m, f"{prefix}_EW_{tag}{w_idx}_S", (0.15, 0.065, 1.06), (x_face + sx * 0.05, 0.80, wz), mats["seam"], parent, tint=0.95)
 
 
 def _build_ground_floor(m, parent, mats):
