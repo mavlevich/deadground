@@ -95,8 +95,29 @@ internal sealed class UnitView
     private Vector3 _rockAxis = Vector3.Right;
     private readonly Vector3 _modelScale;
     private readonly GpuParticles3D?[] _dust = new GpuParticles3D?[2];
+    private GpuParticles3D? _waterWake;
+    private MeshInstance3D? _waterWakeRipple;
+    private float _waterDepth;
+    private float _waterSurfaceY;
+    private float _waterBobPhase;
+    private bool _wasInWater;
+    private float _hullWetness;
+    private float _appliedHullWetness = -1f;
+    private float _appliedHullBaseY = float.NaN;
+    private float _appliedWaterClipY = float.NaN;
+    private int _appliedWetLod = -1;
+    private static readonly StringName WakeSpeedParam = "wake_speed";
+    private static readonly StringName WakeAlphaParam = "wake_alpha";
+    private static readonly StringName WetAmountParam = "wet_amount";
+    private static readonly StringName HullBaseYParam = "hull_base_y";
+    private static readonly StringName WaterClipYParam = "water_clip_y";
+    private static ShaderMaterial? s_waterWakeRippleMaterial;
+    private static ShaderMaterial? s_wetHullOverlayMaterial;
+    private static QuadMesh? s_waterWakeRippleMesh;
     private float _distanceSinceEffects;
+    private float _signedDistanceSinceEffects;
     private float _dustSpeed;
+    private float _signedSwimSpeed;
     private Vector3 _previousPosition;
     private bool _hasPosition;
     internal Node3D Model { get; }
@@ -1141,7 +1162,10 @@ internal sealed class UnitView
                 float forwardDist = movement.X * (-MathF.Sin(_heading)) + movement.Z * (-MathF.Cos(_heading));
                 AdvanceTracks(forwardDist, 0f);
                 if (stepDist <= MaxDustStep)
+                {
                     _distanceSinceEffects += stepDist;
+                    _signedDistanceSinceEffects += forwardDist;
+                }
             }
         }
         _previousPosition = position;
@@ -1670,22 +1694,276 @@ internal sealed class UnitView
         return result;
     }
 
-    // Dust follows the smoothed speed from position updates; it stops on the distant zoom.
+    internal void UpdateWaterState(float waterDepth, float waterSurfaceY)
+    {
+        _waterDepth = waterDepth;
+        _waterSurfaceY = waterSurfaceY;
+    }
+
+    private static MeshInstance3D CreateWaterWakeRippleQuad()
+    {
+        s_waterWakeRippleMesh ??= new QuadMesh { Size = new Vector2(10.0f, 13.0f) };
+        MeshInstance3D mesh = new()
+        {
+            Name = "AmphibiousWaterWakeRipples",
+            Mesh = s_waterWakeRippleMesh,
+            MaterialOverride = GetWaterWakeRippleMaterial(),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            Visible = false
+        };
+        return mesh;
+    }
+
+    private static ShaderMaterial GetWaterWakeRippleMaterial()
+    {
+        if (s_waterWakeRippleMaterial is not null)
+            return s_waterWakeRippleMaterial;
+
+        Shader shader = new()
+        {
+            Code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_disabled;
+
+instance uniform float wake_speed = 0.0;
+instance uniform float wake_alpha = 1.0;
+
+float wake_hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+
+float wake_noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(wake_hash(i), wake_hash(i + vec2(1.0, 0.0)), u.x),
+        mix(wake_hash(i + vec2(0.0, 1.0)), wake_hash(i + vec2(1.0, 1.0)), u.x),
+        u.y
+    );
+}
+
+float wake_fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.52;
+    mat2 rot = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8));
+    for (int i = 0; i < 3; i++) {
+        v += a * wake_noise(p);
+        p = rot * p * 2.05 + vec2(13.7, 7.3);
+        a *= 0.48;
+    }
+    return v;
+}
+
+float sample_ripple_height(vec2 lp, float spd, float t) {
+    float ax = abs(lp.x);
+    float lz = lp.y;
+    vec2 q = max(abs(vec2(lp.x, lz)) - vec2(1.10, 2.45), vec2(0.0));
+    float d_hull = length(q);
+
+    // Subtle concentric idle ripples lapping off the hull sides
+    float turb = wake_fbm(vec2(lp.x * 1.4, lz * 1.4 - t * (0.6 + spd * 1.6)));
+    float idle = exp(-d_hull * 1.55) * sin(d_hull * 6.8 - t * 2.4 + turb * 3.2) * 0.28;
+
+    // Broken Kelvin-style side wavelets radiating outward behind the leading bow/flanks
+    float dz = lz + 2.45;
+    float v_env = smoothstep(-0.3, 1.1, dz) * smoothstep(9.2, 1.8, dz);
+    float arm_x = 1.08 + max(dz, 0.0) * 0.42;
+    float d_arm = ax - arm_x;
+    float side_wave = exp(-abs(d_arm) * 0.95) * v_env * spd;
+    float ripple_phase = d_arm * 5.2 - t * (2.2 + spd * 3.4) + turb * 3.6;
+    float choppy = sin(ripple_phase) * 0.65 + sin(ripple_phase * 1.9 + 1.1) * 0.35;
+
+    return idle + side_wave * choppy * 0.85;
+}
+
+void fragment() {
+    float lx = (UV.x - 0.5) * 10.0;
+    float lz = (UV.y - 0.5) * 13.0 + 1.4;
+    float ax = abs(lx);
+    vec2 lp = vec2(lx, lz);
+    float spd = clamp(wake_speed, 0.0, 1.0);
+
+    vec2 q = max(abs(vec2(lx, lz)) - vec2(1.10, 2.45), vec2(0.0));
+    float d_hull = length(q);
+    float outside_hull = smoothstep(0.0, 0.25, d_hull);
+
+    // Perturb water normal from ripple heightfield so side waves look like real disturbed river water
+    float eps = 0.14;
+    float h0 = sample_ripple_height(lp, spd, TIME);
+    float hx = sample_ripple_height(lp + vec2(eps, 0.0), spd, TIME);
+    float hz = sample_ripple_height(lp + vec2(0.0, eps), spd, TIME);
+    vec2 grad = vec2(hx - h0, hz - h0) / eps;
+    vec3 n_local = normalize(vec3(-grad.x * 0.55, 1.0, -grad.y * 0.55));
+    // Transform local ripple normal into view space using the flat quad's tangent frame
+    NORMAL = normalize(TANGENT * n_local.x + NORMAL * n_local.y + BINORMAL * n_local.z);
+
+    // High-frequency organic lacy froth texture (breaks foam into natural specks, never smooth painted stripes)
+    float drift = TIME * (0.55 + spd * 2.1);
+    float fbm_coarse = wake_fbm(vec2(lx * 1.55, lz * 1.25 - drift));
+    float fbm_fine = wake_fbm(vec2(lx * 4.4 + 3.1, lz * 3.8 - drift * 1.35));
+    float lacy = fbm_coarse * 0.58 + fbm_fine * 0.42;
+
+    // Tight broken waterline froth right where the hull pushes water aside (leading edge + flanks)
+    float leading_bias = smoothstep(2.6, -2.5, lz);
+    float hull_foam_env = exp(-d_hull * 2.95) * outside_hull * (0.35 + 0.65 * leading_bias * spd);
+    float hull_foam = smoothstep(0.36, 0.72, lacy * 0.85 + hull_foam_env * 0.68) * hull_foam_env;
+
+    // Broken crest froth only on the steepest side-ripple peaks close to the vehicle
+    float dz = lz + 2.45;
+    float v_env = smoothstep(-0.1, 1.0, dz) * smoothstep(7.4, 1.4, dz);
+    float arm_x = 1.08 + max(dz, 0.0) * 0.42;
+    float d_arm = abs(ax - arm_x);
+    float crest_mask = exp(-d_arm * 1.55) * v_env * spd * smoothstep(0.05, 0.65, h0);
+    float side_froth = smoothstep(0.44, 0.82, lacy * 0.92 + crest_mask * 0.55) * crest_mask;
+
+    // Turbulent churn directly behind the stern/trailing edge
+    float trail_z = smoothstep(1.9, 2.9, lz) * smoothstep(7.6, 2.8, lz);
+    float trail_env = exp(-ax * 1.15) * trail_z * spd;
+    float trail_froth = smoothstep(0.42, 0.80, lacy * 0.90 + trail_env * 0.52) * trail_env;
+
+    // Smooth edge fade so quad boundaries are completely invisible
+    float edge_fade = smoothstep(0.0, 0.16, UV.x) * smoothstep(1.0, 0.84, UV.x)
+                    * smoothstep(0.0, 0.14, UV.y) * smoothstep(1.0, 0.82, UV.y);
+
+    float foam = clamp(hull_foam * 0.95 + side_froth * 0.65 + trail_froth * 0.55, 0.0, 1.0);
+    float ripple_vis = clamp(length(grad) * 0.24 * (0.28 + 0.72 * spd), 0.0, 0.34) * outside_hull;
+
+    // Blend muted river-water disturbed shade on pure ripples with cool broken froth on foam peaks
+    vec3 disturbed_water = vec3(0.16, 0.21, 0.21);
+    vec3 murky_foam = vec3(0.56, 0.62, 0.63);
+    vec3 peak_foam = vec3(0.75, 0.80, 0.81);
+    vec3 col = mix(disturbed_water, mix(murky_foam, peak_foam, smoothstep(0.35, 0.85, foam)), smoothstep(0.02, 0.32, foam));
+
+    ALBEDO = col;
+    ROUGHNESS = mix(0.14, 0.48, foam);
+    SPECULAR = mix(0.85, 0.38, foam);
+    float alpha = max(ripple_vis, foam * 0.54) * edge_fade * wake_alpha;
+    ALPHA = clamp(alpha, 0.0, 0.50);
+}
+"""
+        };
+        s_waterWakeRippleMaterial = new ShaderMaterial
+        {
+            Shader = shader,
+            RenderPriority = -54
+        };
+        return s_waterWakeRippleMaterial;
+    }
+
+    private static ShaderMaterial GetWetHullOverlayMaterial()
+    {
+        if (s_wetHullOverlayMaterial is not null)
+            return s_wetHullOverlayMaterial;
+
+        Shader shader = new()
+        {
+            Code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_back;
+
+instance uniform float wet_amount = 0.0;
+instance uniform float hull_base_y = 0.0;
+instance uniform float water_clip_y = -1000.0;
+
+varying float v_world_y;
+varying vec3 v_local_pos;
+
+float wet_hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+
+void vertex() {
+    vec4 wp = MODEL_MATRIX * vec4(VERTEX, 1.0);
+    v_world_y = wp.y;
+    v_local_pos = VERTEX;
+}
+
+void fragment() {
+    // Never draw the transparent wet film on submerged geometry below the water plane
+    if (v_world_y < water_clip_y) {
+        discard;
+    }
+    float h = v_world_y - hull_base_y;
+    // Wet line sits around the upper hull beltline (1.72m) when soaked and recedes downward as the vehicle dries
+    float wet_top = mix(0.15, 1.72, wet_amount);
+    float streak = sin(v_local_pos.x * 7.5 + v_local_pos.z * 7.5) * 0.08
+                 + (wet_hash(floor(v_local_pos.xz * 5.0)) - 0.5) * 0.08;
+    float height_mask = 1.0 - smoothstep(wet_top - 0.48 + streak, wet_top + 0.16 + streak, h);
+    float above_water = smoothstep(water_clip_y, water_clip_y + 0.06, v_world_y);
+    float film = wet_amount * height_mask * above_water;
+
+    ALBEDO = vec3(0.015, 0.025, 0.018);
+    ROUGHNESS = mix(0.24, 0.05, film);
+    SPECULAR = 0.95;
+    METALLIC = 0.06;
+    CLEARCOAT = film;
+    CLEARCOAT_ROUGHNESS = 0.04;
+    ALPHA = clamp(film * 0.48, 0.0, 0.52);
+}
+"""
+        };
+        s_wetHullOverlayMaterial = new ShaderMaterial { Shader = shader };
+        return s_wetHullOverlayMaterial;
+    }
+
+    private void UpdateHullWetnessOverlay(bool inWater)
+    {
+        if (IsInfantry || IsHelicopter) return;
+        float baseY = Root.Position.Y;
+        float waterClipY = inWater ? _waterSurfaceY + 0.02f : -1000f;
+        bool lodChanged = _appliedWetLod != _activeLod;
+        bool amountChanged = MathF.Abs(_hullWetness - _appliedHullWetness) > 0.015f;
+        bool baseYChanged = float.IsNaN(_appliedHullBaseY) || MathF.Abs(baseY - _appliedHullBaseY) > 0.03f;
+        bool clipYChanged = float.IsNaN(_appliedWaterClipY) || MathF.Abs(waterClipY - _appliedWaterClipY) > 0.03f;
+        if (!lodChanged && !amountChanged && !baseYChanged && !clipYChanged) return;
+
+        bool active = _hullWetness > 0.01f;
+        ShaderMaterial? overlay = active ? GetWetHullOverlayMaterial() : null;
+        for (int r = 0; r < _rigs.Length; r++)
+        {
+            Rig? rig = _rigs[r];
+            if (rig is null) continue;
+            GeometryInstance3D[] meshes = rig.AllMeshes;
+            for (int i = 0; i < meshes.Length; i++)
+            {
+                GeometryInstance3D geom = meshes[i];
+                if (geom.MaterialOverlay != overlay)
+                    geom.MaterialOverlay = overlay;
+                if (active)
+                {
+                    geom.SetInstanceShaderParameter(WetAmountParam, _hullWetness);
+                    geom.SetInstanceShaderParameter(HullBaseYParam, baseY);
+                    geom.SetInstanceShaderParameter(WaterClipYParam, waterClipY);
+                }
+            }
+        }
+        _appliedHullWetness = active ? _hullWetness : 0f;
+        _appliedHullBaseY = baseY;
+        _appliedWaterClipY = waterClipY;
+        _appliedWetLod = _activeLod;
+    }
+
+    // Dust follows the smoothed speed from position updates; it stops on the distant zoom and in water.
     internal void UpdateEffects(double delta)
     {
         float dt = (float)delta;
         if (dt <= 0f) return;
         float speed = _distanceSinceEffects / dt;
+        float signedSpeed = _signedDistanceSinceEffects / dt;
         _distanceSinceEffects = 0f;
+        _signedDistanceSinceEffects = 0f;
         float speedSmoothing = (IsInfantry && speed < 0.15f) ? 16f : 6f;
         _dustSpeed = Mathf.Lerp(_dustSpeed, speed, 1f - Mathf.Exp(-speedSmoothing * dt));
+        _signedSwimSpeed = Mathf.Lerp(_signedSwimSpeed, signedSpeed, 1f - Mathf.Exp(-5.5f * dt));
         if (IsInfantry && speed >= 0.4f && _hasInfantryAimOverride)
         {
             _hasInfantryAimOverride = false;
             ApplyHullPose();
         }
+        bool inWater = _waterDepth > 0.08f && !IsInfantry && !IsHelicopter && !_isSlung;
         float ratio = Mathf.Clamp(_dustSpeed / FullDustSpeed, 0f, 1f);
-        bool show = ratio > 0.05f && _activeLod < 2 && !IsInfantry;
+        bool show = ratio > 0.05f && _activeLod < 2 && !IsInfantry && !inWater;
         foreach (GpuParticles3D? dust in _dust)
         {
             if (dust is null) continue;
@@ -1694,6 +1972,93 @@ internal sealed class UnitView
                 dust.AmountRatio = ratio;
             if (dust.Emitting != show)
                 dust.Emitting = show;
+        }
+
+        if (inWater)
+        {
+            if (_waterWake is null)
+            {
+                _waterWake = ParticleEffects.CreateWaterWake(new Vector3(0.95f, 0.04f, 1.85f));
+                Model.AddChild(_waterWake);
+            }
+            if (_waterWakeRipple is null)
+            {
+                _waterWakeRipple = CreateWaterWakeRippleQuad();
+                Root.AddChild(_waterWakeRipple);
+            }
+            // Place wake foam, side V-wake quad, and selection ring right at the physical water surface.
+            // Orient wake along actual direction of travel so reversing parts the water at the stern instead of the bow.
+            float surfaceOffset = Math.Clamp(_waterSurfaceY - Root.Position.Y, 0.05f, 1.6f);
+            float scaleY = MathF.Max(_modelScale.Y, 0.01f);
+            float wakeLocalY = Math.Clamp((surfaceOffset + 0.04f) / scaleY, 0.05f, 1.6f);
+            bool reversingInWater = _signedSwimSpeed < -0.06f;
+            float travelYaw = reversingInWater ? _heading + Mathf.Pi : _heading;
+            float absSwimSpeed = MathF.Abs(_signedSwimSpeed);
+            float swimRatio = Mathf.Clamp(absSwimSpeed / 2.6f, 0.0f, 1.0f);
+            float depthBlend = Math.Clamp((_waterDepth - 0.08f) / 0.45f, 0f, 1f);
+
+            _waterWake.Position = new Vector3(0f, wakeLocalY, reversingInWater ? -0.95f : 0.95f);
+            _waterWake.Rotation = reversingInWater ? new Vector3(0f, Mathf.Pi, 0f) : Vector3.Zero;
+            _selection.Position = new Vector3(0f, surfaceOffset + 0.06f, 0f);
+            bool showWake = _activeLod < 2 && absSwimSpeed > 0.15f;
+            float wakeEmitRatio = Mathf.Clamp(swimRatio, 0.15f, 1.0f);
+            if (showWake && Mathf.Abs(_waterWake.AmountRatio - wakeEmitRatio) > 0.03f)
+                _waterWake.AmountRatio = wakeEmitRatio;
+            if (_waterWake.Emitting != showWake)
+                _waterWake.Emitting = showWake;
+
+            // Keep side ripple quad dead flat on the water surface while the hull bobs inside it
+            bool showRipple = _activeLod < 2 && depthBlend > 0.05f;
+            if (_waterWakeRipple.Visible != showRipple)
+                _waterWakeRipple.Visible = showRipple;
+            if (showRipple)
+            {
+                Vector3 trailOffset = new Vector3(MathF.Sin(travelYaw), 0f, MathF.Cos(travelYaw)) * 1.4f;
+                _waterWakeRipple.Position = new Vector3(trailOffset.X, surfaceOffset + 0.035f, trailOffset.Z);
+                _waterWakeRipple.Basis = new Basis(Vector3.Up, travelYaw) * new Basis(Vector3.Right, -Mathf.Pi * 0.5f);
+                _waterWakeRipple.SetInstanceShaderParameter(WakeSpeedParam, swimRatio);
+                _waterWakeRipple.SetInstanceShaderParameter(WakeAlphaParam, depthBlend);
+            }
+
+            // Soak lower hull and flanks quickly upon entering the water
+            _hullWetness = MathF.Min(1.0f, _hullWetness + dt * 0.85f);
+
+            // Gentle buoyant wave bobbing and subtle trim proportional to signed swimming velocity
+            _waterBobPhase += dt * (2.0f + swimRatio * 1.3f);
+            float signedTrim = Math.Clamp(_signedSwimSpeed / 2.6f, -0.6f, 1.0f);
+            float targetPitch = (MathF.Sin(_waterBobPhase) * 0.020f + signedTrim * 0.030f) * depthBlend;
+            float targetRoll = MathF.Cos(_waterBobPhase * 0.78f + 0.6f) * 0.024f * depthBlend;
+            _pitchRad = Mathf.Lerp(_pitchRad, targetPitch, 1f - Mathf.Exp(-5.5f * dt));
+            _rollRad = Mathf.Lerp(_rollRad, targetRoll, 1f - Mathf.Exp(-5.5f * dt));
+            ApplyHullPose();
+            _wasInWater = true;
+        }
+        else if (_wasInWater)
+        {
+            if (_waterWake is not null && _waterWake.Emitting)
+                _waterWake.Emitting = false;
+            if (_waterWakeRipple is not null && _waterWakeRipple.Visible)
+                _waterWakeRipple.Visible = false;
+            _selection.Position = new Vector3(0f, 0.15f, 0f);
+            _pitchRad = Mathf.Lerp(_pitchRad, 0f, 1f - Mathf.Exp(-8.0f * dt));
+            _rollRad = Mathf.Lerp(_rollRad, 0f, 1f - Mathf.Exp(-8.0f * dt));
+            if (MathF.Abs(_pitchRad) < 0.001f && MathF.Abs(_rollRad) < 0.001f)
+            {
+                _pitchRad = 0f;
+                _rollRad = 0f;
+                _wasInWater = false;
+            }
+            ApplyHullPose();
+        }
+
+        if (!inWater && _hullWetness > 0f)
+        {
+            // Gradually dry soaked hull over ~20 seconds after climbing back onto dry land
+            _hullWetness = MathF.Max(0f, _hullWetness - dt * 0.05f);
+        }
+        if (_hullWetness > 0f || _appliedHullWetness > 0f)
+        {
+            UpdateHullWetnessOverlay(inWater);
         }
 
         if (_aimingTimer > 0f)

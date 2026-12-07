@@ -361,6 +361,7 @@ public partial class Main : Node3D
         bool demoForestShelling = false;
         bool demoBuildingRuins = false;
         bool demoBuildingCollapse = false;
+        bool demoAmphibiousCrossing = false;
         bool disableFogCli = false;
         Vector3? overrideCameraFocus = null;
         int port = 7777;
@@ -456,6 +457,10 @@ public partial class Main : Node3D
                 else if (args[i] == "--demo-building-collapse")
                 {
                     demoBuildingCollapse = true;
+                }
+                else if (args[i] == "--demo-amphibious-crossing")
+                {
+                    demoAmphibiousCrossing = true;
                 }
                 else if (args[i] == "--camera-size" && i + 1 < args.Length && float.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out float cSize))
                 {
@@ -770,7 +775,42 @@ public partial class Main : Node3D
                     _ => PrototypeScenario.Create(_map)
                 };
                 // Test switch: the enemy holds fire, so own units can be tried out without losing them.
-                if (enemyHoldFire) TestOptions.HoldFireForOthers(localSimulation, 1);
+                if (enemyHoldFire || demoAmphibiousCrossing) TestOptions.HoldFireForOthers(localSimulation, 1);
+                if (demoAmphibiousCrossing && _scenario == "ustye-ground")
+                {
+                    uint cmdSeq = 1;
+                    for (uint u = 1; u <= 6; u++)
+                    {
+                        localSimulation.World.SetFireStance(new EntityId(u), FireStance.HoldFire);
+                    }
+                    // Stagger the bridgehead vanguard cleanly so tanks cross CROSS-C in column
+                    // while BTR-70s and BRDM-2s peel south to the open riverbank and swim across.
+                    void StepTicks(int count)
+                    {
+                        for (int t = 0; t < count; t++) localSimulation.Step();
+                    }
+                    localSimulation.TryEnqueue(1, new MoveCommand(cmdSeq++, localSimulation.Tick, new EntityId(1), new NumericsVector2(2805f, 2449f)));
+                    StepTicks(90);
+                    localSimulation.TryEnqueue(1, new MoveCommand(cmdSeq++, localSimulation.Tick, new EntityId(2), new NumericsVector2(2805f, 2451f)));
+                    StepTicks(120);
+
+                    // Stage amphibious units on the open west riverbank south of CROSS-C
+                    localSimulation.TryEnqueue(1, new MoveCommand(cmdSeq++, localSimulation.Tick, new EntityId(4), new NumericsVector2(2575f, 2576f)));
+                    StepTicks(35);
+                    localSimulation.TryEnqueue(1, new MoveCommand(cmdSeq++, localSimulation.Tick, new EntityId(3), new NumericsVector2(2575f, 2558f)));
+                    StepTicks(35);
+                    localSimulation.TryEnqueue(1, new MoveCommand(cmdSeq++, localSimulation.Tick, new EntityId(6), new NumericsVector2(2575f, 2612f)));
+                    StepTicks(35);
+                    localSimulation.TryEnqueue(1, new MoveCommand(cmdSeq++, localSimulation.Tick, new EntityId(5), new NumericsVector2(2575f, 2594f)));
+                    StepTicks(380);
+
+                    // Order all four amphibious vehicles straight across the Ustye river onto the open east shore.
+                    localSimulation.TryEnqueue(1, new MoveCommand(cmdSeq++, localSimulation.Tick, new EntityId(3), new NumericsVector2(2728f, 2558f)));
+                    localSimulation.TryEnqueue(1, new MoveCommand(cmdSeq++, localSimulation.Tick, new EntityId(4), new NumericsVector2(2728f, 2576f)));
+                    localSimulation.TryEnqueue(1, new MoveCommand(cmdSeq++, localSimulation.Tick, new EntityId(5), new NumericsVector2(2728f, 2594f)));
+                    localSimulation.TryEnqueue(1, new MoveCommand(cmdSeq++, localSimulation.Tick, new EntityId(6), new NumericsVector2(2728f, 2612f)));
+                    StepTicks(460);
+                }
                 _session = new LocalSession(localSimulation);
             }
         }

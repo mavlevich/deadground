@@ -102,6 +102,29 @@ public sealed class TerrainSpatialIndex
         _currentQueryStamp = 0;
     }
 
+    /// <summary>
+    /// Fast allocation-free check for whether a world point falls inside any terrain zone requiring the given capability
+    /// (for example TraversabilityCapabilities.Water).
+    /// </summary>
+    public bool ContainsCapability(Vector2 point, TraversabilityCapabilities requiredCapability)
+    {
+        if (_obstacles.Length == 0) return false;
+        int bx = Math.Clamp((int)(point.X / SpatialBucketSize), 0, _bucketCols - 1);
+        int bz = Math.Clamp((int)(point.Y / SpatialBucketSize), 0, _bucketRows - 1);
+        int bucket = bz * _bucketCols + bx;
+        int start = _bucketOffsets[bucket];
+        int count = _bucketCounts[bucket];
+        for (int i = 0; i < count; i++)
+        {
+            TerrainObstacle obs = _obstacles[_bucketIndices[start + i]];
+            if ((obs.RequiredCapability & requiredCapability) != 0 && obs.Contains(point))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public float ComputePointClearance(
         Vector2 point,
         TraversabilityCapabilities capabilities,

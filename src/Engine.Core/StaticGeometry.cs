@@ -60,7 +60,15 @@ public sealed class StaticGeometry
     private readonly int _gridColumns;
     private readonly int _gridRows;
 
+    /// <summary>
+    /// Default hull draft below the water surface for buoyant amphibious vehicles (meters).
+    /// Submerges the running gear cleanly while keeping the upper hull and turret above the waterline.
+    /// </summary>
+    public const float DefaultAmphibiousDraft = 0.90f;
+
     public HeightMap HeightMap { get; }
+    public float WaterSurfaceLevel { get; }
+    public bool HasWaterSurface => float.IsFinite(WaterSurfaceLevel);
     public IReadOnlyList<OpaqueStructure> Structures => _readOnlyStructures;
     public IReadOnlyList<BridgeStructure> Bridges => _readOnlyBridges;
     public IReadOnlyList<TerrainObstacle> TerrainObstacles => _readOnlyTerrainObstacles;
@@ -68,6 +76,9 @@ public sealed class StaticGeometry
     public IReadOnlyList<VegetationClearing> VegetationClearings => _readOnlyVegetationClearings;
     public IReadOnlyList<DestructibleBuildingSpec> DestructibleBuildings => _readOnlyDestructibleBuildings;
     public float StructureCellSize { get; }
+
+    private readonly TerrainSpatialIndex? _terrainIndex;
+    private readonly bool _hasWaterObstacles;
 
     private readonly VegetationClearing[] _vegetationClearings;
     private readonly ReadOnlyCollection<VegetationClearing> _readOnlyVegetationClearings;
@@ -118,13 +129,15 @@ public sealed class StaticGeometry
         ReadOnlySpan<VegetationZone> vegetationZones,
         ReadOnlySpan<VegetationClearing> vegetationClearings,
         float structureCellSize = 16.0f,
-        ReadOnlySpan<DestructibleBuildingSpec> destructibleBuildings = default)
+        ReadOnlySpan<DestructibleBuildingSpec> destructibleBuildings = default,
+        float waterSurfaceLevel = float.NaN)
     {
         ArgumentNullException.ThrowIfNull(heightMap);
         if (!float.IsFinite(structureCellSize) || structureCellSize <= 0)
             throw new ArgumentOutOfRangeException(nameof(structureCellSize), "Structure cell size must be positive and finite.");
 
         HeightMap = heightMap;
+        WaterSurfaceLevel = waterSurfaceLevel;
         StructureCellSize = structureCellSize;
 
         _bridges = bridges.ToArray();
@@ -132,6 +145,17 @@ public sealed class StaticGeometry
 
         _terrainObstacles = terrainObstacles.ToArray();
         _readOnlyTerrainObstacles = Array.AsReadOnly(_terrainObstacles);
+        for (int t = 0; t < _terrainObstacles.Length; t++)
+        {
+            if (_terrainObstacles[t] is not null && (_terrainObstacles[t].RequiredCapability & TraversabilityCapabilities.Water) != 0)
+            {
+                _hasWaterObstacles = true;
+                break;
+            }
+        }
+        _terrainIndex = _terrainObstacles.Length > 0
+            ? new TerrainSpatialIndex(heightMap.Width, heightMap.Depth, _terrainObstacles)
+            : null;
 
         _vegetationClearings = vegetationClearings.ToArray();
         _readOnlyVegetationClearings = Array.AsReadOnly(_vegetationClearings);
@@ -379,6 +403,20 @@ public sealed class StaticGeometry
         return false;
     }
 
+    public bool IsPointInWater(Vector2 position, uint supportSurface = 0)
+    {
+        if (supportSurface > 0 || !_hasWaterObstacles || _terrainIndex is null)
+            return false;
+        return _terrainIndex.ContainsCapability(position, TraversabilityCapabilities.Water);
+    }
+
+    public float GetWaterDepth(Vector2 position, uint supportSurface = 0)
+    {
+        if (!HasWaterSurface || !IsPointInWater(position, supportSurface))
+            return 0f;
+        return MathF.Max(0f, WaterSurfaceLevel - HeightMap.GetHeight(position.X, position.Y));
+    }
+
     public float GetSurfaceHeight(Vector2 position, uint supportSurface = 0)
     {
         if (supportSurface > 0 && TryGetBridge(supportSurface, out BridgeStructure bridge))
@@ -388,7 +426,12 @@ public sealed class StaticGeometry
                 return bridge.GetHeight(position);
             }
         }
-        return HeightMap.GetHeight(position.X, position.Y);
+        float terrainY = HeightMap.GetHeight(position.X, position.Y);
+        if (supportSurface == 0 && HasWaterSurface && IsPointInWater(position, 0))
+        {
+            return MathF.Max(terrainY, WaterSurfaceLevel - DefaultAmphibiousDraft);
+        }
+        return terrainY;
     }
 
     private static LineOfSightContext GetThreadContext(int structureCount)

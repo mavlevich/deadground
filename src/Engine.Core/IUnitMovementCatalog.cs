@@ -16,10 +16,12 @@ public readonly record struct UnitMovementProfile(
     bool CanPivot = true,
     float MinTurnRadius = 0.0f,
     float CollisionRadius = 0.0f,
-    float Height = 2.5f)
+    float Height = 2.5f,
+    float WaterSpeed = 0.0f)
 {
     public float EffectiveCollisionRadius => CollisionRadius;
     public MovementClass MovementClass => MovementClassExtensions.FromRadius(Radius);
+    public bool IsAmphibious => (Capabilities & TraversabilityCapabilities.Water) != 0 && WaterSpeed > 0f;
 }
 
 /// <summary>
