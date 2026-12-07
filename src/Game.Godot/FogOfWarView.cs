@@ -101,11 +101,11 @@ void fragment() {
         }
     }
 
-    // Continuous distance-culled normals & near detail: smooth blend prevents any camera-pan texture pop while
-    // skipping near albedo/normal fetches cleanly at wide RTS zoom.
-    float norm_fade = smoothstep(0.48, 0.12, px_size) * detail_strength;
+    // Continuous distance-culled normals & near detail: full crispness across all combat/tactical zoom levels,
+    // culling near fetches cleanly only at wide strategic overview zoom.
+    float norm_fade = smoothstep(0.68, 0.15, px_size) * detail_strength;
     bool use_normals = norm_fade > 0.01;
-    float near_albedo_fade = smoothstep(0.66, 0.22, px_size);
+    float near_albedo_fade = smoothstep(1.35, 0.65, px_size);
 
     vec2 uv_meadow = xz * 0.068;
     vec2 uv_meadow_far = rot_xz * 0.019;

@@ -461,6 +461,133 @@ internal static class TreeMeshBuilder
     }
 
     /// <summary>
+    /// Builds a lightweight 30-triangle distant LOD1 conifer (4.8x fewer tris than LOD0) preserving exact
+    /// 13.0 m silhouette, bark/foliage vertex alpha split, and UV2 defoliation seeds for ForestDestructionController.
+    /// </summary>
+    public static ArrayMesh BuildConiferLod1Mesh()
+    {
+        MeshCollector mc = new();
+        Color barkRoot = new(0.62f, 0.58f, 0.55f, 0.0f);
+        Color barkTop = new(0.82f, 0.80f, 0.78f, 0.0f);
+
+        // Single 4-sided tapered trunk (8 tris)
+        mc.AddTaperedLimb(new Vector3(0f, 0.0f, 0f), new Vector3(0f, 11.8f, 0f), 0.50f, 0.08f, 4, barkRoot, barkTop, 0.0f);
+
+        Vector3 canopyCenter = new(0f, 5.4f, 0f);
+        (float BaseY, int Count, float Length, float HalfW, float Droop, float PitchUp, float YawOff, float TierT)[] whorls =
+        [
+            (2.80f, 3, 5.05f, 3.30f, 1.25f, -0.02f, 0.15f, 0.14f),
+            (5.55f, 3, 4.15f, 2.85f, 0.95f, 0.05f, 1.20f, 0.48f),
+            (8.25f, 3, 2.85f, 2.15f, 0.55f, 0.16f, 2.25f, 0.78f),
+        ];
+
+        int cardSeq = 0;
+        for (int w = 0; w < whorls.Length; w++)
+        {
+            var wh = whorls[w];
+            float aoInner = 0.84f + wh.TierT * 0.10f;
+            float aoOuter = 1.04f + wh.TierT * 0.06f;
+            for (int i = 0; i < wh.Count; i++)
+            {
+                float yaw = wh.YawOff + i * (MathF.Tau / wh.Count);
+                Vector3 horiz = new(MathF.Cos(yaw), 0f, MathF.Sin(yaw));
+                Vector3 side = new(-MathF.Sin(yaw), 0f, MathF.Cos(yaw));
+                Vector3 outDir = (horiz + Vector3.Up * wh.PitchUp).Normalized();
+                float clusterU = ((cardSeq++ * 7) % 11) / 11.0f;
+                mc.AddCurvedBoughCard(
+                    horiz * 0.10f + Vector3.Up * wh.BaseY,
+                    outDir,
+                    side,
+                    wh.Length,
+                    wh.HalfW,
+                    wh.Droop,
+                    vFoldLift: 0.36f,
+                    canopyCenter,
+                    aoInner,
+                    aoOuter,
+                    clusterU,
+                    wh.TierT,
+                    ConiferHeight);
+            }
+        }
+
+        // 2 crossed apex cards reaching Y = 13.0 m
+        for (int s = 0; s < 2; s++)
+        {
+            float yaw = s * (MathF.PI * 0.5f) + 0.35f;
+            Vector3 horiz = new(MathF.Cos(yaw), 0f, MathF.Sin(yaw));
+            Vector3 side = new(-MathF.Sin(yaw), 0f, MathF.Cos(yaw));
+            Vector3 outDir = (horiz * 0.32f + Vector3.Up * 0.95f).Normalized();
+            mc.AddCurvedBoughCard(
+                new Vector3(0f, 10.25f, 0f),
+                outDir,
+                side,
+                length: (ConiferHeight - 10.25f) / 0.95f,
+                halfWidth: 1.35f,
+                droop: 0.04f,
+                vFoldLift: 0.10f,
+                canopyCenter,
+                aoInner: 0.68f,
+                aoOuter: 0.74f,
+                clusterU: 0.90f,
+                tierT: 1.0f,
+                ConiferHeight);
+        }
+
+        return mc.ToArrayMesh();
+    }
+
+    /// <summary>
+    /// Builds a lightweight 24-triangle distant LOD1 deciduous tree (5.8x fewer tris than LOD0) preserving
+    /// 8.5 m silhouette, bark/foliage vertex alpha split, and UV2 defoliation seeds.
+    /// </summary>
+    public static ArrayMesh BuildDeciduousLod1Mesh()
+    {
+        MeshCollector mc = new();
+        Color barkRoot = new(0.60f, 0.58f, 0.56f, 0.0f);
+        Color barkTop = new(0.86f, 0.84f, 0.82f, 0.0f);
+
+        // Single 4-sided tapered trunk (8 tris)
+        mc.AddTaperedLimb(new Vector3(0f, 0.0f, 0f), new Vector3(0.06f, 4.6f, -0.04f), 0.44f, 0.16f, 4, barkRoot, barkTop, 0.0f);
+
+        Vector3 canopyCenter = new(0.0f, 5.5f, 0.0f);
+        (Vector3 Center, float HalfSize, float YawDeg, float TiltDeg, float ClusterU, float TierT)[] cards =
+        [
+            (new Vector3(0.00f, 7.45f, 0.00f), 2.55f, 35f, 72f, 0.10f, 1.00f),
+            (new Vector3(-1.45f, 5.85f, 1.05f), 2.55f, 32f, 44f, 0.24f, 0.72f),
+            (new Vector3(1.55f, 5.75f, 0.85f), 2.55f, 152f, 46f, 0.38f, 0.70f),
+            (new Vector3(0.15f, 5.95f, -1.55f), 2.55f, 268f, 44f, 0.52f, 0.74f),
+            (new Vector3(-1.35f, 5.65f, -1.10f), 2.45f, 315f, 48f, 0.66f, 0.68f),
+            (new Vector3(0.05f, 5.35f, 0.05f), 2.60f, 18f, 20f, 0.78f, 0.58f),
+            (new Vector3(-0.05f, 5.45f, -0.05f), 2.60f, 108f, 22f, 0.88f, 0.60f),
+            (new Vector3(0.00f, 6.25f, 0.00f), 2.45f, 65f, 78f, 0.96f, 0.84f),
+        ];
+
+        for (int i = 0; i < cards.Length; i++)
+        {
+            var c = cards[i];
+            Basis rot = Basis.Identity.Rotated(Vector3.Up, Mathf.DegToRad(c.YawDeg)).Rotated(Vector3.Right, Mathf.DegToRad(c.TiltDeg));
+            float aoCenter = 0.78f + c.TierT * 0.22f;
+            float aoEdge = 0.88f + c.TierT * 0.20f;
+            mc.AddLeafClusterCard(
+                c.Center,
+                rot.Column0.Normalized(),
+                rot.Column1.Normalized(),
+                c.HalfSize,
+                c.HalfSize * 0.92f,
+                cupDepth: 0.30f,
+                canopyCenter,
+                aoCenter,
+                aoEdge,
+                c.ClusterU,
+                c.TierT,
+                DeciduousHeight);
+        }
+
+        return mc.ToArrayMesh();
+    }
+
+    /// <summary>
     /// Builds a jagged splintered tree stump (0..1.85 m) placed at the root base of felled trunks.
     /// </summary>
     public static ArrayMesh BuildSplinteredStumpMesh()

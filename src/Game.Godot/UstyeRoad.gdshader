@@ -55,7 +55,7 @@ void fragment() {
     float px_size = max(length(dFdx(xz)), length(dFdy(xz)));
     float fw_u = max(fwidth(u), 0.0005);
     float fw_m = max(fwidth(dist_m), 0.02);
-    float road_norm_fade = smoothstep(0.45, 0.08, px_size);
+    float road_norm_fade = smoothstep(0.62, 0.10, px_size);
 
     // Single mipmapped macro lookup drives organic edge breakup and longitudinal wear
     vec4 macro = texture(macro_tex, xz * 0.025);
@@ -65,11 +65,11 @@ void fragment() {
     vec2 uv_asph = vec2(u * uv_u_scale, dist_m * 0.14);
     vec2 uv_grav = xz * 0.12;
 
-    // Gentle +0.50 mip bias calms high-frequency asphalt aggregate shimmer while panning obliquely
-    vec3 asph_tex = texture(asphalt_albedo, uv_asph, 0.50).rgb;
-    vec2 asph_n_uv = road_norm_fade > 0.01 ? (texture(asphalt_normal, uv_asph, 0.45).xy * 2.0 - 1.0) : vec2(0.0);
-    vec3 grav_tex = texture(gravel_albedo, uv_grav, 0.45).rgb;
-    vec2 grav_n_world = road_norm_fade > 0.01 ? (texture(gravel_normal, uv_grav, 0.45).xy * 2.0 - 1.0) : vec2(0.0);
+    // Full-sharpness anisotropic tarmac and gravel sampling (analytical line AA handles marking stability)
+    vec3 asph_tex = texture(asphalt_albedo, uv_asph).rgb;
+    vec2 asph_n_uv = road_norm_fade > 0.01 ? (texture(asphalt_normal, uv_asph).xy * 2.0 - 1.0) : vec2(0.0);
+    vec3 grav_tex = texture(gravel_albedo, uv_grav).rgb;
+    vec2 grav_n_world = road_norm_fade > 0.01 ? (texture(gravel_normal, uv_grav).xy * 2.0 - 1.0) : vec2(0.0);
 
     // Transform road-aligned asphalt normal into world XZ using per-vertex road basis (UV2 = +UV.x in XZ)
     float rlen = length(road_right_xz);

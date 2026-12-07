@@ -906,8 +906,17 @@ public static class UstyeMapPreviewRegressionTests
             $"ContextRoot visual draw nodes ({contextDrawNodes}) exceeded budget (<= 36). Use MultiMesh or merged meshes.");
 
         int structureDrawNodes = CountVisualDrawNodes(preview.StructuresRoot);
-        Require(structureDrawNodes <= 190,
-            $"StructuresRoot visual draw nodes ({structureDrawNodes}) exceeded budget (<= 190 across all LOD roots). Batch buildings into MultiMesh.");
+        Require(structureDrawNodes <= 160,
+            $"StructuresRoot visual draw nodes ({structureDrawNodes}) exceeded budget (<= 160 across all LOD roots). Batch buildings into MultiMesh.");
+
+        ArrayMesh coniferLod1 = TreeMeshBuilder.BuildConiferLod1Mesh();
+        ArrayMesh deciduousLod1 = TreeMeshBuilder.BuildDeciduousLod1Mesh();
+        int coniferLod1Tris = ((int[])coniferLod1.SurfaceGetArrays(0)[(int)Mesh.ArrayType.Index]).Length / 3;
+        int deciduousLod1Tris = ((int[])deciduousLod1.SurfaceGetArrays(0)[(int)Mesh.ArrayType.Index]).Length / 3;
+        Require(coniferLod1Tris is > 12 and <= 40,
+            $"Conifer LOD1 triangle count ({coniferLod1Tris}) must stay lightweight (13..40 tris).");
+        Require(deciduousLod1Tris is > 12 and <= 40,
+            $"Deciduous LOD1 triangle count ({deciduousLod1Tris}) must stay lightweight (13..40 tris).");
 
         MeshInstance3D? riverWater = preview.WaterRoot.FindChild("RiverWater", false, false) as MeshInstance3D;
         MeshInstance3D? bayWater = preview.WaterRoot.FindChild("BayWater", false, false) as MeshInstance3D;

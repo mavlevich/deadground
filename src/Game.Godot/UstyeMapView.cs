@@ -32,9 +32,18 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
 
     private Mesh _coniferTreeMesh = null!;
     private Mesh _deciduousTreeMesh = null!;
+    private Mesh _coniferLod1Mesh = null!;
+    private Mesh _deciduousLod1Mesh = null!;
     private readonly List<MultiMeshInstance3D> _coniferMultiMeshes = [];
     private readonly List<MultiMeshInstance3D> _deciduousMultiMeshes = [];
     private readonly List<MultiMeshInstance3D> _shorelineTreeMultiMeshes = [];
+    private readonly List<Vector2> _coniferChunkCenters = [];
+    private readonly List<Vector2> _deciduousChunkCenters = [];
+    private readonly List<Vector2> _shorelineTreeChunkCenters = [];
+    private bool[] _coniferChunkLod1 = [];
+    private bool[] _deciduousChunkLod1 = [];
+    private bool[] _shorelineTreeChunkLod1 = [];
+    private readonly List<GeometryInstance3D> _minorStructureShadowCasters = [];
     private readonly List<MeshInstance3D> _terrainChunks = [];
     private readonly List<MeshInstance3D> _coarseTerrainShadowCasters = [];
     private readonly List<MeshInstance3D> _terrainShadowProxies = [];
@@ -347,12 +356,12 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         {
             SetupScaleVehicles();
         }
-        SetProcess(_reflectionViewport is not null);
+        SetProcess(_reflectionViewport is not null || DisplayServer.GetName() != "headless");
     }
 
     public override void _Process(double delta)
     {
-        UpdatePlanarWaterReflection();
+        UpdatePlanarWaterReflectionAndVegetationLod();
     }
 
     private const uint WaterVisualLayer = 1u << 1;
@@ -454,13 +463,50 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         return false;
     }
 
-    private void UpdatePlanarWaterReflection()
+    private void UpdateVegetationChunkLod(
+        List<MultiMeshInstance3D> chunks,
+        List<Vector2> centers,
+        bool[] lod1State,
+        Mesh lod0Mesh,
+        Mesh lod1Mesh,
+        float focusX,
+        float focusZ,
+        bool forceLod1,
+        bool allowLod0)
     {
-        if (_reflectionViewport is null || _reflectionCamera is null || _waterMaterial is null || !GodotObject.IsInstanceValid(_reflectionViewport))
+        const float EnterLod1DistSq = 500f * 500f;
+        const float ExitLod1DistSq = 440f * 440f;
+        int count = Math.Min(chunks.Count, Math.Min(centers.Count, lod1State.Length));
+        for (int i = 0; i < count; i++)
         {
-            return;
-        }
+            MultiMeshInstance3D mmi = chunks[i];
+            if (!GodotObject.IsInstanceValid(mmi) || mmi.Multimesh is null) continue;
+            bool isLod1 = lod1State[i];
+            bool wantLod1;
+            if (forceLod1)
+            {
+                wantLod1 = true;
+            }
+            else
+            {
+                float dx = centers[i].X - focusX;
+                float dz = centers[i].Y - focusZ;
+                float distSq = dx * dx + dz * dz;
+                wantLod1 = isLod1
+                    ? (!allowLod0 || distSq > ExitLod1DistSq)
+                    : (distSq > EnterLod1DistSq);
+            }
 
+            if (wantLod1 != isLod1)
+            {
+                lod1State[i] = wantLod1;
+                mmi.Multimesh.Mesh = wantLod1 ? lod1Mesh : lod0Mesh;
+            }
+        }
+    }
+
+    private void UpdatePlanarWaterReflectionAndVegetationLod()
+    {
         Viewport? mainVp = GetViewport();
         Camera3D? mainCam = mainVp?.GetCamera3D();
         if (mainVp is null || mainCam is null)
@@ -479,7 +525,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             effectiveHeight = MathF.Max(effectiveHeight, mainCam.Size * 0.72f);
         }
 
-        // Project camera view ray onto the water plane to test if any river/bay water is actually near the viewport
+        // Project camera view ray onto the water plane for distance-based LOD and water-proximity culling
         float lookX = pos.X;
         float lookZ = pos.Z;
         if (fwd.Y < -0.05f)
@@ -487,6 +533,18 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             float hitT = Math.Clamp((UstyeWaterLevel - pos.Y) / fwd.Y, 0f, 1200f);
             lookX = pos.X + fwd.X * hitT;
             lookZ = pos.Z + fwd.Z * hitT;
+        }
+
+        // Zero-allocation distance-based Tree LOD1 (cuts distant forest & wide-zoom triangles ~5x without touching ForestDestructionController)
+        bool forceTreeLod1 = effectiveHeight > 205f;
+        bool allowTreeLod0 = effectiveHeight < 180f;
+        UpdateVegetationChunkLod(_coniferMultiMeshes, _coniferChunkCenters, _coniferChunkLod1, _coniferTreeMesh, _coniferLod1Mesh, lookX, lookZ, forceTreeLod1, allowTreeLod0);
+        UpdateVegetationChunkLod(_deciduousMultiMeshes, _deciduousChunkCenters, _deciduousChunkLod1, _deciduousTreeMesh, _deciduousLod1Mesh, lookX, lookZ, forceTreeLod1, allowTreeLod0);
+        UpdateVegetationChunkLod(_shorelineTreeMultiMeshes, _shorelineTreeChunkCenters, _shorelineTreeChunkLod1, _deciduousTreeMesh, _deciduousLod1Mesh, lookX, lookZ, forceTreeLod1, allowTreeLod0);
+
+        if (_reflectionViewport is null || _reflectionCamera is null || _waterMaterial is null || !GodotObject.IsInstanceValid(_reflectionViewport))
+        {
+            return;
         }
 
         float viewExtent = mainCam.Projection == Camera3D.ProjectionType.Orthogonal
@@ -2786,29 +2844,51 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                             ((int Floors, int Cx, int Cz) key, List<(Transform3D Transform, Color Tint)> items, Aabb bounds) = orderedChunks[c];
                             BuildingDestructionView.PanelkaStoryMeshSet set = storyVariants[key.Floors];
                             Mesh visualMesh = lod == 0 ? set.Lod0 : set.Lod1;
+                            uint chunkLayers = (bounds.End.X < 2260f || bounds.Position.X > 2980f)
+                                ? ReflectionExcludeLayer
+                                : 1u;
                             MultiMeshInstance3D visualChunk = new()
                             {
                                 Name = $"PanelkaChunk_{key.Floors}F_{key.Cx}_{key.Cz}",
                                 Multimesh = BuildSectionMultiMesh(visualMesh, items),
                                 MaterialOverride = _panelkaMaterial,
+                                Layers = chunkLayers,
                                 CastShadow = lod == 0
                                     ? GeometryInstance3D.ShadowCastingSetting.Off
                                     : GeometryInstance3D.ShadowCastingSetting.On,
                                 CustomAabb = bounds
                             };
                             lodRoot.AddChild(visualChunk);
+                        }
 
-                            if (lod == 0)
+                        if (lod == 0)
+                        {
+                            // Consolidate LOD0 building shadows into 1 lightweight Lod2 proxy per story variant
+                            // (4 shadow draw calls total instead of ~35 chunk proxies, using fast default depth-only shader).
+                            Vector3 padMin = new(townMin.X - 14f, townMin.Y - 2f, townMin.Z - 14f);
+                            Vector3 padMax = new(townMax.X + 14f, townMax.Y + 34f, townMax.Z + 14f);
+                            Aabb townShadowBounds = new(padMin, padMax - padMin);
+                            foreach (KeyValuePair<int, List<(Transform3D Transform, Color Tint)>> kv in byFloors)
                             {
-                                MultiMeshInstance3D shadowChunk = new()
+                                MultiMesh shadowMm = new()
                                 {
-                                    Name = $"PanelkaShadow_{key.Floors}F_{key.Cx}_{key.Cz}",
-                                    Multimesh = BuildSectionMultiMesh(set.Lod1, items),
-                                    MaterialOverride = _panelkaMaterial,
-                                    CastShadow = GeometryInstance3D.ShadowCastingSetting.ShadowsOnly,
-                                    CustomAabb = bounds
+                                    TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                                    UseCustomData = false,
+                                    Mesh = storyVariants[kv.Key].Lod2,
+                                    InstanceCount = kv.Value.Count,
+                                    VisibleInstanceCount = kv.Value.Count
                                 };
-                                lodRoot.AddChild(shadowChunk);
+                                for (int i = 0; i < kv.Value.Count; i++)
+                                {
+                                    shadowMm.SetInstanceTransform(i, kv.Value[i].Transform);
+                                }
+                                lodRoot.AddChild(new MultiMeshInstance3D
+                                {
+                                    Name = $"PanelkaShadow_{kv.Key}F_All",
+                                    Multimesh = shadowMm,
+                                    CastShadow = GeometryInstance3D.ShadowCastingSetting.ShadowsOnly,
+                                    CustomAabb = townShadowBounds
+                                });
                             }
                         }
                     }
@@ -2818,6 +2898,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                 }
             }
 
+            _minorStructureShadowCasters.Clear();
             if (garageBays.Count > 0)
             {
                 Mesh garageMesh = BuildingDestructionView.BuildGarageBayMesh();
@@ -2835,15 +2916,19 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                     Name = "GarageRowsBatch",
                     Multimesh = BuildSectionMultiMesh(garageMesh, garageBays),
                     MaterialOverride = _panelkaMaterial,
-                    CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
+                    Layers = ReflectionExcludeLayer,
+                    CastShadow = _vegetationShadowsEnabled
+                        ? GeometryInstance3D.ShadowCastingSetting.On
+                        : GeometryInstance3D.ShadowCastingSetting.Off,
                     CustomAabb = new Aabb(
                         new Vector3(gMin.X - 6f, gMin.Y - 1f, gMin.Z - 6f),
                         new Vector3(gMax.X - gMin.X + 12f, gMax.Y - gMin.Y + 8f, gMax.Z - gMin.Z + 12f))
                 };
                 _structuresRoot.AddChild(garageBatch);
+                _minorStructureShadowCasters.Add(garageBatch);
             }
 
-            void AddBrickBatch(string batchName, Mesh mesh, List<(Transform3D Transform, Color Tint)> items, float padH)
+            void AddBrickBatch(string batchName, Mesh mesh, List<(Transform3D Transform, Color Tint)> items, float padH, bool minorShadowOnlyClose = false)
             {
                 if (items.Count == 0) return;
                 Vector3 bMin = new(float.MaxValue, float.MaxValue, float.MaxValue);
@@ -2854,21 +2939,29 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                     bMin = new Vector3(MathF.Min(bMin.X, o.X), MathF.Min(bMin.Y, o.Y), MathF.Min(bMin.Z, o.Z));
                     bMax = new Vector3(MathF.Max(bMax.X, o.X), MathF.Max(bMax.Y, o.Y), MathF.Max(bMax.Z, o.Z));
                 }
-                _structuresRoot.AddChild(new MultiMeshInstance3D
+                MultiMeshInstance3D batchInst = new()
                 {
                     Name = batchName,
                     Multimesh = BuildSectionMultiMesh(mesh, items),
                     MaterialOverride = _panelkaMaterial,
-                    CastShadow = GeometryInstance3D.ShadowCastingSetting.On,
+                    Layers = minorShadowOnlyClose ? ReflectionExcludeLayer : 1u,
+                    CastShadow = (!minorShadowOnlyClose || _vegetationShadowsEnabled)
+                        ? GeometryInstance3D.ShadowCastingSetting.On
+                        : GeometryInstance3D.ShadowCastingSetting.Off,
                     CustomAabb = new Aabb(
                         new Vector3(bMin.X - 18f, bMin.Y - 2f, bMin.Z - 18f),
                         new Vector3(bMax.X - bMin.X + 36f, bMax.Y - bMin.Y + padH, bMax.Z - bMin.Z + 36f))
-                });
+                };
+                _structuresRoot.AddChild(batchInst);
+                if (minorShadowOnlyClose)
+                {
+                    _minorStructureShadowCasters.Add(batchInst);
+                }
             }
 
             AddBrickBatch("BrickHousesBatch", BuildingDestructionView.BuildSovietBrickHouseMesh(hasChimney: false, isSubstation: false), brickHouses, 14f);
             AddBrickBatch("BrickBoilersBatch", BuildingDestructionView.BuildSovietBrickHouseMesh(hasChimney: true, isSubstation: false), brickBoilers, 26f);
-            AddBrickBatch("BrickSubstationsBatch", BuildingDestructionView.BuildSovietBrickHouseMesh(hasChimney: false, isSubstation: true), brickSubstations, 9f);
+            AddBrickBatch("BrickSubstationsBatch", BuildingDestructionView.BuildSovietBrickHouseMesh(hasChimney: false, isSubstation: true), brickSubstations, 9f, minorShadowOnlyClose: true);
 
             SyncRoadFogParameters();
         }
@@ -3621,6 +3714,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         AddChild(_vegetationRoot);
 
         _coniferTreeMesh = BuildConiferTreeMesh();
+        _coniferLod1Mesh = TreeMeshBuilder.BuildConiferLod1Mesh();
         _coniferMat = CreateTreeMaterial(
             foliageTexturePath: "res://Assets/Foliage/conifer_branch_albedo.png",
             foliagePrimary: new Color("365e32"),
@@ -3630,6 +3724,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             birchBarkMix: 0.0f);
 
         _deciduousTreeMesh = BuildDeciduousTreeMesh();
+        _deciduousLod1Mesh = TreeMeshBuilder.BuildDeciduousLod1Mesh();
         _deciduousMat = CreateTreeMaterial(
             foliageTexturePath: "res://Assets/Foliage/deciduous_branch_albedo.png",
             foliagePrimary: new Color("40582c"),
@@ -3684,6 +3779,8 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
 
         _coniferMultiMeshes.Clear();
         _deciduousMultiMeshes.Clear();
+        _coniferChunkCenters.Clear();
+        _deciduousChunkCenters.Clear();
         List<(MultiMesh MultiMesh, List<Transform3D> Transforms)> coniferChunkData = [];
         List<(MultiMesh MultiMesh, List<Transform3D> Transforms)> deciduousChunkData = [];
         List<(MultiMesh MultiMesh, List<Transform3D> Transforms)> understoryChunkData = [];
@@ -3692,6 +3789,10 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         {
             for (int cx = 0; cx < chunkCols; cx++)
             {
+                // Exclude distant inland forest chunks from planar water reflections (only riparian chunks can reflect)
+                uint forestLayers = IsRiparianChunk(cx, cz) ? 1u : ReflectionExcludeLayer;
+                Vector2 chunkCenter = new((cx + 0.5f) * chunkSize, (cz + 0.5f) * chunkSize);
+
                 List<Transform3D> conifers = coniferBuckets[cx, cz];
                 if (conifers.Count > 0)
                 {
@@ -3712,12 +3813,14 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                         Name = $"Conifers_{cx}_{cz}",
                         Multimesh = mm,
                         MaterialOverride = _coniferMat,
+                        Layers = forestLayers,
                         CastShadow = _vegetationShadowsEnabled
                             ? GeometryInstance3D.ShadowCastingSetting.On
                             : GeometryInstance3D.ShadowCastingSetting.Off
                     };
                     _vegetationRoot.AddChild(mmi);
                     _coniferMultiMeshes.Add(mmi);
+                    _coniferChunkCenters.Add(chunkCenter);
                     coniferChunkData.Add((mm, conifers));
                 }
 
@@ -3741,12 +3844,14 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                         Name = $"Deciduous_{cx}_{cz}",
                         Multimesh = mm,
                         MaterialOverride = _deciduousMat,
+                        Layers = forestLayers,
                         CastShadow = _vegetationShadowsEnabled
                             ? GeometryInstance3D.ShadowCastingSetting.On
                             : GeometryInstance3D.ShadowCastingSetting.Off
                     };
                     _vegetationRoot.AddChild(mmi);
                     _deciduousMultiMeshes.Add(mmi);
+                    _deciduousChunkCenters.Add(chunkCenter);
                     deciduousChunkData.Add((mm, deciduous));
                 }
 
@@ -3780,6 +3885,9 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                 }
             }
         }
+
+        _coniferChunkLod1 = new bool[_coniferMultiMeshes.Count];
+        _deciduousChunkLod1 = new bool[_deciduousMultiMeshes.Count];
 
         _forestDestruction = new ForestDestructionController(chunkSize, chunkCols, chunkRows);
         _forestDestruction.Initialize(
@@ -4094,9 +4202,12 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                     Mesh = _deciduousTreeMesh,
                     InstanceCount = idxs.Count
                 };
+                Vector2 sumPos = Vector2.Zero;
                 for (int j = 0; j < idxs.Count; j++)
                 {
-                    mmTrees.SetInstanceTransform(j, riversideTreeTransforms[idxs[j]]);
+                    Transform3D tr = riversideTreeTransforms[idxs[j]];
+                    mmTrees.SetInstanceTransform(j, tr);
+                    sumPos += new Vector2(tr.Origin.X, tr.Origin.Z);
                 }
                 MultiMeshInstance3D treeInst = new()
                 {
@@ -4111,7 +4222,9 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                 };
                 _contextRoot.AddChild(treeInst);
                 _shorelineTreeMultiMeshes.Add(treeInst);
+                _shorelineTreeChunkCenters.Add(sumPos / idxs.Count);
             }
+            _shorelineTreeChunkLod1 = new bool[_shorelineTreeMultiMeshes.Count];
         }
 
         if (stoneTransforms.Count > 0)
@@ -4267,6 +4380,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         SetListShadowCasting(_coniferMultiMeshes, setting);
         SetListShadowCasting(_deciduousMultiMeshes, setting);
         SetListShadowCasting(_shorelineTreeMultiMeshes, setting);
+        SetListShadowCasting(_minorStructureShadowCasters, setting);
     }
 
     public void SetTerrainShadowsEnabled(bool enabled)

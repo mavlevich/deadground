@@ -49,7 +49,7 @@ public sealed record DisplaySettings(
     AmbientOcclusionPreset AmbientOcclusion = AmbientOcclusionPreset.Auto)
 {
     public const float AutoRenderTargetPixels = 2560f * 1440f;
-    public const float UltraHiDpiAutoRenderTargetPixels = 2_450_000f;
+    public const float UltraHiDpiAutoRenderTargetPixels = 2_950_000f;
     public const float MsaaAutoCutoffPixels = 3_700_000f;
     public const float MinAutoRenderScale = 0.35f;
     public const float MinDiagnosticRenderScale = 0.25f;

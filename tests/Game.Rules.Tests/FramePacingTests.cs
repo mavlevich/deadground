@@ -244,9 +244,9 @@ public sealed class FramePacingTests
         Assert.Equal(RenderScalePreset.Scale50, DisplaySettings.ParseRenderScale("50%"));
         Assert.Equal(RenderScalePreset.Native100, DisplaySettings.ParseRenderScale("bogus", RenderScalePreset.Native100));
 
-        // Pixel-budget Auto scaling: standard <= 4K targets 2560x1440 (3.69M); 5K/6K Ultra-HiDPI (>= 10M) targets 2.45M
+        // Pixel-budget Auto scaling: standard <= 4K targets 2560x1440 (3.69M); 5K/6K Ultra-HiDPI (>= 10M) targets 2.95M
         float scale6880 = DisplaySettings.ResolveRenderScaleFactor(RenderScalePreset.Auto, 6880, 2880);
-        Assert.True(MathF.Abs(scale6880 - 0.3516f) < 0.002f, $"Expected ~0.352 on 6880x2880, got {scale6880}");
+        Assert.True(MathF.Abs(scale6880 - 0.3858f) < 0.002f, $"Expected ~0.386 on 6880x2880, got {scale6880}");
         float scale2560 = DisplaySettings.ResolveRenderScaleFactor(RenderScalePreset.Auto, 2560, 1600);
         Assert.True(MathF.Abs(scale2560 - 0.9487f) < 0.01f, $"Expected ~0.95 on 2560x1600, got {scale2560}");
         float scale1440 = DisplaySettings.ResolveRenderScaleFactor(RenderScalePreset.Auto, 1440, 900);
