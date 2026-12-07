@@ -525,6 +525,13 @@ internal sealed class BuildingDestructionView : IDisposable
                 VisibleInstances = 0
             };
 
+            // Only riverfront districts can reflect in Ustye's river; exclude distant inland panelka buckets
+            // from planar water reflection passes so WaterReflectionViewport skips hundreds of thousands of hidden tris.
+            const uint reflectionExcludeLayer = 1u << 2;
+            uint bucketVisualLayers = useSpatialChunking && (cMax.X < 2260f || cMin.X > 2980f)
+                ? reflectionExcludeLayer
+                : 1u;
+
             Mesh[] lodMeshes = [meshSet.Lod0, meshSet.Lod1, meshSet.Lod2];
             for (int lod = 0; lod < 3; lod++)
             {
@@ -549,6 +556,7 @@ internal sealed class BuildingDestructionView : IDisposable
                         : $"PanelkaIntact_{bKey.StoryVariant}F_{bKey.Cx}_{bKey.Cz}_LOD{lod}",
                     Multimesh = mm,
                     MaterialOverride = _panelkaPbrMaterial,
+                    Layers = bucketVisualLayers,
                     CustomAabb = bucketAabb,
                     CastShadow = shadowMode,
                     Visible = lod == 0
@@ -560,19 +568,19 @@ internal sealed class BuildingDestructionView : IDisposable
 
             if (useSpatialChunking)
             {
+                // Use lightweight Lod2 box+penthouse volume without custom PBR shader for the opaque depth-only shadow pass.
                 MultiMesh shadowMm = new()
                 {
                     TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-                    UseCustomData = true,
+                    UseCustomData = false,
                     InstanceCount = cap,
                     VisibleInstanceCount = 0,
-                    Mesh = meshSet.Lod1
+                    Mesh = meshSet.Lod2
                 };
                 MultiMeshInstance3D shadowMmi = new()
                 {
                     Name = $"PanelkaIntactShadow_{bKey.StoryVariant}F_{bKey.Cx}_{bKey.Cz}",
                     Multimesh = shadowMm,
-                    MaterialOverride = _panelkaPbrMaterial,
                     CustomAabb = bucketAabb,
                     CastShadow = GeometryInstance3D.ShadowCastingSetting.ShadowsOnly,
                     Visible = true
@@ -1408,7 +1416,6 @@ internal sealed class BuildingDestructionView : IDisposable
             if (bucket.Lod0ShadowMultiMesh is not null)
             {
                 bucket.Lod0ShadowMultiMesh.SetInstanceTransform(slot, tr);
-                bucket.Lod0ShadowMultiMesh.SetInstanceCustomData(slot, sec.FacadeTint);
             }
         }
 
@@ -1456,7 +1463,6 @@ internal sealed class BuildingDestructionView : IDisposable
                 if (bucket.Lod0ShadowMultiMesh is not null)
                 {
                     bucket.Lod0ShadowMultiMesh.SetInstanceTransform(slot, movedTr);
-                    bucket.Lod0ShadowMultiMesh.SetInstanceCustomData(slot, movedSec.FacadeTint);
                 }
             }
 

@@ -1090,10 +1090,10 @@ internal static class EnvironmentProfileRegressionTests
             DisplaySettings defaults = DisplaySettings.CreateDefault();
             Require(defaults.RenderScale == RenderScalePreset.Native100, "Default RenderScale must be Native100.");
 
-            // 5K/6K Ultra-HiDPI output (6880x2880 >= 10M pixels) computes ~0.352 Auto scale (2.45M internal) with FXAA and Bilinear upscaling
+            // 5K/6K Ultra-HiDPI output (6880x2880 >= 10M pixels) computes ~0.386 Auto scale (2.95M internal) with FXAA and Bilinear upscaling
             (float s6880, int aa6880) = SettingsPanel.ApplyRenderSettingsToViewport(
                 vp, new DisplaySettings(RenderScale: RenderScalePreset.Auto, AntiAliasing: AntiAliasingPreset.Auto), new Vector2I(6880, 2880));
-            Require(MathF.Abs(s6880 - 0.3516f) < 0.002f, $"6880x2880 Auto scale expected ~0.352, got {s6880}");
+            Require(MathF.Abs(s6880 - 0.3858f) < 0.002f, $"6880x2880 Auto scale expected ~0.386, got {s6880}");
             Require(aa6880 == 0 && vp.Msaa3D == Viewport.Msaa.Disabled && vp.ScreenSpaceAA == Viewport.ScreenSpaceAAEnum.Fxaa,
                 "6880x2880 Auto (>= 10M Ultra-HiDPI) expected FXAA without MSAA.");
             Require(vp.Scaling3DMode == Viewport.Scaling3DModeEnum.Bilinear, "6880x2880 Auto must use Bilinear scaling.");
