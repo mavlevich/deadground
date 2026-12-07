@@ -76,24 +76,25 @@ void fragment() {
     float bank_wet = 0.0;
     if (water_level > -50.0) {
         float h_above_water = world_pos.y - water_level;
-        if (h_above_water < 4.2) {
+        // Ustye upland plains sit at Y = 4.0m (h_above_water = 2.0m); restrict riparian sampling strictly to actual bank slopes
+        if (h_above_water < 1.85) {
             // Medium & fine shoreline irregularity breaks up uniform contour sand stripes into natural coves and grassy headlands
             vec4 macro_shore = texture(macro_tex, xz * 0.022);
-            vec4 macro_edge = texture(macro_tex, rot_xz * 0.072 + vec2(0.17, 0.43));
+            vec4 macro_edge = px_size < 1.2 ? texture(macro_tex, rot_xz * 0.072 + vec2(0.17, 0.43)) : macro_shore;
             float shore_warp = (macro_shore.a - 0.5) * 0.65 + (macro_edge.g - 0.5) * 0.45 + (macro_mid.a - 0.5) * 0.35;
             float cove_sand = smoothstep(0.36, 0.72, macro_shore.r * 0.62 + macro_mid.g * 0.38);
             float h_warped = h_above_water + shore_warp * 0.42;
 
-            river_bed_mask = 1.0 - smoothstep(-0.22, 0.10, h_above_water);
-            bank_wet = 1.0 - smoothstep(-0.06, 0.44 + shore_warp * 0.16, h_above_water);
+            river_bed_mask = 1.0 - smoothstep(-0.28, 0.14, h_above_water);
+            bank_wet = 1.0 - smoothstep(-0.14, 0.52 + shore_warp * 0.18, h_above_water);
             // Narrow dark alluvial mud/pebble edge everywhere at the waterline
-            bank_mud_mask = clamp((1.0 - smoothstep(0.06, 0.42 + shore_warp * 0.22, h_warped)) * (1.0 - river_bed_mask * 0.55), 0.0, 1.0);
+            bank_mud_mask = clamp((1.0 - smoothstep(0.04, 0.48 + shore_warp * 0.22, h_warped)) * (1.0 - river_bed_mask * 0.55), 0.0, 1.0);
             // Exposed sandy-shingle bars appear organically in coves rather than as an unbroken highway stripe
             float sand_top = mix(0.34, 1.02, cove_sand) + (macro_edge.r - 0.5) * 0.28;
             bank_beach_mask = clamp((1.0 - smoothstep(0.14, sand_top, h_warped)) * cove_sand * (1.0 - river_bed_mask * 0.72), 0.0, 1.0);
             // Lush damp sedge-grass reaches right down toward the water on grassy headlands
             float sedge_low = mix(0.16, 0.68, cove_sand);
-            bank_sedge_mask = smoothstep(sedge_low, sedge_low + 0.45, h_warped) * (1.0 - smoothstep(1.35, 2.85 + shore_warp * 0.55, h_warped));
+            bank_sedge_mask = smoothstep(sedge_low, sedge_low + 0.40, h_warped) * (1.0 - smoothstep(1.15, 1.80, h_above_water));
         }
     }
 

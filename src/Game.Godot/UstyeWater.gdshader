@@ -2,15 +2,16 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_disabled;
 
 // Physically-based Baltic river & coastal water:
-// 512x512 FFT wind-chop normal map with dual-phase spline flow-mapping & calm wind-gust slicks,
-// real-time planar world reflections (bridge arch, buildings, trees, sky),
-// depth-safe riverbed refraction, Beer-Lambert spectral absorption, and organic waterline feathering.
+// 512x512 FFT wind-chop normal map with lively downstream spline flow-mapping & wind-gust slicks,
+// distance-culled real-time planar world reflections (bridge arch, buildings, trees, sky),
+// zero-flush TBDR Beer-Lambert translucency, shallow sunlit micro-caustics, and organic lapping waterline.
 uniform sampler2D water_normal : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D macro_tex : filter_linear_mipmap, repeat_enable;
 uniform sampler2D reflection_texture : source_color, filter_linear_mipmap;
 uniform bool has_planar_reflection = false;
-uniform sampler2D screen_texture : hint_screen_texture, filter_linear_mipmap;
-uniform sampler2D depth_texture : hint_depth_texture, filter_linear_mipmap;
+uniform float planar_reflection_strength : hint_range(0.0, 1.0) = 1.0;
+// No hint_screen_texture: hardware alpha blending keeps Metal TBDR in on-chip tile memory without MSAA resolve flushes
+uniform sampler2D depth_texture : hint_depth_texture, filter_linear;
 
 uniform vec4 shallows_color : source_color = vec4(0.22, 0.30, 0.27, 0.86);
 uniform vec4 deep_color : source_color = vec4(0.08, 0.14, 0.16, 0.98);
@@ -68,49 +69,52 @@ void fragment() {
     float mid_fade = smoothstep(2.60, 0.16, px_size);
     float detail_fade = smoothstep(1.10, 0.08, px_size);
 
-    // River-aligned tangent frame so current visibly follows every bend of the Ustye spline
+    // Exact metric spline coordinates from mesh UV (meters across river, meters downstream along spline -> zero bend shear!)
     vec2 fwd = normalize(flow_dir);
     vec2 right = vec2(-fwd.y, fwd.x);
-    vec2 flow_coords = vec2(dot(xz, right), dot(xz, fwd));
-    float current_mult = mix(0.35, 1.0, is_river);
-    float t = TIME * max(flow_speed, 0.08);
+    vec2 flow_coords = UV;
+    float current_mult = mix(0.28, 1.0, is_river);
+    float speed_scale = max(flow_speed / 0.16, 0.5);
+    float t_sec = TIME * speed_scale;
 
-    // Non-harmonic rotated world coordinates prevent any repeating tile grid
+    // Downstream-drifting current eddies & organic wind-gust slicks (~2.2 m/s visible drift)
     vec2 rot1_xz = vec2(xz.x * 0.80 - xz.y * 0.60, xz.x * 0.60 + xz.y * 0.80);
-    vec2 rot2_xz = vec2(xz.x * 0.36 + xz.y * 0.93, -xz.x * 0.93 + xz.y * 0.36);
+    vec4 eddy_sample = texture(macro_tex, flow_coords * vec2(0.016, 0.010) - vec2(0.0, t_sec * 0.036 * current_mult));
+    vec4 gust_sample = texture(macro_tex, rot1_xz * 0.011 + vec2(t_sec * 0.012, -t_sec * 0.009));
+    float wind_gust = smoothstep(0.24, 0.80, gust_sample.r * 0.58 + eddy_sample.g * 0.42);
 
-    // Broad wind-gust patches: calm glassy river slicks alternate organically with gentle wind-ruffled ripples
-    vec4 eddy_sample = texture(macro_tex, flow_coords * vec2(0.014, 0.008) - vec2(0.0, t * 0.09 * current_mult));
-    vec4 gust_sample = texture(macro_tex, rot1_xz * 0.011 + vec2(t * 0.018, -t * 0.014));
-    float wind_gust = smoothstep(0.24, 0.80, gust_sample.r * 0.60 + eddy_sample.g * 0.40);
-
-    // Dual-phase spline flow-mapping on the 512x512 FFT wind-chop normal map (zero sine stripes, zero stretching)
-    float flow_cycle = t * 0.22 * current_mult;
+    // Layer 1: smooth dual-phase spline flow on the 512x512 FFT normal map (~2.4 m/s broad river current)
+    float flow_cycle = t_sec * 0.22 * current_mult;
     float ph0 = fract(flow_cycle);
     float ph1 = fract(flow_cycle + 0.5);
     float ph_blend = abs(2.0 * ph0 - 1.0);
-    float flow_dist = 0.55;
+    float flow_dist = 0.42;
 
-    vec2 uv_base = flow_coords * 0.036;
+    vec2 uv_base = flow_coords * vec2(0.038, 0.034);
     vec2 n_flow0 = texture(water_normal, uv_base - vec2(0.0, ph0 * flow_dist)).xy * 2.0 - 1.0;
-    vec2 n_flow1 = texture(water_normal, uv_base - vec2(0.0, ph1 * flow_dist) + vec2(0.37, 0.19)).xy * 2.0 - 1.0;
-    vec2 n_flow = mix(n_flow0, n_flow1, ph_blend);
+    vec2 n_flow = n_flow0;
+    vec2 n_mid = vec2(0.0);
+    if (mid_fade > 0.01) {
+        vec2 n_flow1 = texture(water_normal, uv_base - vec2(0.0, ph1 * flow_dist) + vec2(0.37, 0.19)).xy * 2.0 - 1.0;
+        n_flow = mix(n_flow0, n_flow1, ph_blend);
+        // Layer 2: continuous downstream river chop (never pulses; unmistakably conveys current direction in motion)
+        vec2 uv_mid = flow_coords * vec2(0.088, 0.076) - vec2(t_sec * 0.018, t_sec * 0.19 * current_mult);
+        n_mid = texture(water_normal, uv_mid).xy * 2.0 - 1.0;
+    }
 
-    // Mid-scale cross-wind FFT chop + fine capillary wind shimmer
-    vec2 n_mid = texture(water_normal, rot1_xz * 0.092 + vec2(t * 0.055, -t * 0.042)).xy * 2.0 - 1.0;
-    vec2 n_fine = texture(water_normal, rot2_xz * 0.245 + vec2(-t * 0.09, t * 0.075)).xy * 2.0 - 1.0;
+    // Layer 3: lively cross-angled fine capillary shimmer (culled cleanly at wide strategic zoom)
+    vec2 n_fine = vec2(0.0);
+    if (detail_fade > 0.01) {
+        vec2 uv_fine = flow_coords * vec2(0.205, 0.185) - vec2(-t_sec * 0.075, t_sec * 0.34 * current_mult);
+        n_fine = texture(water_normal, uv_fine).xy * 2.0 - 1.0;
+    }
 
-    // Transform each normal layer cleanly into world XZ and keep calm, realistic inland-river slope amplitude
-    vec2 slope_flow = right * n_flow.x + fwd * n_flow.y;
-    vec2 slope_mid = vec2(n_mid.x * 0.80 + n_mid.y * 0.60, -n_mid.x * 0.60 + n_mid.y * 0.80);
-    vec2 slope_fine = vec2(n_fine.x * 0.36 - n_fine.y * 0.93, n_fine.x * 0.93 + n_fine.y * 0.36);
-
-    float calm_amp = mix(0.55, 1.15, wind_gust);
-    vec2 world_slope = (
-        slope_flow * 0.22 +
-        slope_mid * (0.26 * mix(0.40, 1.0, mid_fade)) +
-        slope_fine * (0.18 * detail_fade)
-    ) * calm_amp;
+    vec2 local_slope = (
+        n_flow * 0.22 +
+        n_mid * (0.27 * mix(0.42, 1.0, mid_fade)) +
+        n_fine * (0.19 * detail_fade)
+    ) * mix(0.58, 1.16, wind_gust);
+    vec2 world_slope = right * local_slope.x + fwd * local_slope.y;
 
     vec3 wave_n = normalize(vec3(world_slope.x, 1.0, world_slope.y));
     vec3 view_n = normalize(mat3(VIEW_MATRIX) * wave_n);
@@ -122,60 +126,52 @@ void fragment() {
     float water_depth = max(0.0, scene_z - surface_z);
     float depth_factor = clamp(water_depth / depth_distance, 0.0, 1.0);
 
-    // Depth-safe screen-space refraction of submerged riverbed, stones, and bridge piers
-    vec2 refr_offset = wave_n.xz * clamp(water_depth * 0.008, 0.0, 0.014) * mix(0.35, 1.0, mid_fade);
-    vec2 refr_uv = clamp(SCREEN_UV + refr_offset, vec2(0.002), vec2(0.998));
-    float refr_scene_z = reconstruct_linear_depth(refr_uv, INV_PROJECTION_MATRIX);
-    float refr_depth = refr_scene_z - surface_z;
-    vec2 safe_uv = refr_depth > 0.02 ? refr_uv : SCREEN_UV;
-    float safe_depth = refr_depth > 0.02 ? refr_depth : water_depth;
-    vec3 seabed_col = textureLod(screen_texture, safe_uv, 0.0).rgb;
-
-    // Subtle sunlit micro-caustics in clear shallow water (< 1.5m)
-    float shallow_vis = (1.0 - smoothstep(0.06, 1.55, safe_depth)) * smoothstep(0.02, 0.20, safe_depth);
-    float caustic_pat = clamp(1.0 - length(n_mid - n_flow * 0.7) * 1.15, 0.0, 1.0);
-    float caustic_web = caustic_pat * caustic_pat * caustic_pat;
-    vec3 caustic_tint = mix(vec3(0.20, 0.25, 0.20), vec3(0.32, 0.22, 0.10), clamp(horizon_reflect_strength * 3.0, 0.0, 1.0));
-    seabed_col += caustic_tint * caustic_web * shallow_vis * 0.34 * mid_fade;
-
-    // Beer-Lambert exponential spectral absorption through cold Baltic river water
-    vec3 absorption = exp(-safe_depth * vec3(1.48, 0.92, 0.80));
+    // Beer-Lambert optical absorption & depth-graded Baltic river palette (zero-flush TBDR hardware alpha blending)
     vec3 base_water = mix(shallows_color.rgb, deep_color.rgb, smoothstep(0.0, 1.0, depth_factor));
-    base_water *= mix(0.86, 1.14, eddy_sample.r * 0.65 + gust_sample.g * 0.35);
+    base_water *= mix(0.85, 1.15, eddy_sample.r * 0.65 + gust_sample.g * 0.35);
 
-    vec3 tinted_seabed = seabed_col * mix(vec3(0.78, 0.86, 0.82), shallows_color.rgb * 1.45, 0.38);
-    vec3 water_col = mix(base_water, tinted_seabed, clamp(absorption * 0.85, vec3(0.0), vec3(0.86)));
+    // Animated sunlit micro-caustics shimmering through clear shallow water (< 1.55m)
+    float shallow_vis = (1.0 - smoothstep(0.06, 1.55, water_depth)) * smoothstep(0.02, 0.22, water_depth);
+    float caustic_pat = clamp(1.0 - length(n_mid - n_flow * 0.72) * 1.15, 0.0, 1.0);
+    float caustic_web = caustic_pat * caustic_pat * caustic_pat;
+    vec3 caustic_tint = mix(vec3(0.18, 0.23, 0.19), vec3(0.28, 0.19, 0.09), clamp(horizon_reflect_strength * 3.0, 0.0, 1.0));
+    vec3 water_col = base_water + caustic_tint * caustic_web * shallow_vis * 0.38 * mid_fade;
 
-    // Physical Schlick Fresnel (IOR 1.333 => F0 = 0.02) blending refracted river depths with real-time planar reflection
+    // Dynamic downstream current streaks & wave-facet contrast so ~2.4 m/s river flow reads clearly in motion
+    float ripple_luma = clamp(0.5 + (n_mid.x * 0.58 - n_flow.y * 0.42 + n_fine.x * 0.35 * detail_fade) * 0.62, 0.0, 1.0);
+    water_col *= mix(0.82, 1.18, ripple_luma);
+    if (is_river > 0.5 && water_depth > 0.40) {
+        float streak = smoothstep(0.64, 0.88, eddy_sample.g) * smoothstep(0.50, 0.85, ripple_luma);
+        water_col += vec3(0.038, 0.046, 0.048) * streak * mid_fade;
+    }
+
+    // Physical Schlick Fresnel (IOR 1.333 => F0 = 0.02)
     vec3 view_dir = normalize(VIEW);
     float ndotv = clamp(dot(view_n, view_dir), 0.0, 1.0);
     float fresnel = 0.02 + 0.98 * pow(1.0 - ndotv, 4.2);
 
-    // Subtle wave-facet contrast inside the water body so FFT micro-ripples read crisply across the river
-    float ripple_luma = clamp(0.5 + (n_mid.x * 0.55 - n_flow.y * 0.45 + n_fine.x * 0.30 * detail_fade) * 0.45 * calm_amp, 0.0, 1.0);
-    water_col *= mix(0.88, 1.12, ripple_luma);
-
     vec3 reflection_emission = vec3(0.0);
-    if (has_planar_reflection) {
-        // Real-time mirrored world reflection (already lit by scene sun & sky -> emitted with energy conservation, never double-lit!)
-        vec2 refl_distort = vec2(wave_n.x * 0.056, wave_n.z * 0.078) * mix(0.45, 1.0, mid_fade);
+    float active_planar = has_planar_reflection ? planar_reflection_strength : 0.0;
+    if (active_planar > 0.01) {
+        // Real-time mirrored world reflection softened slightly & distorted by flowing FFT ripples (zero pixelation at 480p)
+        vec2 refl_distort = vec2(wave_n.x * 0.078, wave_n.z * 0.105) * mix(0.48, 1.0, mid_fade);
         vec2 refl_uv = clamp(vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y) + refl_distort, vec2(0.004), vec2(0.996));
-        float refl_lod = mix(0.40, 1.65, wind_gust);
+        float refl_lod = mix(0.88, 1.85, wind_gust);
         vec3 refl_col = textureLod(reflection_texture, refl_uv, refl_lod).rgb;
-        // Softly compress bright HDR sky pixels so reflections stay calm & realistic without triggering bloom or neon sunset wash
         vec3 refl_tonemapped = refl_col / (vec3(1.0) + refl_col * 0.45);
         float depth_refl_fade = smoothstep(0.05, 0.52, water_depth);
-        float refl_weight = clamp((0.06 + fresnel * 0.64) * depth_refl_fade, 0.0, 0.58);
-        // Energy conservation: deeper water albedo attenuates as reflection increases
+        float refl_weight = clamp((0.06 + fresnel * 0.64) * depth_refl_fade * active_planar, 0.0, 0.58);
         water_col *= (1.0 - refl_weight * 0.78);
-        // Slight cool-water attenuation tint on reflected light
         reflection_emission = refl_tonemapped * vec3(0.82, 0.88, 0.90) * refl_weight * 0.68;
-    } else if (horizon_reflect_strength > 0.001) {
+    }
+    if (active_planar < 0.99 && horizon_reflect_strength > 0.001) {
+        // Smooth sky Fresnel fallback when planar reflections fade out at wide strategic zoom
+        float fallback_w = (1.0 - active_planar) * clamp(fresnel * (0.16 + horizon_reflect_strength * 0.42), 0.0, 0.34);
         vec3 warm_amber = mix(vec3(0.36, 0.30, 0.24), vec3(0.72, 0.50, 0.28), 0.5);
-        water_col = mix(water_col, warm_amber, clamp(fresnel * (0.18 + horizon_reflect_strength * 0.45), 0.0, 0.34));
+        water_col = mix(water_col, warm_amber, fallback_w);
     }
 
-    // Variable wind-slick roughness: glassy calm eddies (0.045) mirror the bridge/sky, wind-ruffled patches sparkle (0.125)
+    // Variable wind-slick roughness: glassy eddies (0.045) mirror the bridge/sky, wind-ruffled patches sparkle (0.125)
     float effective_roughness = mix(0.048, 0.128, wind_gust);
     if (rain_ripple > 0.001) {
         float ripple_fade = smoothstep(0.95, 0.10, px_size);
@@ -187,13 +183,15 @@ void fragment() {
         }
     }
 
-    // Smooth domain-warped organic waterline feather (zero 6.25m terrain grid sawtooth)
-    float edge_warp = (eddy_sample.a - 0.5) * 0.18 + (n_flow.x * 0.06);
+    // Smooth domain-warped organic waterline with Beer-Lambert optical opacity so shallow riverbed dissolves cleanly into wet bank
+    float lap = sin(t_sec * 2.1 - eddy_sample.r * 6.28318) * 0.032 * mid_fade;
+    float edge_warp = (eddy_sample.a - 0.5) * 0.24 + (n_flow.x * 0.06) + lap;
     float warped_depth = max(0.0, water_depth + edge_warp);
+    float optical_opacity = clamp(1.0 - exp(-warped_depth * 1.35), 0.0, 0.96);
 
     ALBEDO = water_col;
     EMISSION = reflection_emission;
-    ALPHA = smoothstep(0.0, 0.24, warped_depth);
+    ALPHA = smoothstep(0.0, 0.36, warped_depth) * mix(0.42, 1.0, optical_opacity);
     ROUGHNESS = effective_roughness;
     METALLIC = 0.0;
     SPECULAR = 0.26;
