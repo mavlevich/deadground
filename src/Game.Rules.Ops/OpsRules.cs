@@ -593,6 +593,10 @@ public sealed class OpsMovementCatalog : IUnitMovementCatalog
             {
                 caps = TraversabilityCapabilities.Foot;
             }
+            if (unit.WaterSpeed > 0f)
+            {
+                caps |= TraversabilityCapabilities.Water;
+            }
             float turnRate = unit.TurnRate > 0f ? unit.TurnRate : 45.0f;
             float revSpeed = unit.ReverseSpeed > 0f ? unit.ReverseSpeed : MathF.Max(1.0f, unit.Speed * 0.5f);
             float accel = unit.Acceleration > 0f ? unit.Acceleration : 3.0f;
@@ -601,7 +605,7 @@ public sealed class OpsMovementCatalog : IUnitMovementCatalog
             float minTurnRadius = unit.MinTurnRadius;
             float colRadius = unit.CollisionRadius > 0f ? unit.CollisionRadius : unit.Radius;
             float height = unit.Height > 0f ? unit.Height : 2.5f;
-            _profiles[i] = new UnitMovementProfile(unit.Speed, unit.Radius, caps, turnRate, revSpeed, accel, decel, canPivot, minTurnRadius, colRadius, height);
+            _profiles[i] = new UnitMovementProfile(unit.Speed, unit.Radius, caps, turnRate, revSpeed, accel, decel, canPivot, minTurnRadius, colRadius, height, unit.WaterSpeed);
         }
     }
 
@@ -1416,6 +1420,10 @@ public static class PrototypeScenario
                 string.Equals(unit.Classification, "infantry", StringComparison.OrdinalIgnoreCase))
             {
                 unit = unit with { Capabilities = TraversabilityCapabilities.Foot };
+            }
+            if (unit.WaterSpeed > 0f && (unit.Capabilities & TraversabilityCapabilities.Water) == 0)
+            {
+                unit = unit with { Capabilities = unit.Capabilities | TraversabilityCapabilities.Water };
             }
             units[i] = unit;
         }

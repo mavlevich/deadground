@@ -755,11 +755,12 @@ public sealed class NavigationSystem : ISimulationSystem
 
             if (destSurface == 0 && _grid.Bridges.Count > 0 && (capabilities & TraversabilityCapabilities.Bridge) != 0)
             {
+                TraversabilityCapabilities dryCapabilities = capabilities & ~TraversabilityCapabilities.Water;
                 for (int b = 0; b < _grid.Bridges.Count; b++)
                 {
                     BridgeStructure br = _grid.Bridges[b];
                     if (br.Contains(command.Target) &&
-                        !_grid.IsPointClear(command.Target, radius, capabilities, 0) &&
+                        !_grid.IsPointClear(command.Target, radius, dryCapabilities, 0) &&
                         _grid.IsPointClear(command.Target, radius, capabilities, (uint)br.Id.Value))
                     {
                         destSurface = (uint)br.Id.Value;
@@ -1899,11 +1900,12 @@ public sealed class NavigationSystem : ISimulationSystem
         }
         else if (targetSurface == 0 && _grid.Bridges.Count > 0 && (_activeRequest.Capabilities & TraversabilityCapabilities.Bridge) != 0)
         {
+            TraversabilityCapabilities dryCapabilities = _activeRequest.Capabilities & ~TraversabilityCapabilities.Water;
             for (int b = 0; b < _grid.Bridges.Count; b++)
             {
                 BridgeStructure br = _grid.Bridges[b];
                 if (br.Contains(target) &&
-                    !_grid.IsPointClear(target, radius, _activeRequest.Capabilities, 0) &&
+                    !_grid.IsPointClear(target, radius, dryCapabilities, 0) &&
                     _grid.IsPointClear(target, radius, _activeRequest.Capabilities, (uint)br.Id.Value))
                 {
                     targetSurface = (uint)br.Id.Value;
@@ -2267,7 +2269,16 @@ public sealed class NavigationSystem : ISimulationSystem
                         continue;
                 }
 
-                float tentativeG = currentG + stepCost;
+                float effectiveStepCost = stepCost;
+                if (nextSurface == 0 &&
+                    (_activeRequest.Capabilities & TraversabilityCapabilities.Water) != 0 &&
+                    _grid.TerrainIndex.ContainsCapability(nextCenter, TraversabilityCapabilities.Water))
+                {
+                    // Swimming is substantially slower than driving on land or bridges, so prefer nearby bridges.
+                    effectiveStepCost = stepCost * 2.5f;
+                }
+
+                float tentativeG = currentG + effectiveStepCost;
 
                 if (_searchGen[nextNode] != _searchGeneration)
                 {
@@ -2591,7 +2602,7 @@ public sealed class NavigationSystem : ISimulationSystem
                             (bridge.IsNearEntry(from) || bridge.IsNearEntry(to)))
                         {
                             bool groundUnderBridge = targetSurface == 0 && bridge.Contains(finalTarget);
-                            bool groundBlocked = !_grid.IsSegmentClear(from, to, 0.5f, capabilities, 0);
+                            bool groundBlocked = !_grid.IsSegmentClear(from, to, 0.5f, capabilities & ~TraversabilityCapabilities.Water, 0);
                             if (!groundUnderBridge || groundBlocked)
                             {
                                 return (uint)bridge.Id.Value;
@@ -2687,6 +2698,14 @@ public sealed class NavigationSystem : ISimulationSystem
                 effectiveColRadius = profile.EffectiveCollisionRadius;
                 vehicleHeight = profile.Height;
                 capabilities = profile.Capabilities;
+                if (profile.IsAmphibious && supportSurface == 0 &&
+                    _grid.TerrainIndex.ContainsCapability(unit.Position, TraversabilityCapabilities.Water))
+                {
+                    maxForwardSpeed = MathF.Min(maxForwardSpeed, profile.WaterSpeed);
+                    maxReverseSpeed = MathF.Min(maxReverseSpeed, MathF.Max(0.8f, profile.WaterSpeed * 0.55f));
+                    turnRateDeg *= 0.72f;
+                    deceleration = MathF.Max(deceleration, 4.5f);
+                }
             }
 
             float turnRateRad = turnRateDeg * (MathF.PI / 180f);
@@ -3878,6 +3897,14 @@ public sealed class NavigationSystem : ISimulationSystem
                 effectiveColRadius = profile.EffectiveCollisionRadius;
                 vehicleHeight = profile.Height;
                 capabilities = profile.Capabilities;
+                if (profile.IsAmphibious && supportSurface == 0 &&
+                    _grid.TerrainIndex.ContainsCapability(unit.Position, TraversabilityCapabilities.Water))
+                {
+                    maxForwardSpeed = MathF.Min(maxForwardSpeed, profile.WaterSpeed);
+                    maxReverseSpeed = MathF.Min(maxReverseSpeed, MathF.Max(0.8f, profile.WaterSpeed * 0.55f));
+                    turnRateDeg *= 0.72f;
+                    deceleration = MathF.Max(deceleration, 4.5f);
+                }
             }
 
 

@@ -359,7 +359,8 @@ public static class UstyeGroundScenario
             waterObstacles.ToArray(),
             vegetation.ToArray(),
             clearings.ToArray(),
-            destructibleBuildings: destructibleSpecs.ToArray());
+            destructibleBuildings: destructibleSpecs.ToArray(),
+            waterSurfaceLevel: 2.0f);
     }
 
     private static float SampleLowestFootprintElevation(HeightMap map, float minX, float minZ, float maxX, float maxZ)

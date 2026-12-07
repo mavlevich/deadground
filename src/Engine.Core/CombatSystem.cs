@@ -1711,6 +1711,11 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
             // unfolds over several seconds of sustained bursts rather than instant point-blank deletion.
             hitProb *= _garrison!.GetCqbHitChanceMultiplier(world, attacker.Id, targetUnit.Id);
         }
+        if (_geometry.IsPointInWater(attacker.Position, attacker.SupportSurface))
+        {
+            // Unstabilized hydrodynamic bobbing reduces weapon accuracy while swimming across water.
+            hitProb = Math.Clamp(hitProb * 0.65f, MinHitProbability, MaxHitProbability);
+        }
 
         // 5. Roll from combat random stream
         float roll = (float)CombatRandom.NextDouble();

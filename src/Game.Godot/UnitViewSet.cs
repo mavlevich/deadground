@@ -216,6 +216,11 @@ internal sealed class UnitViewSet(Node3D parent, HeightMap map, Func<ushort, int
                 ? geometry.GetSurfaceHeight(position, unit.SupportSurface)
                 : map.GetHeight(position.X, position.Y);
             view.UpdatePosition(new Vector3(position.X, groundY, position.Y));
+            float waterDepth = geometry is not null
+                ? geometry.GetWaterDepth(position, unit.SupportSurface)
+                : 0f;
+            float waterY = geometry is { HasWaterSurface: true } ? geometry.WaterSurfaceLevel : groundY;
+            view.UpdateWaterState(waterDepth, waterY);
             replica.SampleYaws(unit.Id, renderTick, out float turretYaw, out float hullHeading);
             view.SetHullHeading(hullHeading);
             view.SetTurretYaw(turretYaw);

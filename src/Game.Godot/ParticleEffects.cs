@@ -42,6 +42,9 @@ internal static class ParticleEffects
     private static QuadMesh? _ejectaJetDrawPass;
     private static QuadMesh? _additiveFireDrawPass;
     private static QuadMesh? _additiveSparkDrawPass;
+    private static QuadMesh? _waterWakeDrawPass;
+    private static CurveTexture? _waterWakeSize;
+    private static GradientTexture1D? _waterWakeColor;
 
     private static ParticleProcessMaterial? _blastDustProcess;
     private static ParticleProcessMaterial? _barrelSmokeProcess;
@@ -347,6 +350,58 @@ void fragment() {
             EmissionBoxExtents = boxExtents,
         },
         DrawPass);
+
+    private static QuadMesh WaterWakeDrawPass => _waterWakeDrawPass ??= BuildWaterWakeDrawPass();
+
+    private static QuadMesh BuildWaterWakeDrawPass()
+    {
+        StandardMaterial3D mat = new()
+        {
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            VertexColorUseAsAlbedo = true,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
+            BillboardMode = BaseMaterial3D.BillboardModeEnum.Particles,
+            AlbedoTexture = CloudPuff,
+            RenderPriority = -55,
+            NoDepthTest = false,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled
+        };
+        return new QuadMesh
+        {
+            Size = new Vector2(1.0f, 1.0f),
+            Material = mat
+        };
+    }
+
+    // Frothy surface foam wake and bow spray kicked up by swimming amphibious hulls (zero hint_depth_texture).
+    internal static GpuParticles3D CreateWaterWake(Vector3 boxExtents) => CreateEmitter(
+        "AmphibiousWaterWake",
+        oneShot: false,
+        amount: 42,
+        lifetime: 1.9f,
+        explosiveness: 0f,
+        new ParticleProcessMaterial
+        {
+            Direction = new Vector3(0f, 0.0f, 1f),
+            Spread = 36f,
+            InitialVelocityMin = 0.35f,
+            InitialVelocityMax = 1.05f,
+            DampingMin = 0.75f,
+            DampingMax = 1.35f,
+            Gravity = new Vector3(0f, -0.02f, 0f),
+            AngleMin = -180f,
+            AngleMax = 180f,
+            AngularVelocityMin = -14f,
+            AngularVelocityMax = 14f,
+            ScaleMin = 0.85f,
+            ScaleMax = 1.85f,
+            ScaleCurve = _waterWakeSize ??= Grow(0.40f),
+            ColorRamp = _waterWakeColor ??= Fade(new Color(0.68f, 0.74f, 0.75f, 0.28f)),
+            EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Box,
+            EmissionBoxExtents = boxExtents,
+        },
+        WaterWakeDrawPass);
 
     // Cohesive lingering diesel/compartment flame rising from engine deck or turret hatches.
     internal static GpuParticles3D CreateWreckFire() => CreateEmitter(
