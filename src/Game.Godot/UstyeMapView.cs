@@ -34,6 +34,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
     private Mesh _deciduousTreeMesh = null!;
     private readonly List<MultiMeshInstance3D> _coniferMultiMeshes = [];
     private readonly List<MultiMeshInstance3D> _deciduousMultiMeshes = [];
+    private readonly List<MultiMeshInstance3D> _shorelineTreeMultiMeshes = [];
     private readonly List<MeshInstance3D> _terrainChunks = [];
     private readonly List<MeshInstance3D> _coarseTerrainShadowCasters = [];
     private readonly List<MeshInstance3D> _terrainShadowProxies = [];
@@ -42,6 +43,13 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
     private ShaderMaterial? _waterMaterial;
     private SubViewport? _reflectionViewport;
     private Camera3D? _reflectionCamera;
+    private Godot.Environment? _reflectionEnv;
+    private Godot.Environment? _lastSyncedSourceEnv;
+    private bool _reflectionEnvDirty = true;
+    private Vector3 _lastReflCamPos = new(float.NaN, float.NaN, float.NaN);
+    private Vector3 _lastReflCamFwd;
+    private int _reflectionIdleFrameCounter;
+    private float _lastPlanarStrength = -1f;
     private ShaderMaterial? _asphaltMaterial;
     private ShaderMaterial? _highway4LaneMaterial;
     private ShaderMaterial? _bridgeDeck4LaneMaterial;
@@ -209,11 +217,18 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
     public override void _ExitTree()
     {
         UnsubscribeFogEvents();
+        if (_reflectionCamera is not null && GodotObject.IsInstanceValid(_reflectionCamera))
+        {
+            _reflectionCamera.Environment = null;
+        }
+        _reflectionEnv = null;
+        _lastSyncedSourceEnv = null;
         base._ExitTree();
     }
 
     public void ApplyEnvironmentTints(MaterialTintsSettings tints, float wetness = 0f, string? skyHorizonHex = null)
     {
+        _reflectionEnvDirty = true;
         float w = Math.Clamp(wetness, 0f, 1f);
         if (_waterMaterial is not null)
         {
@@ -340,6 +355,9 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         UpdatePlanarWaterReflection();
     }
 
+    private const uint WaterVisualLayer = 1u << 1;
+    private const uint ReflectionExcludeLayer = 1u << 2;
+
     private void SetupPlanarWaterReflection()
     {
         if (_waterMaterial is null || DisplayServer.GetName() == "headless")
@@ -350,30 +368,95 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         _reflectionViewport = new SubViewport
         {
             Name = "WaterReflectionViewport",
-            Size = new Vector2I(640, 360),
-            RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
+            Size = new Vector2I(480, 270),
+            RenderTargetUpdateMode = SubViewport.UpdateMode.Disabled,
             TransparentBg = false,
             Msaa3D = Viewport.Msaa.Disabled,
             ScreenSpaceAA = Viewport.ScreenSpaceAAEnum.Disabled,
             PositionalShadowAtlasSize = 0,
+            MeshLodThreshold = 4.0f,
             UseOcclusionCulling = false,
             HandleInputLocally = false
+        };
+        _reflectionEnv = new Godot.Environment
+        {
+            SsaoEnabled = false,
+            GlowEnabled = false,
+            FogEnabled = false,
+            VolumetricFogEnabled = false,
+            SdfgiEnabled = false
         };
         _reflectionCamera = new Camera3D
         {
             Name = "WaterReflectionCamera",
-            Current = true
+            Current = true,
+            Environment = _reflectionEnv
         };
         _reflectionViewport.AddChild(_reflectionCamera);
         _waterRoot.AddChild(_reflectionViewport);
 
         _waterMaterial.SetShaderParameter("reflection_texture", _reflectionViewport.GetTexture());
         _waterMaterial.SetShaderParameter("has_planar_reflection", true);
+        _waterMaterial.SetShaderParameter("planar_reflection_strength", 0.0f);
+        _lastPlanarStrength = 0.0f;
+        _reflectionEnvDirty = true;
+    }
+
+    private void SyncReflectionEnvironment(Godot.Environment? sourceEnv)
+    {
+        if (_reflectionEnv is null || sourceEnv is null)
+        {
+            return;
+        }
+        if (!_reflectionEnvDirty && ReferenceEquals(sourceEnv, _lastSyncedSourceEnv))
+        {
+            return;
+        }
+
+        _lastSyncedSourceEnv = sourceEnv;
+        _reflectionEnvDirty = false;
+        _reflectionEnv.BackgroundMode = sourceEnv.BackgroundMode;
+        _reflectionEnv.BackgroundColor = sourceEnv.BackgroundColor;
+        _reflectionEnv.BackgroundEnergyMultiplier = sourceEnv.BackgroundEnergyMultiplier;
+        _reflectionEnv.Sky = sourceEnv.Sky;
+        _reflectionEnv.AmbientLightSource = sourceEnv.AmbientLightSource;
+        _reflectionEnv.AmbientLightColor = sourceEnv.AmbientLightColor;
+        _reflectionEnv.AmbientLightEnergy = sourceEnv.AmbientLightEnergy;
+        _reflectionEnv.AmbientLightSkyContribution = sourceEnv.AmbientLightSkyContribution;
+        _reflectionEnv.TonemapMode = sourceEnv.TonemapMode;
+        _reflectionEnv.TonemapExposure = sourceEnv.TonemapExposure;
+        _reflectionEnv.TonemapWhite = sourceEnv.TonemapWhite;
+        // Keep reflection pass strictly free of SSAO, Glow, Fog, and Volumetrics for high FPS on Apple M1
+        _reflectionEnv.SsaoEnabled = false;
+        _reflectionEnv.GlowEnabled = false;
+        _reflectionEnv.FogEnabled = false;
+        _reflectionEnv.VolumetricFogEnabled = false;
+        _reflectionEnv.SdfgiEnabled = false;
+    }
+
+    private bool IsWaterNearPoint(float wx, float wz, float maxDistance)
+    {
+        float maxDistSq = maxDistance * maxDistance;
+        NumericsVector2 pt = new(wx, wz);
+
+        NumericsVector2[] river = _plan.RiverSpline;
+        for (int i = 0; i < river.Length - 1; i++)
+        {
+            float d = DistancePointToSegment2D(pt, river[i], river[i + 1]);
+            if (d <= maxDistance) return true;
+        }
+
+        NumericsVector2[] bay = _plan.BayCoastSpline;
+        for (int i = 0; i < bay.Length; i++)
+        {
+            if (NumericsVector2.DistanceSquared(pt, bay[i]) <= maxDistSq) return true;
+        }
+        return false;
     }
 
     private void UpdatePlanarWaterReflection()
     {
-        if (_reflectionViewport is null || _reflectionCamera is null || !GodotObject.IsInstanceValid(_reflectionViewport))
+        if (_reflectionViewport is null || _reflectionCamera is null || _waterMaterial is null || !GodotObject.IsInstanceValid(_reflectionViewport))
         {
             return;
         }
@@ -385,17 +468,82 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             return;
         }
 
+        Transform3D camT = mainCam.GlobalTransform;
+        Vector3 pos = camT.Origin;
+        Vector3 fwd = -camT.Basis.Z;
+
+        // Effective altitude above water (accounts for both Perspective height and Orthogonal camera size)
+        float effectiveHeight = pos.Y - UstyeWaterLevel;
+        if (mainCam.Projection == Camera3D.ProjectionType.Orthogonal)
+        {
+            effectiveHeight = MathF.Max(effectiveHeight, mainCam.Size * 0.72f);
+        }
+
+        // Project camera view ray onto the water plane to test if any river/bay water is actually near the viewport
+        float lookX = pos.X;
+        float lookZ = pos.Z;
+        if (fwd.Y < -0.05f)
+        {
+            float hitT = Math.Clamp((UstyeWaterLevel - pos.Y) / fwd.Y, 0f, 1200f);
+            lookX = pos.X + fwd.X * hitT;
+            lookZ = pos.Z + fwd.Z * hitT;
+        }
+
+        float viewExtent = mainCam.Projection == Camera3D.ProjectionType.Orthogonal
+            ? mainCam.Size * 0.85f
+            : MathF.Max(140f, effectiveHeight * 1.45f);
+        bool nearWater = effectiveHeight < 440f && IsWaterNearPoint(lookX, lookZ, viewExtent + 190f);
+
+        if (!nearWater)
+        {
+            if (_lastPlanarStrength > 0.001f)
+            {
+                _waterMaterial.SetShaderParameter("planar_reflection_strength", 0.0f);
+                _lastPlanarStrength = 0.0f;
+            }
+            if (_reflectionViewport.RenderTargetUpdateMode != SubViewport.UpdateMode.Disabled)
+            {
+                _reflectionViewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Disabled;
+            }
+            return;
+        }
+
+        // Smooth fade-out between 290m and 440m height so strategic zoom-out has zero reflection pop
+        float targetStrength = Mathf.Clamp((440f - effectiveHeight) / 150f, 0f, 1f);
+        if (MathF.Abs(targetStrength - _lastPlanarStrength) > 0.005f)
+        {
+            _waterMaterial.SetShaderParameter("planar_reflection_strength", targetStrength);
+            _lastPlanarStrength = targetStrength;
+        }
+
         if (_reflectionViewport.World3D != mainVp.World3D)
         {
             _reflectionViewport.World3D = mainVp.World3D;
         }
 
+        SyncReflectionEnvironment(mainVp.World3D?.Environment);
+
+        // Adaptive update cadence: instant 1:1 update while camera moves, every 3rd frame when stationary (66% GPU savings)
+        bool cameraMoved = float.IsNaN(_lastReflCamPos.X) ||
+            pos.DistanceSquaredTo(_lastReflCamPos) > 0.04f ||
+            fwd.Dot(_lastReflCamFwd) < 0.99995f;
+        _reflectionIdleFrameCounter++;
+        if (!cameraMoved && (_reflectionIdleFrameCounter % 3) != 0)
+        {
+            _reflectionViewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Disabled;
+            return;
+        }
+
+        _lastReflCamPos = pos;
+        _lastReflCamFwd = fwd;
+
         Vector2 vpSize = mainVp.GetVisibleRect().Size;
         if (vpSize.X > 64f && vpSize.Y > 64f)
         {
-            float scale = MathF.Min(0.5f, 768f / vpSize.X);
-            int targetW = Math.Clamp((int)MathF.Round(vpSize.X * scale), 160, 768);
-            int targetH = Math.Clamp((int)MathF.Round(vpSize.Y * scale), 90, 512);
+            // Cap to 480px wide (~0.35x); FFT normal distortion masks half/third-res seamlessly while cutting fill-rate >2.5x
+            float scale = MathF.Min(0.35f, 480f / vpSize.X);
+            int targetW = Math.Clamp((int)MathF.Round(vpSize.X * scale), 160, 480);
+            int targetH = Math.Clamp((int)MathF.Round(vpSize.Y * scale), 90, 320);
             if (_reflectionViewport.Size.X != targetW || _reflectionViewport.Size.Y != targetH)
             {
                 _reflectionViewport.Size = new Vector2I(targetW, targetH);
@@ -403,11 +551,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         }
 
         // Mirror camera across the flat Ustye water plane (Y = 2.0m) with a right-handed basis (zero inverted winding)
-        Transform3D camT = mainCam.GlobalTransform;
-        Vector3 pos = camT.Origin;
         Vector3 reflPos = new(pos.X, 2f * UstyeWaterLevel - pos.Y, pos.Z);
-
-        Vector3 fwd = -camT.Basis.Z;
         Vector3 reflFwd = new Vector3(fwd.X, -fwd.Y, fwd.Z).Normalized();
         Vector3 right = camT.Basis.X;
         Vector3 reflRight = new Vector3(right.X, -right.Y, right.Z).Normalized();
@@ -420,9 +564,10 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         _reflectionCamera.Fov = mainCam.Fov;
         _reflectionCamera.Size = mainCam.Size;
         _reflectionCamera.Near = mainCam.Near;
-        _reflectionCamera.Far = MathF.Min(mainCam.Far, 2400f);
-        // Hide water layer (bit 1) from reflection pass so the water never reflects itself
-        _reflectionCamera.CullMask = mainCam.CullMask & ~(1u << 1);
+        _reflectionCamera.Far = MathF.Min(mainCam.Far, 1050f);
+        // Hide water (bit 1) and small ground/shoreline detail clutter (bit 2) from reflection pass
+        _reflectionCamera.CullMask = mainCam.CullMask & ~(WaterVisualLayer | ReflectionExcludeLayer);
+        _reflectionViewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Once;
     }
 
     internal bool IsRiparianChunk(int cx, int cz)
@@ -658,13 +803,29 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                         int c = (lz + 1) * vCols + lx;
                         int d = c + 1;
 
-                        indices[iOffset++] = a;
-                        indices[iOffset++] = b;
-                        indices[iOffset++] = c;
+                        // Contour-aligned diagonal split prevents 6.25m sawtooth stair-stepping on NW-SE riverbanks (0 extra tris)
+                        float diffAD = MathF.Abs(heights[lx, lz] - heights[lx + 1, lz + 1]);
+                        float diffBC = MathF.Abs(heights[lx + 1, lz] - heights[lx, lz + 1]);
+                        if (diffAD < diffBC)
+                        {
+                            indices[iOffset++] = a;
+                            indices[iOffset++] = b;
+                            indices[iOffset++] = d;
 
-                        indices[iOffset++] = b;
-                        indices[iOffset++] = d;
-                        indices[iOffset++] = c;
+                            indices[iOffset++] = a;
+                            indices[iOffset++] = d;
+                            indices[iOffset++] = c;
+                        }
+                        else
+                        {
+                            indices[iOffset++] = a;
+                            indices[iOffset++] = b;
+                            indices[iOffset++] = c;
+
+                            indices[iOffset++] = b;
+                            indices[iOffset++] = d;
+                            indices[iOffset++] = c;
+                        }
                     }
                 }
 
@@ -795,34 +956,60 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         if (GD.Load<Texture2D>("res://Assets/Terrain/macro_noise.png") is Texture2D waterMacro)
             _waterMaterial.SetShaderParameter("macro_tex", waterMacro);
 
-        NumericsVector2[] spline = _plan.RiverSpline;
-        float halfWidth = _plan.RiverWidth * 0.56f;
+        // Subdivide river spline smoothly (~24m steps) with 2 gentle smoothing passes so bends curve with zero kinks or UV shear
+        List<NumericsVector2> denseSpline = [];
+        NumericsVector2[] rawSpline = _plan.RiverSpline;
+        for (int i = 0; i < rawSpline.Length; i++)
+        {
+            if (i == 0)
+            {
+                denseSpline.Add(rawSpline[0]);
+                continue;
+            }
+            NumericsVector2 p0 = rawSpline[i - 1];
+            NumericsVector2 p1 = rawSpline[i];
+            float segDist = NumericsVector2.Distance(p0, p1);
+            int subSteps = Math.Max(1, (int)MathF.Ceiling(segDist / 24f));
+            for (int s = 1; s <= subSteps; s++)
+            {
+                denseSpline.Add(NumericsVector2.Lerp(p0, p1, (float)s / subSteps));
+            }
+        }
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (int i = 1; i < denseSpline.Count - 1; i++)
+            {
+                denseSpline[i] = (denseSpline[i - 1] + denseSpline[i] * 2f + denseSpline[i + 1]) * 0.25f;
+            }
+        }
 
-        Vector3[] riverVerts = new Vector3[spline.Length * 2];
+        float halfWidth = _plan.RiverWidth * 0.56f;
+        int splineCount = denseSpline.Count;
+        Vector3[] riverVerts = new Vector3[splineCount * 2];
         Vector3[] riverNorms = new Vector3[riverVerts.Length];
         Vector2[] riverUvs = new Vector2[riverVerts.Length];
         Color[] riverColors = new Color[riverVerts.Length];
-        int[] riverIndices = new int[(spline.Length - 1) * 6];
+        int[] riverIndices = new int[(splineCount - 1) * 6];
 
         float cumulativeLength = 0f;
 
-        for (int i = 0; i < spline.Length; i++)
+        for (int i = 0; i < splineCount; i++)
         {
-            NumericsVector2 curr = spline[i];
-            if (i > 0) cumulativeLength += NumericsVector2.Distance(curr, spline[i - 1]);
+            NumericsVector2 curr = denseSpline[i];
+            if (i > 0) cumulativeLength += NumericsVector2.Distance(curr, denseSpline[i - 1]);
 
             NumericsVector2 tangent;
-            if (i > 0 && i < spline.Length - 1)
+            if (i > 0 && i < splineCount - 1)
             {
-                tangent = NumericsVector2.Normalize(spline[i + 1] - spline[i - 1]);
+                tangent = NumericsVector2.Normalize(denseSpline[i + 1] - denseSpline[i - 1]);
             }
-            else if (i < spline.Length - 1)
+            else if (i < splineCount - 1)
             {
-                tangent = NumericsVector2.Normalize(spline[i + 1] - curr);
+                tangent = NumericsVector2.Normalize(denseSpline[i + 1] - curr);
             }
             else
             {
-                tangent = NumericsVector2.Normalize(curr - spline[i - 1]);
+                tangent = NumericsVector2.Normalize(curr - denseSpline[i - 1]);
             }
             NumericsVector2 normal = new(-tangent.Y, tangent.X);
 
@@ -834,9 +1021,9 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             riverNorms[i * 2] = Vector3.Up;
             riverNorms[i * 2 + 1] = Vector3.Up;
 
-            float v = cumulativeLength * 0.015f;
-            riverUvs[i * 2] = new Vector2(0f, v);
-            riverUvs[i * 2 + 1] = new Vector2(1f, v);
+            // Exact metric spline-aligned coordinates (meters across river, meters downstream along spline -> zero bend shear!)
+            riverUvs[i * 2] = new Vector2(-halfWidth, cumulativeLength);
+            riverUvs[i * 2 + 1] = new Vector2(halfWidth, cumulativeLength);
 
             // Pack river current tangent direction into vertex color (rg = flow dir, b = 1 for river)
             Color flowCol = new(tangent.X * 0.5f + 0.5f, tangent.Y * 0.5f + 0.5f, 1.0f, 1.0f);
@@ -845,7 +1032,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         }
 
         int rOffset = 0;
-        for (int i = 0; i < spline.Length - 1; i++)
+        for (int i = 0; i < splineCount - 1; i++)
         {
             int a = i * 2;
             int b = i * 2 + 1;
@@ -893,7 +1080,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         Vector2 bayCenter = new(4500f, 4500f);
         bayVerts.Add(new Vector3(bayCenter.X, 2.0f, bayCenter.Y));
         bayNorms.Add(Vector3.Up);
-        bayUvs.Add(new Vector2(0.5f, 0.5f));
+        bayUvs.Add(bayCenter);
         bayColors.Add(bayFlowCol);
 
         for (int i = 0; i < bayCoast.Length; i++)
@@ -901,13 +1088,13 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             NumericsVector2 p = bayCoast[i];
             bayVerts.Add(new Vector3(p.X, 2.0f, p.Y));
             bayNorms.Add(Vector3.Up);
-            bayUvs.Add(new Vector2(p.X * 0.001f, p.Y * 0.001f));
+            bayUvs.Add(new Vector2(p.X, p.Y));
             bayColors.Add(bayFlowCol);
         }
 
         bayVerts.Add(new Vector3(5000f, 2.0f, 5000f));
         bayNorms.Add(Vector3.Up);
-        bayUvs.Add(new Vector2(5.0f, 5.0f));
+        bayUvs.Add(new Vector2(5000f, 5000f));
         bayColors.Add(bayFlowCol);
 
         int totalBay = bayVerts.Count;
@@ -1221,6 +1408,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             Name = name,
             Mesh = mesh,
             MaterialOverride = material,
+            Layers = ReflectionExcludeLayer,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         };
         _roadsRoot.AddChild(inst);
@@ -1852,14 +2040,14 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             }
 
             AddCombinedBridgeMesh(bridgeRoot, "ConcreteDetails", concreteSt, concreteMat, castShadows: true);
-            AddCombinedBridgeMesh(bridgeRoot, "WetPierCollars", wetConcreteSt, wetConcreteMat, castShadows: false);
+            AddCombinedBridgeMesh(bridgeRoot, "WetPierCollars", wetConcreteSt, wetConcreteMat, castShadows: false, maxRange: 750f);
             AddCombinedBridgeMesh(bridgeRoot, "SteelSuperstructure", steelSt, bridgeSteelMat, castShadows: true);
             AddCombinedBridgeMesh(bridgeRoot, "SteelArchRibs", archSteelSt, archSteelMat, castShadows: true);
-            AddCombinedBridgeMesh(bridgeRoot, "SteelGirders", darkSteelSt, darkSteelMat, castShadows: true);
-            AddCombinedBridgeMesh(bridgeRoot, "ExpansionJoints", jointSteelSt, jointSteelMat, castShadows: false);
-            AddCombinedBridgeMesh(bridgeRoot, "BankRiprap", riprapSt, riprapMat, castShadows: false);
-            AddCombinedBridgeMesh(bridgeRoot, "HazardMarkersWhite", hazardWhiteSt, hazardWhiteMat, castShadows: false);
-            AddCombinedBridgeMesh(bridgeRoot, "HazardMarkersBlack", hazardBlackSt, hazardBlackMat, castShadows: false);
+            AddCombinedBridgeMesh(bridgeRoot, "SteelGirders", darkSteelSt, darkSteelMat, castShadows: true, maxRange: 950f);
+            AddCombinedBridgeMesh(bridgeRoot, "ExpansionJoints", jointSteelSt, jointSteelMat, castShadows: false, maxRange: 650f);
+            AddCombinedBridgeMesh(bridgeRoot, "BankRiprap", riprapSt, riprapMat, castShadows: false, maxRange: 800f);
+            AddCombinedBridgeMesh(bridgeRoot, "HazardMarkersWhite", hazardWhiteSt, hazardWhiteMat, castShadows: false, maxRange: 600f);
+            AddCombinedBridgeMesh(bridgeRoot, "HazardMarkersBlack", hazardBlackSt, hazardBlackMat, castShadows: false, maxRange: 600f);
         }
     }
 
@@ -1934,7 +2122,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         return mesh;
     }
 
-    private static void AddCombinedBridgeMesh(Node3D parent, string name, SurfaceTool st, Material material, bool castShadows)
+    private static void AddCombinedBridgeMesh(Node3D parent, string name, SurfaceTool st, Material material, bool castShadows, float maxRange = 0f)
     {
         // Vertices carry explicit flat per-face normals so steel beams, arches, and concrete edges stay crisp (no smooth pillowing)
         ArrayMesh? mesh = st.Commit();
@@ -1946,7 +2134,9 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             MaterialOverride = material,
             CastShadow = castShadows
                 ? GeometryInstance3D.ShadowCastingSetting.On
-                : GeometryInstance3D.ShadowCastingSetting.Off
+                : GeometryInstance3D.ShadowCastingSetting.Off,
+            VisibilityRangeEnd = maxRange,
+            VisibilityRangeEndMargin = maxRange > 0f ? 60f : 0f
         };
         parent.AddChild(inst);
     }
@@ -2972,6 +3162,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                         Name = $"Understory_{cx}_{cz}",
                         Multimesh = mm,
                         MaterialOverride = _deciduousMat,
+                        Layers = ReflectionExcludeLayer,
                         CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
                         VisibilityRangeEnd = 420f,
                         VisibilityRangeEndMargin = 40f
@@ -3188,6 +3379,12 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             }
         }
 
+        // Spatial 5-band Z-chunking (1000m per band) so frustum & shadow culling skip offscreen riverbank instances
+        const int zBands = 5;
+        float bandSize = _plan.ExtentZ / zBands;
+
+        static int GetBand(float z, float size, int count) => Math.Clamp((int)(z / size), 0, count - 1);
+
         if (reedTransforms.Count > 0)
         {
             ArrayMesh reedMesh = BuildReedTuftMesh();
@@ -3199,78 +3396,114 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                 Roughness = 0.88f,
                 SpecularMode = BaseMaterial3D.SpecularModeEnum.Disabled
             };
-            MultiMesh mmReeds = new()
-            {
-                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-                UseColors = true,
-                Mesh = reedMesh,
-                InstanceCount = reedTransforms.Count
-            };
+            List<int>[] reedBands = new List<int>[zBands];
+            for (int b = 0; b < zBands; b++) reedBands[b] = [];
             for (int i = 0; i < reedTransforms.Count; i++)
             {
-                mmReeds.SetInstanceTransform(i, reedTransforms[i]);
-                mmReeds.SetInstanceColor(i, reedColors[i]);
+                reedBands[GetBand(reedTransforms[i].Origin.Z, bandSize, zBands)].Add(i);
             }
-            _contextRoot.AddChild(new MultiMeshInstance3D
+            for (int b = 0; b < zBands; b++)
             {
-                Name = "ShorelineReeds",
-                Multimesh = mmReeds,
-                MaterialOverride = reedMat,
-                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-                VisibilityRangeEnd = 520f,
-                VisibilityRangeEndMargin = 60f
-            });
+                List<int> idxs = reedBands[b];
+                if (idxs.Count == 0) continue;
+                MultiMesh mmReeds = new()
+                {
+                    TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                    UseColors = true,
+                    Mesh = reedMesh,
+                    InstanceCount = idxs.Count
+                };
+                for (int j = 0; j < idxs.Count; j++)
+                {
+                    mmReeds.SetInstanceTransform(j, reedTransforms[idxs[j]]);
+                    mmReeds.SetInstanceColor(j, reedColors[idxs[j]]);
+                }
+                _contextRoot.AddChild(new MultiMeshInstance3D
+                {
+                    Name = $"ShorelineReeds_{b}",
+                    Multimesh = mmReeds,
+                    MaterialOverride = reedMat,
+                    Layers = ReflectionExcludeLayer,
+                    CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                    VisibilityRangeEnd = 460f,
+                    VisibilityRangeEndMargin = 55f
+                });
+            }
         }
 
         if (bushTransforms.Count > 0 && _deciduousMat is not null)
         {
             Mesh bushMesh = TreeMeshBuilder.BuildUnderstoryBushMesh();
-            MultiMesh mmBushes = new()
-            {
-                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-                Mesh = bushMesh,
-                InstanceCount = bushTransforms.Count
-            };
+            List<int>[] bushBands = new List<int>[zBands];
+            for (int b = 0; b < zBands; b++) bushBands[b] = [];
             for (int i = 0; i < bushTransforms.Count; i++)
             {
-                mmBushes.SetInstanceTransform(i, bushTransforms[i]);
+                bushBands[GetBand(bushTransforms[i].Origin.Z, bandSize, zBands)].Add(i);
             }
-            _contextRoot.AddChild(new MultiMeshInstance3D
+            for (int b = 0; b < zBands; b++)
             {
-                Name = "ShorelineBushes",
-                Multimesh = mmBushes,
-                MaterialOverride = _deciduousMat,
-                CastShadow = _vegetationShadowsEnabled
-                    ? GeometryInstance3D.ShadowCastingSetting.On
-                    : GeometryInstance3D.ShadowCastingSetting.Off,
-                VisibilityRangeEnd = 620f,
-                VisibilityRangeEndMargin = 70f
-            });
+                List<int> idxs = bushBands[b];
+                if (idxs.Count == 0) continue;
+                MultiMesh mmBushes = new()
+                {
+                    TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                    Mesh = bushMesh,
+                    InstanceCount = idxs.Count
+                };
+                for (int j = 0; j < idxs.Count; j++)
+                {
+                    mmBushes.SetInstanceTransform(j, bushTransforms[idxs[j]]);
+                }
+                _contextRoot.AddChild(new MultiMeshInstance3D
+                {
+                    Name = $"ShorelineBushes_{b}",
+                    Multimesh = mmBushes,
+                    MaterialOverride = _deciduousMat,
+                    Layers = ReflectionExcludeLayer,
+                    CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                    VisibilityRangeEnd = 520f,
+                    VisibilityRangeEndMargin = 60f
+                });
+            }
         }
 
+        _shorelineTreeMultiMeshes.Clear();
         if (riversideTreeTransforms.Count > 0 && _deciduousMat is not null && _deciduousTreeMesh is not null)
         {
-            MultiMesh mmTrees = new()
-            {
-                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-                Mesh = _deciduousTreeMesh,
-                InstanceCount = riversideTreeTransforms.Count
-            };
+            List<int>[] treeBands = new List<int>[zBands];
+            for (int b = 0; b < zBands; b++) treeBands[b] = [];
             for (int i = 0; i < riversideTreeTransforms.Count; i++)
             {
-                mmTrees.SetInstanceTransform(i, riversideTreeTransforms[i]);
+                treeBands[GetBand(riversideTreeTransforms[i].Origin.Z, bandSize, zBands)].Add(i);
             }
-            _contextRoot.AddChild(new MultiMeshInstance3D
+            for (int b = 0; b < zBands; b++)
             {
-                Name = "ShorelineTrees",
-                Multimesh = mmTrees,
-                MaterialOverride = _deciduousMat,
-                CastShadow = _vegetationShadowsEnabled
-                    ? GeometryInstance3D.ShadowCastingSetting.On
-                    : GeometryInstance3D.ShadowCastingSetting.Off,
-                VisibilityRangeEnd = 960f,
-                VisibilityRangeEndMargin = 90f
-            });
+                List<int> idxs = treeBands[b];
+                if (idxs.Count == 0) continue;
+                MultiMesh mmTrees = new()
+                {
+                    TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                    Mesh = _deciduousTreeMesh,
+                    InstanceCount = idxs.Count
+                };
+                for (int j = 0; j < idxs.Count; j++)
+                {
+                    mmTrees.SetInstanceTransform(j, riversideTreeTransforms[idxs[j]]);
+                }
+                MultiMeshInstance3D treeInst = new()
+                {
+                    Name = $"ShorelineTrees_{b}",
+                    Multimesh = mmTrees,
+                    MaterialOverride = _deciduousMat,
+                    CastShadow = _vegetationShadowsEnabled
+                        ? GeometryInstance3D.ShadowCastingSetting.On
+                        : GeometryInstance3D.ShadowCastingSetting.Off,
+                    VisibilityRangeEnd = 900f,
+                    VisibilityRangeEndMargin = 85f
+                };
+                _contextRoot.AddChild(treeInst);
+                _shorelineTreeMultiMeshes.Add(treeInst);
+            }
         }
 
         if (stoneTransforms.Count > 0)
@@ -3288,27 +3521,39 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                 DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
                 Roughness = 0.78f
             };
-            MultiMesh mmStones = new()
-            {
-                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-                UseColors = true,
-                Mesh = stoneMesh,
-                InstanceCount = stoneTransforms.Count
-            };
+            List<int>[] stoneBands = new List<int>[zBands];
+            for (int b = 0; b < zBands; b++) stoneBands[b] = [];
             for (int i = 0; i < stoneTransforms.Count; i++)
             {
-                mmStones.SetInstanceTransform(i, stoneTransforms[i]);
-                mmStones.SetInstanceColor(i, stoneColors[i]);
+                stoneBands[GetBand(stoneTransforms[i].Origin.Z, bandSize, zBands)].Add(i);
             }
-            _contextRoot.AddChild(new MultiMeshInstance3D
+            for (int b = 0; b < zBands; b++)
             {
-                Name = "ShorelineStones",
-                Multimesh = mmStones,
-                MaterialOverride = stoneMat,
-                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-                VisibilityRangeEnd = 460f,
-                VisibilityRangeEndMargin = 55f
-            });
+                List<int> idxs = stoneBands[b];
+                if (idxs.Count == 0) continue;
+                MultiMesh mmStones = new()
+                {
+                    TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                    UseColors = true,
+                    Mesh = stoneMesh,
+                    InstanceCount = idxs.Count
+                };
+                for (int j = 0; j < idxs.Count; j++)
+                {
+                    mmStones.SetInstanceTransform(j, stoneTransforms[idxs[j]]);
+                    mmStones.SetInstanceColor(j, stoneColors[idxs[j]]);
+                }
+                _contextRoot.AddChild(new MultiMeshInstance3D
+                {
+                    Name = $"ShorelineStones_{b}",
+                    Multimesh = mmStones,
+                    MaterialOverride = stoneMat,
+                    Layers = ReflectionExcludeLayer,
+                    CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                    VisibilityRangeEnd = 400f,
+                    VisibilityRangeEndMargin = 50f
+                });
+            }
         }
     }
 
@@ -3413,6 +3658,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             : GeometryInstance3D.ShadowCastingSetting.Off;
         SetListShadowCasting(_coniferMultiMeshes, setting);
         SetListShadowCasting(_deciduousMultiMeshes, setting);
+        SetListShadowCasting(_shorelineTreeMultiMeshes, setting);
     }
 
     public void SetTerrainShadowsEnabled(bool enabled)
