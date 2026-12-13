@@ -108,12 +108,12 @@ public static class UstyeGroundScenario
             float hA = map.GetHeight(cr.EndA.X, cr.EndA.Y) + 0.12f;
             float hB = map.GetHeight(cr.EndB.X, cr.EndB.Y) + 0.12f;
             float thickness = cr.Id == "CROSS-C" ? 1.6f : 1.2f;
-            int bridgeId = cr.Id switch
+            (int bridgeId, int maxHp, int armor) = cr.Id switch
             {
-                "CROSS-N" => 1,
-                "CROSS-C" => 2,
-                "CROSS-S" => 3,
-                _ => bridges.Count + 1
+                "CROSS-N" => (1, 500, 15),
+                "CROSS-C" => (2, 900, 25),
+                "CROSS-S" => (3, 400, 10),
+                _ => (bridges.Count + 1, 600, 20)
             };
 
             bridges.Add(new BridgeStructure(
@@ -123,7 +123,10 @@ public static class UstyeGroundScenario
                 cr.DeckWidth,
                 hA,
                 hB,
-                thickness));
+                thickness,
+                maxHp,
+                armor,
+                isDestructible: true));
         }
 
         // 2. Opaque structures:

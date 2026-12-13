@@ -521,8 +521,8 @@ public sealed class HelicopterFlightTests
     [Fact]
     public void WireProtocol_V27_RoundTripsFlightStateAndRejectsV26Handshake()
     {
-        Assert.Equal(33, MatchSetup.CurrentProtocolVersion);
-        Assert.Equal(33, WireProtocol.Version);
+        Assert.Equal(34, MatchSetup.CurrentProtocolVersion);
+        Assert.Equal(34, WireProtocol.Version);
 
         // 1. HelicopterCommand round-trip
         byte[] cmdBuf = new byte[WireProtocol.HelicopterSize];

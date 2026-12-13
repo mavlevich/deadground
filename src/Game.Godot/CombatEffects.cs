@@ -88,6 +88,13 @@ internal partial class CombatEffects : Node3D
     private readonly GpuParticles3D[] _heatImpactSparks = new GpuParticles3D[MaxHeatImpacts];
     private readonly GpuParticles3D[] _airburstSmokePuffs = new GpuParticles3D[MaxAirbursts];
     private readonly GpuParticles3D[] _airburstShrapnelSparks = new GpuParticles3D[MaxAirbursts];
+    private const int MaxWaterSplashes = 24;
+    private const int MaxConcreteDust = 12;
+    private readonly GpuParticles3D[] _waterSplashPlumes = new GpuParticles3D[MaxWaterSplashes];
+    private readonly GpuParticles3D[] _waterSplashSprays = new GpuParticles3D[MaxWaterSplashes];
+    private readonly GpuParticles3D[] _concreteDust = new GpuParticles3D[MaxConcreteDust];
+    private int _nextWaterSplash;
+    private int _nextConcreteDust;
     private readonly TimedLight[] _flashLights = new TimedLight[MaxFlashLights];
     private readonly TimedLight[] _shadowFlashLights = new TimedLight[MaxShadowFlashLights];
     private ShaderMaterial? _smokePuffMaterial;
@@ -346,6 +353,7 @@ internal partial class CombatEffects : Node3D
     private AudioStreamWav? _tookFireAudio;
     private AudioStreamWav? _groundImpactAudio;
     private AudioStreamWav? _explosionAudio;
+    private AudioStreamWav? _waterSplashAudio;
 
     internal AudioStreamWav? TookFireAudio => _tookFireAudio;
     internal AudioStreamWav? GroundImpactAudio => _groundImpactAudio;
@@ -439,6 +447,18 @@ internal partial class CombatEffects : Node3D
         {
             _impactSparkBursts[i] = ParticleEffects.CreateImpactSparksParticles();
             AddChild(_impactSparkBursts[i]);
+        }
+        for (int i = 0; i < MaxWaterSplashes; i++)
+        {
+            _waterSplashPlumes[i] = ParticleEffects.CreateWaterSplashPlume();
+            AddChild(_waterSplashPlumes[i]);
+            _waterSplashSprays[i] = ParticleEffects.CreateWaterSplashSpray();
+            AddChild(_waterSplashSprays[i]);
+        }
+        for (int i = 0; i < MaxConcreteDust; i++)
+        {
+            _concreteDust[i] = ParticleEffects.CreateConcreteCollapseDust();
+            AddChild(_concreteDust[i]);
         }
         for (int i = 0; i < MaxHeatImpacts; i++)
         {
@@ -1431,6 +1451,7 @@ void fragment() {
         _tookFireAudio = SynthesizeTookFireSound();
         _groundImpactAudio = CannonSound.CreateGroundImpactStream(1337);
         _explosionAudio = SynthesizeExplosionSound();
+        _waterSplashAudio = SynthesizeWaterSplashSound();
 
         for (int i = 0; i < MaxAudioPlayers; i++)
         {
@@ -1539,6 +1560,110 @@ void fragment() {
             float sat = MathF.Tanh(raw * 1.7f) * 0.94f;
 
             short pcm = (short)(sat * 31000);
+            data[i * 2] = (byte)(pcm & 0xFF);
+            data[i * 2 + 1] = (byte)((pcm >> 8) & 0xFF);
+        }
+
+        return new AudioStreamWav
+        {
+            Format = AudioStreamWav.FormatEnum.Format16Bits,
+            MixRate = sampleRate,
+            Stereo = false,
+            Data = data
+        };
+    }
+
+    // Procedural heavy water splash using proper phase-integrated cavity resonance, rising micro-bubbles,
+    // and warm band-limited water wash (no harsh static hiss or phase-chirp artifacts).
+    private static AudioStreamWav SynthesizeWaterSplashSound()
+    {
+        const int sampleRate = 44100;
+        const float duration = 1.90f;
+        int count = (int)(sampleRate * duration);
+        byte[] data = new byte[count * 2];
+        Random rand = new(4242);
+
+        // Pre-generate 28 overlapping underwater/surface micro-bubbles with rising pitch (classic wet-water acoustic cue)
+        const int bubbleCount = 28;
+        float[] bStart = new float[bubbleCount];
+        float[] bDur = new float[bubbleCount];
+        float[] bFreq0 = new float[bubbleCount];
+        float[] bFreq1 = new float[bubbleCount];
+        float[] bAmp = new float[bubbleCount];
+        float[] bPhase = new float[bubbleCount];
+        for (int b = 0; b < bubbleCount; b++)
+        {
+            bStart[b] = 0.02f + (float)rand.NextDouble() * 0.95f;
+            bDur[b] = 0.022f + (float)rand.NextDouble() * 0.055f;
+            bFreq0[b] = 180f + (float)rand.NextDouble() * 480f;
+            bFreq1[b] = bFreq0[b] * (1.35f + (float)rand.NextDouble() * 0.55f);
+            bAmp[b] = (0.045f + (float)rand.NextDouble() * 0.055f) * MathF.Exp(-bStart[b] * 1.4f);
+        }
+
+        float invSr = 1f / sampleRate;
+        float cavityPhase = 0f;
+        float subPhase = 0f;
+        float lp1 = 0f;
+        float lp2 = 0f;
+        float hpLp = 0f;
+        float sprayLp = 0f;
+
+        for (int i = 0; i < count; i++)
+        {
+            float t = i * invSr;
+            float white = (float)rand.NextDouble() * 2f - 1f;
+
+            // 1. Deep soft-attack submerged cavity displacement (phase-integrated; no harsh transient)
+            float subAttack = MathF.Sin(MathF.Min(1.0f, t / 0.045f) * (MathF.PI * 0.5f));
+            float subEnv = subAttack * MathF.Exp(-t * 5.8f);
+            float subFreq = 46f + 22f * MathF.Exp(-t * 7.0f);
+            subPhase += 2f * MathF.PI * subFreq * invSr;
+            float subBody = MathF.Sin(subPhase) * subEnv * 0.52f;
+
+            // Rising cavity "ploop" resonance as the water column collapses inward
+            float cavAttack = MathF.Sin(MathF.Min(1.0f, MathF.Max(0f, t - 0.015f) / 0.05f) * (MathF.PI * 0.5f));
+            float cavEnv = cavAttack * MathF.Exp(-t * 6.5f);
+            float cavFreq = 78f + 95f * (1f - MathF.Exp(-t * 5.5f));
+            cavityPhase += 2f * MathF.PI * cavFreq * invSr;
+            float cavity = MathF.Sin(cavityPhase) * cavEnv * 0.28f;
+
+            // 2. Warm 2-pole band-passed turbulent water wash (220-1600 Hz; eliminates harsh radio-static hiss)
+            lp1 += (white - lp1) * 0.14f;
+            lp2 += (lp1 - lp2) * 0.11f;
+            hpLp += (lp2 - hpLp) * 0.018f;
+            float warmWash = lp2 - hpLp;
+
+            float washAttack = MathF.Sin(MathF.Min(1.0f, t / 0.075f) * (MathF.PI * 0.5f));
+            float swellMod = 0.80f + 0.12f * MathF.Sin(2f * MathF.PI * 3.1f * t) + 0.08f * MathF.Sin(2f * MathF.PI * 5.7f * t);
+            float washEnv = washAttack * MathF.Exp(-t * 1.95f) * swellMod;
+            float wash = warmWash * washEnv * 2.4f;
+
+            // 3. Soft falling-spray rainback curtain (peaking ~0.35s after plunge as geyser drops onto water)
+            sprayLp += (white - sprayLp) * 0.26f;
+            float sprayBand = sprayLp - lp1;
+            float sprayRise = MathF.Sin(MathF.Min(1.0f, MathF.Max(0f, t - 0.12f) / 0.28f) * (MathF.PI * 0.5f));
+            float sprayEnv = sprayRise * MathF.Exp(-MathF.Max(0f, t - 0.12f) * 1.65f);
+            float spray = sprayBand * sprayEnv * 0.85f;
+
+            // 4. Clustered rising-pitch water bubbles for authentic wet texture
+            float bubbles = 0f;
+            for (int b = 0; b < bubbleCount; b++)
+            {
+                float dtB = t - bStart[b];
+                if (dtB < 0f || dtB > bDur[b]) continue;
+                float uB = dtB / bDur[b];
+                float fB = bFreq0[b] + (bFreq1[b] - bFreq0[b]) * (uB * uB);
+                bPhase[b] += 2f * MathF.PI * fB * invSr;
+                float envB = MathF.Sin(uB * MathF.PI) * (1f - uB * 0.45f);
+                bubbles += MathF.Sin(bPhase[b]) * envB * bAmp[b];
+            }
+
+            // Smooth end fade over last 120ms to guarantee zero click
+            float endFade = t > duration - 0.12f ? Math.Clamp((duration - t) / 0.12f, 0f, 1f) : 1f;
+            float raw = (subBody + cavity + wash + spray + bubbles) * endFade;
+            float sat = MathF.Tanh(raw * 1.15f) * 0.86f;
+
+            short pcm = (short)(sat * 30000);
             data[i * 2] = (byte)(pcm & 0xFF);
             data[i * 2 + 1] = (byte)((pcm >> 8) & 0xFF);
         }
@@ -2153,44 +2278,68 @@ void fragment() {
                 bool isTubeArtillery = WeaponPresentation.IsTubeArtillery(ev.PresentationId);
                 float impactScale = isTubeArtillery ? 1.48f : 1.0f;
 
-                if (ageSeconds < ArtilleryFireballLifetime * (isTubeArtillery ? 1.35f : 1.0f))
+                bool hitWater = IsWaterImpact(target, out float waterY);
+                if (hitWater)
                 {
-                    SpawnArtilleryFireball(target, ageSeconds, scaleMultiplier: impactScale);
-                    SpawnArtilleryBurstParticles(target, ageSeconds, scale: impactScale);
-                    SpawnFlashLight(
-                        target + new Vector3(0f, isTubeArtillery ? 2.2f : 1.8f, 0f),
-                        energy: isTubeArtillery ? 18.0f : 13.0f,
-                        range: isTubeArtillery ? 32f : 26f,
-                        lifetime: isTubeArtillery ? 0.24f : 0.18f,
-                        castShadow: true);
-                    if (ageSeconds < 0.15f)
+                    if (ageSeconds < 2.2f)
                     {
-                        OnBlastImpulse?.Invoke(target, isTubeArtillery ? 1.45f : 1.0f);
+                        SpawnWaterImpact(target, waterY, scale: impactScale * 1.15f, ageSeconds);
+                        if (ageSeconds < 0.15f)
+                        {
+                            OnBlastImpulse?.Invoke(target, isTubeArtillery ? 0.65f : 0.45f);
+                        }
+                    }
+                    if (ageSeconds < 0.25f)
+                    {
+                        PlaySound(
+                            _waterSplashAudio,
+                            target,
+                            SoundPriority.Explosion,
+                            maxDistance: isTubeArtillery ? 1400f : 1150f,
+                            unitSize: isTubeArtillery ? 78f : 64f);
                     }
                 }
-
-                if (ageSeconds < ShockwaveLifetime * (isTubeArtillery ? 1.25f : 1.0f))
+                else
                 {
-                    SpawnShockwave(target, ageSeconds, scaleMultiplier: impactScale);
-                }
+                    if (ageSeconds < ArtilleryFireballLifetime * (isTubeArtillery ? 1.35f : 1.0f))
+                    {
+                        SpawnArtilleryFireball(target, ageSeconds, scaleMultiplier: impactScale);
+                        SpawnArtilleryBurstParticles(target, ageSeconds, scale: impactScale);
+                        SpawnFlashLight(
+                            target + new Vector3(0f, isTubeArtillery ? 2.2f : 1.8f, 0f),
+                            energy: isTubeArtillery ? 18.0f : 13.0f,
+                            range: isTubeArtillery ? 32f : 26f,
+                            lifetime: isTubeArtillery ? 0.24f : 0.18f,
+                            castShadow: true);
+                        if (ageSeconds < 0.15f)
+                        {
+                            OnBlastImpulse?.Invoke(target, isTubeArtillery ? 1.45f : 1.0f);
+                        }
+                    }
 
-                if (ageSeconds < ArtilleryPlumeLifetime)
-                {
-                    SpawnArtilleryPlume(target, ageSeconds, scaleMultiplier: impactScale);
-                }
+                    if (ageSeconds < ShockwaveLifetime * (isTubeArtillery ? 1.25f : 1.0f))
+                    {
+                        SpawnShockwave(target, ageSeconds, scaleMultiplier: impactScale);
+                    }
 
-                SpawnArtilleryCrater(target, ageSeconds, baseDiameter: isTubeArtillery ? 11.8f : 8.8f);
+                    if (ageSeconds < ArtilleryPlumeLifetime)
+                    {
+                        SpawnArtilleryPlume(target, ageSeconds, scaleMultiplier: impactScale);
+                    }
 
-                if (ageSeconds < 0.25f)
-                {
-                    PlaySound(
-                        isTubeArtillery
-                            ? _howitzerImpactVariants[_presentationRng.Next(HowitzerImpactVariantCount)]
-                            : _artilleryImpactVariants[_presentationRng.Next(ArtilleryImpactVariantCount)],
-                        target,
-                        SoundPriority.Explosion,
-                        maxDistance: isTubeArtillery ? 1600f : 1350f,
-                        unitSize: isTubeArtillery ? 88f : 72f);
+                    SpawnArtilleryCrater(target, ageSeconds, baseDiameter: isTubeArtillery ? 11.8f : 8.8f);
+
+                    if (ageSeconds < 0.25f)
+                    {
+                        PlaySound(
+                            isTubeArtillery
+                                ? _howitzerImpactVariants[_presentationRng.Next(HowitzerImpactVariantCount)]
+                                : _artilleryImpactVariants[_presentationRng.Next(ArtilleryImpactVariantCount)],
+                            target,
+                            SoundPriority.Explosion,
+                            maxDistance: isTubeArtillery ? 1600f : 1350f,
+                            unitSize: isTubeArtillery ? 88f : 72f);
+                    }
                 }
             }
             else if (ev.Kind == CombatEventKind.MissileLaunched)
@@ -2279,6 +2428,99 @@ void fragment() {
                     if (hit)
                     {
                         OnBlastImpulse?.Invoke(target, 0.55f);
+                    }
+                }
+            }
+            else if (ev.Kind == CombatEventKind.BridgeDamaged)
+            {
+                if (ageSeconds < 1.8f)
+                {
+                    SpawnExplosion(target + new Vector3(0f, 0.35f, 0f), ageSeconds, scaleMultiplier: 0.95f, lifetimeMultiplier: 0.95f);
+                    SpawnArtilleryBurstParticles(target, ageSeconds, scale: 0.65f);
+                    SpawnFlashLight(target + new Vector3(0f, 1.2f, 0f), energy: 10.0f, range: 22f, lifetime: 0.20f);
+                    if (ageSeconds < 0.20f)
+                    {
+                        PlaySound(_explosionAudio, target, SoundPriority.Explosion, maxDistance: 1200f, unitSize: 64f);
+                        OnBlastImpulse?.Invoke(target, 0.55f);
+                    }
+                }
+            }
+            else if (ev.Kind == CombatEventKind.BridgeDestroyed)
+            {
+                if (ageSeconds < 3.5f)
+                {
+                    Vector3 collapseCenter = target;
+                    BridgeStructure? collapsedBridge = null;
+                    if (_geometry is not null)
+                    {
+                        StructureId bid = ev.StructureId;
+                        for (int bi = 0; bi < _geometry.Bridges.Count; bi++)
+                        {
+                            if (_geometry.Bridges[bi].Id == bid)
+                            {
+                                collapsedBridge = _geometry.Bridges[bi];
+                                break;
+                            }
+                        }
+                    }
+
+                    if (collapsedBridge is not null)
+                    {
+                        System.Numerics.Vector2 mid = collapsedBridge.Center;
+                        collapseCenter = new Vector3(mid.X, collapsedBridge.MidHeight, mid.Y);
+                        Vector3 dir3 = new(collapsedBridge.Direction.X, 0f, collapsedBridge.Direction.Y);
+                        Vector3 side3 = new(-dir3.Z, 0f, dir3.X);
+                        float spanHalf = collapsedBridge.Length >= 200f ? 45f : collapsedBridge.Length * 0.34f;
+                        float midHalf = spanHalf * 0.50f;
+
+                        // Stage 1 (t = 0.00s): center demolition flash/sparks/debris (NO dark brown dirt blob!)
+                        // + uniform billowing pale-grey concrete dust across the entire 90m span.
+                        SpawnArtilleryFireball(collapseCenter, ageSeconds, scaleMultiplier: 1.75f);
+                        SpawnBridgeDemolitionBurst(collapseCenter, ageSeconds, scale: 1.50f);
+                        SpawnConcreteDust(collapseCenter, scale: 1.85f, ageSeconds);
+                        SpawnShockwave(collapseCenter, ageSeconds, scaleMultiplier: 1.80f);
+                        SpawnFlashLight(collapseCenter + new Vector3(0f, 3.2f, 0f), energy: 24.0f, range: 52f, lifetime: 0.40f, castShadow: true);
+
+                        // Both fractured concrete piers erupt with pale-grey pulverized cement dust & secondary blast sparks
+                        Vector3 pierWest = collapseCenter - dir3 * spanHalf;
+                        Vector3 pierEast = collapseCenter + dir3 * spanHalf;
+                        SpawnArtilleryFireball(pierWest, ageSeconds, scaleMultiplier: 1.05f);
+                        SpawnBridgeDemolitionBurst(pierWest, ageSeconds, scale: 0.95f);
+                        SpawnConcreteDust(pierWest, scale: 1.55f, ageSeconds);
+                        SpawnArtilleryFireball(pierEast, ageSeconds, scaleMultiplier: 1.05f);
+                        SpawnBridgeDemolitionBurst(pierEast, ageSeconds, scale: 0.95f);
+                        SpawnConcreteDust(pierEast, scale: 1.55f, ageSeconds);
+
+                        // Uniform rolling light-grey concrete dust curtain enveloping both cracking deck halves
+                        SpawnConcreteDust(collapseCenter - dir3 * midHalf - side3 * 2.5f, scale: 1.60f, ageSeconds);
+                        SpawnConcreteDust(collapseCenter + dir3 * midHalf + side3 * 2.5f, scale: 1.60f, ageSeconds);
+                        SpawnConcreteDust(collapseCenter - dir3 * (midHalf * 0.45f) + side3 * 3.0f, scale: 1.50f, ageSeconds);
+                        SpawnConcreteDust(collapseCenter + dir3 * (midHalf * 0.45f) - side3 * 3.0f, scale: 1.50f, ageSeconds);
+
+                        // Initial center water geyser beneath the crown break (full slab & arch splash waves follow in Stages 2 & 3)
+                        if (_geometry!.HasWaterSurface &&
+                            _geometry.IsPointInWater(mid, supportSurface: 0))
+                        {
+                            float waterY = _geometry.WaterSurfaceLevel;
+                            SpawnWaterImpact(collapseCenter, waterY, scale: 1.85f, ageSeconds);
+                        }
+                    }
+                    else
+                    {
+                        SpawnArtilleryFireball(collapseCenter, ageSeconds, scaleMultiplier: 1.5f);
+                        SpawnArtilleryBurstParticles(collapseCenter, ageSeconds, scale: 1.3f);
+                        SpawnShockwave(collapseCenter, ageSeconds, scaleMultiplier: 1.4f);
+                    }
+
+                    if (ageSeconds < 0.25f)
+                    {
+                        PlaySound(
+                            _howitzerImpactVariants[_presentationRng.Next(HowitzerImpactVariantCount)],
+                            collapseCenter,
+                            SoundPriority.Explosion,
+                            maxDistance: 1800f,
+                            unitSize: 96f);
+                        OnBlastImpulse?.Invoke(collapseCenter, 1.55f);
                     }
                 }
             }
@@ -2425,6 +2667,21 @@ void fragment() {
             return;
         }
 
+        if (IsWaterImpact(position, out float waterY))
+        {
+            SpawnWaterImpact(position, waterY, scale: 0.95f, elapsedOffset);
+            if (elapsedOffset < 0.24f)
+            {
+                PlaySound(
+                    _rpgImpactVariants[_presentationRng.Next(RpgImpactVariantCount)],
+                    position,
+                    SoundPriority.Explosion,
+                    maxDistance: 520f,
+                    unitSize: 32f);
+            }
+            return;
+        }
+
         // Authentic 85 mm PG-7V HEAT warhead detonation (730 g A-IX-1 RDX):
         // - Razor-sharp, blinding, compact flash (~2 m, ~0.18 s) rather than a huge fuel-tank fireball
         // - High-velocity directional spray of incandescent copper/steel spall sparks off the impact face
@@ -2514,6 +2771,17 @@ void fragment() {
             return;
         }
 
+        if (IsWaterImpact(position, out float waterY))
+        {
+            float splashScale = isRifle ? 0.32f : (isMachineGun ? 0.62f : 1.10f);
+            SpawnWaterImpact(position, waterY, scale: splashScale, elapsedOffset);
+            if (elapsedOffset < 0.1f)
+            {
+                PlaySound(_tookFireAudio, position, SoundPriority.TookFire);
+            }
+            return;
+        }
+
         Vector3 sprayDir = incomingDir.LengthSquared() > 1e-4f
             ? (-incomingDir.Normalized() + Vector3.Up * 0.35f).Normalized()
             : Vector3.Up;
@@ -2566,6 +2834,15 @@ void fragment() {
         bool isMachineGun = false,
         bool isRifle = false)
     {
+        if (IsWaterImpact(position, out float waterY))
+        {
+            if (elapsedOffset < 1.8f)
+            {
+                float splashScale = isRifle ? 0.30f : (isMachineGun ? 0.58f : 1.05f);
+                SpawnWaterImpact(position, waterY, scale: splashScale, elapsedOffset);
+            }
+            return;
+        }
         if (elapsedOffset >= SmokePuffLifetime)
         {
             return;
@@ -3108,8 +3385,110 @@ void fragment() {
         tm.Mesh.Visible = true;
     }
 
+    private bool IsWaterImpact(Vector3 worldPos, out float waterY)
+    {
+        if (_geometry is not null &&
+            _geometry.HasWaterSurface &&
+            worldPos.Y <= _geometry.WaterSurfaceLevel + 1.1f &&
+            _geometry.IsPointInWater(new System.Numerics.Vector2(worldPos.X, worldPos.Z), supportSurface: 0))
+        {
+            waterY = _geometry.WaterSurfaceLevel;
+            return true;
+        }
+        waterY = worldPos.Y;
+        return false;
+    }
+
+    private void SpawnConcreteDust(Vector3 position, float scale, float ageSeconds)
+    {
+        if (ageSeconds >= 5.5f)
+            return;
+
+        int idx = _nextConcreteDust;
+        _nextConcreteDust = (_nextConcreteDust + 1) % MaxConcreteDust;
+        float clampedScale = Math.Clamp(scale, 0.4f, 2.2f);
+
+        GpuParticles3D dust = _concreteDust[idx];
+        dust.Position = position + new Vector3(0f, 0.55f, 0f);
+        dust.Scale = Vector3.One * clampedScale;
+        dust.AmountRatio = Math.Clamp(0.55f + clampedScale * 0.30f, 0.45f, 1.0f);
+        dust.Preprocess = ageSeconds;
+        dust.Restart();
+    }
+
+    internal void SpawnBridgeCollapseWaterPlumes(Vector3 posA, Vector3 posB, Vector3 midPos, Vector3 axisX, int waveStage)
+    {
+        float waterY = _geometry is not null && _geometry.HasWaterSurface ? _geometry.WaterSurfaceLevel : posA.Y;
+        Vector3 dir = axisX.LengthSquared() > 0.001f ? axisX.Normalized() : Vector3.Right;
+
+        if (waveStage == 0)
+        {
+            // Wave 1: plunging deck slabs & crown slam into the river -> dense splash curtain + pale concrete dust + heavy water splash sound
+            SpawnWaterImpact(posA, waterY, scale: 1.95f, ageSeconds: 0f);
+            SpawnWaterImpact(posA + dir * 7.5f, waterY, scale: 1.70f, ageSeconds: 0f);
+            SpawnWaterImpact(midPos, waterY, scale: 2.00f, ageSeconds: 0f);
+            SpawnWaterImpact(posB, waterY, scale: 1.85f, ageSeconds: 0f);
+            SpawnWaterImpact(posB - dir * 7.5f, waterY, scale: 1.65f, ageSeconds: 0f);
+
+            // Pale concrete dust rolling off both snapped piers as the deck tears away
+            SpawnConcreteDust(posA - dir * 10.0f + new Vector3(0f, 1.8f, 0f), scale: 1.35f, ageSeconds: 0f);
+            SpawnConcreteDust(posB + dir * 10.0f + new Vector3(0f, 1.8f, 0f), scale: 1.35f, ageSeconds: 0f);
+            OnBlastImpulse?.Invoke(midPos, 0.35f);
+            PlaySound(_waterSplashAudio, midPos, SoundPriority.Explosion, maxDistance: 1200f, unitSize: 75f);
+        }
+        else if (waveStage == 1)
+        {
+            // Wave 2: West steel arch haunch settles sideways downstream (South) into the river -> water splash only (zero bomb sound/ring!)
+            SpawnWaterImpact(posA - dir * 7.5f, waterY, scale: 1.65f, ageSeconds: 0f);
+            SpawnWaterImpact(posA + dir * 5.0f, waterY, scale: 1.85f, ageSeconds: 0f);
+            OnBlastImpulse?.Invoke(posA, 0.24f);
+            PlaySound(_waterSplashAudio, posA, SoundPriority.Explosion, maxDistance: 1100f, unitSize: 68f);
+        }
+        else
+        {
+            // Wave 3: East steel arch haunch settles sideways upstream (North) into the river -> water splash only
+            SpawnWaterImpact(posB + dir * 7.5f, waterY, scale: 1.60f, ageSeconds: 0f);
+            SpawnWaterImpact(posB - dir * 5.0f, waterY, scale: 1.80f, ageSeconds: 0f);
+            OnBlastImpulse?.Invoke(posB, 0.22f);
+            PlaySound(_waterSplashAudio, posB, SoundPriority.Explosion, maxDistance: 1100f, unitSize: 68f);
+        }
+    }
+
+    private void SpawnWaterImpact(Vector3 position, float waterY, float scale, float ageSeconds)
+    {
+        int idx = _nextWaterSplash;
+        _nextWaterSplash = (_nextWaterSplash + 1) % MaxWaterSplashes;
+
+        Vector3 surfacePos = new(position.X, waterY + 0.08f, position.Z);
+        float clampedScale = Math.Clamp(scale, 0.25f, 2.2f);
+        Vector3 s = Vector3.One * clampedScale;
+
+        GpuParticles3D plume = _waterSplashPlumes[idx];
+        plume.Position = surfacePos;
+        plume.Scale = s;
+        plume.AmountRatio = Math.Clamp(0.45f + clampedScale * 0.45f, 0.35f, 1.0f);
+        plume.Preprocess = ageSeconds;
+        plume.Restart();
+
+        GpuParticles3D spray = _waterSplashSprays[idx];
+        spray.Position = surfacePos;
+        spray.Scale = s;
+        spray.AmountRatio = Math.Clamp(0.45f + clampedScale * 0.45f, 0.35f, 1.0f);
+        spray.Preprocess = ageSeconds;
+        spray.Restart();
+    }
+
     private void SpawnImpact(Vector3 position, float elapsedOffset = 0f, float scaleMultiplier = 1.0f)
     {
+        if (IsWaterImpact(position, out float waterY))
+        {
+            if (elapsedOffset < 1.6f)
+            {
+                SpawnWaterImpact(position, waterY, scale: Math.Clamp(scaleMultiplier * 0.72f, 0.28f, 1.35f), elapsedOffset);
+            }
+            return;
+        }
+
         float remainingLifetime = ImpactLifetime - elapsedOffset;
         if (remainingLifetime <= 0f) return;
 
@@ -3132,6 +3511,15 @@ void fragment() {
 
     private void SpawnExplosion(Vector3 position, float elapsedOffset = 0f, float scaleMultiplier = 1.0f, float lifetimeMultiplier = 1.0f)
     {
+        if (IsWaterImpact(position, out float waterY))
+        {
+            if (elapsedOffset < 1.8f)
+            {
+                SpawnWaterImpact(position, waterY, scale: Math.Clamp(scaleMultiplier * 0.95f, 0.35f, 1.8f), elapsedOffset);
+            }
+            return;
+        }
+
         float maxLife = ExplosionLifetime * lifetimeMultiplier;
         float remainingLifetime = maxLife - elapsedOffset;
         if (remainingLifetime <= 0f) return;
@@ -3342,6 +3730,35 @@ void fragment() {
         bank.Position = groundHit;
         bank.Preprocess = ageSeconds;
         bank.Restart();
+    }
+
+    // Structural demolition burst: flash, steel sparks, and flying debris chunks WITHOUT muddy brown earth plumes.
+    private void SpawnBridgeDemolitionBurst(Vector3 position, float ageSeconds, float scale)
+    {
+        int idx = _nextArtilleryBurst;
+        _nextArtilleryBurst = (_nextArtilleryBurst + 1) % MaxArtilleryBursts;
+
+        Vector3 burstPos = position + new Vector3(0f, 0.45f, 0f);
+        Vector3 s = Vector3.One * scale;
+
+        GpuParticles3D fireball = _artilleryFireballs[idx];
+        fireball.Position = burstPos;
+        fireball.Scale = s;
+        fireball.Preprocess = ageSeconds;
+        fireball.Restart();
+
+        GpuParticles3D sparks = _artillerySparks[idx];
+        sparks.Position = burstPos;
+        sparks.Scale = s;
+        sparks.Preprocess = ageSeconds;
+        sparks.Restart();
+
+        GpuParticles3D debris = _artilleryDebris[idx];
+        debris.Position = burstPos;
+        debris.Scale = s;
+        debris.AmountRatio = 1.0f;
+        debris.Preprocess = ageSeconds;
+        debris.Restart();
     }
 
     private void SpawnArtilleryBurstParticles(Vector3 position, float ageSeconds, float scale)
@@ -3896,6 +4313,9 @@ void fragment() {
         StopAndResetParticles(_heatImpactSparks);
         StopAndResetParticles(_airburstSmokePuffs);
         StopAndResetParticles(_airburstShrapnelSparks);
+        StopAndResetParticles(_waterSplashPlumes);
+        StopAndResetParticles(_waterSplashSprays);
+        StopAndResetParticles(_concreteDust);
 
         for (int i = 0; i < MaxGuidedMissiles; i++)
         {

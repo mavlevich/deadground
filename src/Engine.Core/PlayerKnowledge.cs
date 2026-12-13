@@ -8,6 +8,7 @@ public sealed class PlayerKnowledge
     public const int DefaultSmokeCapacity = WorldState.MaxSmokeClouds;
     public const int DefaultMissileCapacity = WorldState.MaxGuidedMissiles;
     public const int DefaultStructureCapacity = WorldState.MaxDestructibleStructures;
+    public const int DefaultBridgeCapacity = WorldState.MaxBridges;
     private readonly OwnUnitObservation[] _ownUnits;
     private readonly ContactObservation[] _contacts;
     private readonly CombatEventObservation[] _events;
@@ -15,6 +16,7 @@ public sealed class PlayerKnowledge
     private readonly SmokeCloudObservation[] _smokeClouds;
     private readonly GuidedMissileObservation[] _missiles;
     private readonly StructureObservation[] _structures;
+    private readonly BridgeObservation[] _bridges;
 
     public int Player { get; }
     public int Count { get; private set; }
@@ -24,6 +26,7 @@ public sealed class PlayerKnowledge
     public int SmokeCloudCount { get; private set; }
     public int MissileCount { get; private set; }
     public int StructureCount { get; private set; }
+    public int BridgeCount { get; private set; }
     public MissionObservation Mission { get; set; }
 
     public ReadOnlySpan<OwnUnitObservation> OwnUnits => _ownUnits.AsSpan(0, Count);
@@ -33,6 +36,7 @@ public sealed class PlayerKnowledge
     public ReadOnlySpan<SmokeCloudObservation> SmokeClouds => _smokeClouds.AsSpan(0, SmokeCloudCount);
     public ReadOnlySpan<GuidedMissileObservation> Missiles => _missiles.AsSpan(0, MissileCount);
     public ReadOnlySpan<StructureObservation> Structures => _structures.AsSpan(0, StructureCount);
+    public ReadOnlySpan<BridgeObservation> Bridges => _bridges.AsSpan(0, BridgeCount);
 
     public PlayerKnowledge(
         int player,
@@ -42,7 +46,8 @@ public sealed class PlayerKnowledge
         int wreckCapacity = DefaultWreckCapacity,
         int smokeCapacity = DefaultSmokeCapacity,
         int missileCapacity = DefaultMissileCapacity,
-        int structureCapacity = DefaultStructureCapacity)
+        int structureCapacity = DefaultStructureCapacity,
+        int bridgeCapacity = DefaultBridgeCapacity)
     {
         if (player < 1) throw new ArgumentOutOfRangeException(nameof(player));
         Player = player;
@@ -53,6 +58,7 @@ public sealed class PlayerKnowledge
         _smokeClouds = new SmokeCloudObservation[smokeCapacity];
         _missiles = new GuidedMissileObservation[missileCapacity];
         _structures = new StructureObservation[structureCapacity];
+        _bridges = new BridgeObservation[bridgeCapacity];
     }
 
     internal void Refresh(WorldState world) => Refresh(world, [], null, []);
@@ -72,7 +78,8 @@ public sealed class PlayerKnowledge
         ReadOnlySpan<SmokeCloudObservation> smokeClouds = default,
         int currentTick = 0,
         DetectionSystem? detection = null,
-        ReadOnlySpan<StructureObservation> structures = default)
+        ReadOnlySpan<StructureObservation> structures = default,
+        ReadOnlySpan<BridgeObservation> bridges = default)
     {
         int count = 0;
         for (int i = 0; i < world.Count; i++)
@@ -264,6 +271,12 @@ public sealed class PlayerKnowledge
 
         structures.CopyTo(_structures.AsSpan(0, structures.Length));
         StructureCount = structures.Length;
+
+        if (bridges.Length > _bridges.Length)
+            throw new InvalidOperationException("Bridge knowledge capacity exceeded.");
+
+        bridges.CopyTo(_bridges.AsSpan(0, bridges.Length));
+        BridgeCount = bridges.Length;
 
         Mission = mission;
     }

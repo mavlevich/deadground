@@ -642,6 +642,122 @@ public sealed class NavigationSystem : ISimulationSystem
         }
     }
 
+    /// <summary>
+    /// Invalidates any in-flight search and active routes that depend on a newly destroyed bridge,
+    /// triggering automatic rerouting (alternate bridge or amphibious crossing) or a safe halt
+    /// when a unit's destination lay directly on the collapsed deck.
+    /// </summary>
+    public void InvalidateRoutesForDestroyedBridge(WorldState world, BridgeStructure destroyedBridge)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        ArgumentNullException.ThrowIfNull(destroyedBridge);
+
+        if (_hasActiveSearch)
+        {
+            CancelActiveSearch();
+        }
+        _preparedValid = false;
+
+        uint bridgeSurface = (uint)destroyedBridge.Id.Value;
+        for (int slot = 0; slot < _maxUnits; slot++)
+        {
+            EntityId unitId = _slotUnitIds[slot];
+            if (unitId.Value == 0) continue;
+            if (!world.TryGetUnit(unitId, out UnitState unit)) continue;
+
+            bool needsReplan = _unitTargetSurfaces[slot] == bridgeSurface;
+            if (!needsReplan && _unitHasActiveRoutes[slot])
+            {
+                int offset = slot * _tuning.MaxWaypointsPerRoute;
+                int count = _routeCounts[slot];
+                for (int i = _routeIndices[slot]; i < count; i++)
+                {
+                    if (destroyedBridge.Contains(_routeWaypoints[offset + i], 2.0f))
+                    {
+                        needsReplan = true;
+                        break;
+                    }
+                }
+            }
+            if (!needsReplan && _slotGlobalPortalCounts[slot] > 0)
+            {
+                int pOffset = slot * MaxGlobalPlanPortals;
+                int pCount = _slotGlobalPortalCounts[slot];
+                for (int i = _slotGlobalPortalIndices[slot]; i < pCount; i++)
+                {
+                    if (destroyedBridge.Contains(_slotGlobalPortals[pOffset + i], 4.0f))
+                    {
+                        needsReplan = true;
+                        break;
+                    }
+                }
+            }
+            if (!needsReplan && _unitStatuses[slot] == PathRequestStatus.Searching)
+            {
+                needsReplan = true;
+            }
+
+            if (!needsReplan) continue;
+
+            Vector2 finalTarget = _unitFinalTargets[slot];
+            bool destOnDestroyedBridge = _unitTargetSurfaces[slot] == bridgeSurface || destroyedBridge.Contains(finalTarget);
+
+            _unitHasActiveRoutes[slot] = false;
+            _routeCounts[slot] = 0;
+            _routeIndices[slot] = 0;
+            _slotNextChunkCounts[slot] = 0;
+            _slotGlobalPortalCounts[slot] = 0;
+            _slotGlobalPortalIndices[slot] = 0;
+            _unitChunkPending[slot] = false;
+            _unitClearanceWaitTicks[slot] = 0;
+            _unitStationaryBlockTicks[slot] = 0;
+
+            if (destOnDestroyedBridge || finalTarget == Vector2.Zero)
+            {
+                _unitStatuses[slot] = PathRequestStatus.NoPath;
+                _unitLinearSpeed[slot] = 0f;
+                _unitTargetSurfaces[slot] = 0;
+                world.UpdateUnitNavigation(unitId, unit.Position, unit.Position, false, supportSurface: unit.SupportSurface);
+                continue;
+            }
+
+            float radius = 1.0f;
+            TraversabilityCapabilities capabilities = TraversabilityCapabilities.DefaultVehicle;
+            if (_catalog.TryGetProfile(unit.Definition, out UnitMovementProfile profile))
+            {
+                radius = profile.Radius;
+                capabilities = profile.Capabilities;
+            }
+
+            uint orderGen = checked(++_nextOrderGeneration);
+            _unitOrderGenerations[slot] = orderGen;
+            _unitTargetSurfaces[slot] = 0;
+            _unitStatuses[slot] = PathRequestStatus.Searching;
+
+            if (_queueCount < _requestQueue.Length)
+            {
+                _requestQueue[_queueTail] = new PathRequest(
+                    unit.Owner,
+                    unitId,
+                    unit.Position,
+                    finalTarget,
+                    radius,
+                    orderGen,
+                    IsChunkContinuation: false,
+                    Capabilities: capabilities,
+                    TargetSurface: 0);
+                _queueTail = (_queueTail + 1) % _requestQueue.Length;
+                _queueCount++;
+            }
+            else
+            {
+                _unitStatuses[slot] = PathRequestStatus.NoPath;
+                _unitLinearSpeed[slot] = 0f;
+                world.UpdateUnitNavigation(unitId, unit.Position, unit.Position, false, supportSurface: unit.SupportSurface);
+            }
+        }
+    }
+
     private void CancelActiveSearch()
     {
         if (_activeStage == NavigationSearchStage.AreaPreparation)
@@ -759,6 +875,7 @@ public sealed class NavigationSystem : ISimulationSystem
                 for (int b = 0; b < _grid.Bridges.Count; b++)
                 {
                     BridgeStructure br = _grid.Bridges[b];
+                    if (!_grid.IsBridgePassable(br.Id)) continue;
                     if (br.Contains(command.Target) &&
                         !_grid.IsPointClear(command.Target, radius, dryCapabilities, 0) &&
                         _grid.IsPointClear(command.Target, radius, capabilities, (uint)br.Id.Value))
@@ -1488,6 +1605,7 @@ public sealed class NavigationSystem : ISimulationSystem
                 for (int b = 0; b < _grid.Bridges.Count; b++)
                 {
                     BridgeStructure br = _grid.Bridges[b];
+                    if (!_grid.IsBridgePassable(br.Id)) continue;
                     if (br.Contains(start) && _grid.IsPointClear(start, radius, req.Capabilities, (uint)br.Id.Value))
                     {
                         bool onBridgeDeck = req.TargetSurface == (uint)br.Id.Value ||
@@ -1891,6 +2009,7 @@ public sealed class NavigationSystem : ISimulationSystem
             for (int b = 0; b < _grid.Bridges.Count; b++)
             {
                 BridgeStructure br = _grid.Bridges[b];
+                if (!_grid.IsBridgePassable(br.Id)) continue;
                 if (br.Contains(target))
                 {
                     targetSurface = (uint)br.Id.Value;
@@ -1904,6 +2023,7 @@ public sealed class NavigationSystem : ISimulationSystem
             for (int b = 0; b < _grid.Bridges.Count; b++)
             {
                 BridgeStructure br = _grid.Bridges[b];
+                if (!_grid.IsBridgePassable(br.Id)) continue;
                 if (br.Contains(target) &&
                     !_grid.IsPointClear(target, radius, dryCapabilities, 0) &&
                     _grid.IsPointClear(target, radius, _activeRequest.Capabilities, (uint)br.Id.Value))
@@ -1969,6 +2089,7 @@ public sealed class NavigationSystem : ISimulationSystem
             for (int b = 0; b < _grid.Bridges.Count; b++)
             {
                 BridgeStructure br = _grid.Bridges[b];
+                if (!_grid.IsBridgePassable(br.Id)) continue;
                 if (br.Contains(start) && _grid.IsPointClear(start, radius, _activeRequest.Capabilities, (uint)br.Id.Value))
                 {
                     bool onBridgeDeck = targetSurface == (uint)br.Id.Value ||
@@ -2172,6 +2293,7 @@ public sealed class NavigationSystem : ISimulationSystem
                     for (int b = 0; b < _grid.Bridges.Count; b++)
                     {
                         BridgeStructure br = _grid.Bridges[b];
+                        if (!_grid.IsBridgePassable(br.Id)) continue;
                         bool currentOnBridge = br.Contains(currentCenter);
                         bool nextOnBridge = br.Contains(nextCenter);
 
@@ -2392,6 +2514,7 @@ public sealed class NavigationSystem : ISimulationSystem
                         for (int b = 0; b < _grid.Bridges.Count; b++)
                         {
                             BridgeStructure br = _grid.Bridges[b];
+                            if (!_grid.IsBridgePassable(br.Id)) continue;
                             float threshold = MathF.Max(6.0f, br.Width * 0.5f + 1.0f);
                             if (br.IsNearEntry(_smoothingCurrentAnchor, threshold) && br.IsNearEntry(_rawPathBuffer[nextIdx], threshold))
                             {
@@ -2591,6 +2714,7 @@ public sealed class NavigationSystem : ISimulationSystem
                 for (int b = 0; b < _grid.Bridges.Count; b++)
                 {
                     BridgeStructure bridge = _grid.Bridges[b];
+                    if (!_grid.IsBridgePassable(bridge.Id)) continue;
                     if (bridge.Contains(to))
                     {
                         float uFrom = Vector2.Dot(from - bridge.Start, bridge.Direction);
@@ -3265,6 +3389,7 @@ public sealed class NavigationSystem : ISimulationSystem
                         for (int b = 0; b < _grid.Bridges.Count; b++)
                         {
                             var br = _grid.Bridges[b];
+                            if (!_grid.IsBridgePassable(br.Id)) continue;
                             if (br.Contains(_routeWaypoints[offset + idx])) curWpBridge = true;
                             if (br.Contains(nextWp)) nextWpBridge = true;
                         }
@@ -3329,6 +3454,7 @@ public sealed class NavigationSystem : ISimulationSystem
                                 for (int b = 0; b < _grid.Bridges.Count; b++)
                                 {
                                     var br = _grid.Bridges[b];
+                                    if (!_grid.IsBridgePassable(br.Id)) continue;
                                     if (br.Contains(chunkEnd)) curWpBridge = true;
                                     if (br.Contains(nextWp)) nextWpBridge = true;
                                 }
@@ -3482,6 +3608,7 @@ public sealed class NavigationSystem : ISimulationSystem
                             for (int b = 0; b < _grid.Bridges.Count; b++)
                             {
                                 var br = _grid.Bridges[b];
+                                if (!_grid.IsBridgePassable(br.Id)) continue;
                                 if (br.Contains(segStart)) startOnBr = true;
                                 if (br.Contains(segEnd)) endOnBr = true;
                             }
@@ -4257,6 +4384,7 @@ public sealed class NavigationSystem : ISimulationSystem
                 for (int b = 0; b < _grid.Bridges.Count; b++)
                 {
                     BridgeStructure br = _grid.Bridges[b];
+                    if (!_grid.IsBridgePassable(br.Id)) continue;
                     if (br.Contains(nextTarget))
                     {
                         targetSurface = (uint)br.Id.Value;

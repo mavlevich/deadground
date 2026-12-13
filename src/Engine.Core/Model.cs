@@ -104,7 +104,9 @@ public enum CombatEventKind : byte
     FlaresDeployed = 8,
     StructureDamaged = 9,
     StructureFloorCollapsed = 10,
-    StructureCollapsed = 11
+    StructureCollapsed = 11,
+    BridgeDamaged = 12,
+    BridgeDestroyed = 13
 }
 
 public enum HitResult : byte

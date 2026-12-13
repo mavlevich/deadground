@@ -17,6 +17,7 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
     private readonly ArtillerySystem? _artillery;
     private readonly GuidedMissileSystem? _guidedMissiles;
     private readonly BuildingDestructionSystem? _buildingDestruction;
+    private readonly BridgeDestructionSystem? _bridgeDestruction;
     private readonly GarrisonSystem? _garrison;
     private readonly IMissionSystem? _mission;
     private readonly DeterministicRandom[] _domainStreams = new DeterministicRandom[4];
@@ -42,6 +43,7 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
     public ArtillerySystem? Artillery => _artillery;
     public GuidedMissileSystem? GuidedMissiles => _guidedMissiles;
     public BuildingDestructionSystem? BuildingDestruction => _buildingDestruction;
+    public BridgeDestructionSystem? BridgeDestruction => _bridgeDestruction;
     public GarrisonSystem? Garrison => _garrison;
     public IMissionSystem? Mission => _mission;
     public bool IsMissionFinished => _mission?.IsFinished == true;
@@ -158,6 +160,7 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
         _artillery = (_rules as RuleSet)?.FindSystem<ArtillerySystem>();
         _guidedMissiles = (_rules as RuleSet)?.FindSystem<GuidedMissileSystem>();
         _buildingDestruction = (_rules as RuleSet)?.FindSystem<BuildingDestructionSystem>();
+        _bridgeDestruction = (_rules as RuleSet)?.FindSystem<BridgeDestructionSystem>();
         _garrison = (_rules as RuleSet)?.FindSystem<GarrisonSystem>();
         _mission = (_rules as RuleSet)?.FindSystem<IMissionSystem>();
         _smoke?.EnsureUnitsInitialized(_world);
@@ -167,6 +170,11 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
         {
             _detection?.SetBuildingDestructionSystem(_buildingDestruction);
             _combat?.SetBuildingDestructionSystem(_buildingDestruction);
+        }
+        if (_bridgeDestruction is not null)
+        {
+            _bridgeDestruction.RegisterAllBridges(_world);
+            _combat?.SetBridgeDestructionSystem(_bridgeDestruction);
         }
         if (_garrison is not null)
         {
@@ -1169,10 +1177,13 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
         ReadOnlySpan<StructureObservation> structures = _detection is not null
             ? _detection.GetKnownStructures(knowledge.Player)
             : [];
+        ReadOnlySpan<BridgeObservation> bridges = _detection is not null
+            ? _detection.GetKnownBridges(knowledge.Player)
+            : [];
         MissionObservation mission = _mission is not null
             ? _mission.GetObservation(knowledge.Player)
             : default;
-        knowledge.Refresh(_world, contacts, _navigation, events, mission, wrecks, smokeClouds, Tick, _detection, structures);
+        knowledge.Refresh(_world, contacts, _navigation, events, mission, wrecks, smokeClouds, Tick, _detection, structures, bridges);
     }
 
     private readonly bool[] _admittedPlayers = new bool[MaxPlayers];

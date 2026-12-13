@@ -72,6 +72,7 @@ public sealed class DestinationEvaluator
 
     private readonly NavigationGrid.GroundedObstacle[] _obstacles;
     private readonly BridgeStructure[] _bridges;
+    private readonly bool[] _bridgeDestroyed;
     private readonly HeightMap? _heightMap;
 
     private readonly int _bucketCols;
@@ -166,6 +167,7 @@ public sealed class DestinationEvaluator
 
         _obstacles = obstacles ?? [];
         _bridges = bridges ?? [];
+        _bridgeDestroyed = new bool[_bridges.Length];
         _terrainIndex = terrainIndex ?? new TerrainSpatialIndex(mapWidth, mapDepth, ReadOnlySpan<TerrainObstacle>.Empty);
         _heightMap = heightMap;
 
@@ -282,11 +284,27 @@ public sealed class DestinationEvaluator
         return _heightMap?.GetHeight(position.X, position.Y) ?? 0f;
     }
 
+    public bool IsBridgePassable(StructureId id)
+    {
+        for (int i = 0; i < _bridges.Length; i++)
+        {
+            if (_bridges[i].Id == id)
+                return !_bridgeDestroyed[i];
+        }
+        return false;
+    }
+
+    public void SetBridgeDestroyed(int bridgeIndex, bool destroyed)
+    {
+        if ((uint)bridgeIndex < (uint)_bridgeDestroyed.Length)
+            _bridgeDestroyed[bridgeIndex] = destroyed;
+    }
+
     public bool TryGetBridge(uint id, out BridgeStructure bridge)
     {
         for (int i = 0; i < _bridges.Length; i++)
         {
-            if (_bridges[i].Id.Value == id)
+            if (!_bridgeDestroyed[i] && _bridges[i].Id.Value == id)
             {
                 bridge = _bridges[i];
                 return true;
@@ -735,6 +753,7 @@ public sealed class DestinationEvaluator
             {
                 for (int b = 0; b < _bridges.Length; b++)
                 {
+                    if (_bridgeDestroyed[b]) continue;
                     BridgeStructure bridge = _bridges[b];
                     bool startOnBridge = bridge.Contains(start);
                     bool endOnBridge = bridge.Contains(end);
@@ -929,6 +948,7 @@ public sealed class DestinationEvaluator
     {
         for (int i = 0; i < _bridges.Length; i++)
         {
+            if (_bridgeDestroyed[i]) continue;
             BridgeStructure b = _bridges[i];
             if (b.MaxX >= minX && b.MinX <= maxX &&
                 b.MaxZ >= minZ && b.MinZ <= maxZ)
