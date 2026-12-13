@@ -24,6 +24,7 @@ public sealed class DetectionSystem : ISimulationSystem
     private readonly SideWreckTracker[] _wreckTrackers;
     private readonly SideSmokeTracker[] _smokeTrackers;
     private readonly SideStructureTracker[] _structureTrackers;
+    private readonly SideBridgeTracker[] _bridgeTrackers;
     private readonly UnitSpatialGrid _spatialGrid;
     private readonly LineOfSightContext _losContext;
     private readonly LineOfSightContext _staticOnlyLosContext;
@@ -107,6 +108,7 @@ public sealed class DetectionSystem : ISimulationSystem
         _wreckTrackers = new SideWreckTracker[maxSides];
         _smokeTrackers = new SideSmokeTracker[maxSides];
         _structureTrackers = new SideStructureTracker[maxSides];
+        _bridgeTrackers = new SideBridgeTracker[maxSides];
 
         for (int i = 0; i < maxSides; i++)
         {
@@ -114,6 +116,7 @@ public sealed class DetectionSystem : ISimulationSystem
             _wreckTrackers[i] = new SideWreckTracker();
             _smokeTrackers[i] = new SideSmokeTracker();
             _structureTrackers[i] = new SideStructureTracker();
+            _bridgeTrackers[i] = new SideBridgeTracker();
         }
 
         _maxUnits = maxUnits;
@@ -559,6 +562,88 @@ public sealed class DetectionSystem : ISimulationSystem
 
         // 9. Update per-side last-observed state for damaged/collapsed destructible structures
         UpdateKnownStructures(world, unitCount);
+
+        // 10. Update per-side last-observed state for damaged/destroyed bridges
+        UpdateKnownBridges(world, unitCount);
+    }
+
+    private void UpdateKnownBridges(WorldState world, int unitCount)
+    {
+        int bridgeCount = world.BridgeCount;
+        if (bridgeCount == 0)
+            return;
+
+        IReadOnlyList<BridgeStructure> geomBridges = _geometry.Bridges;
+        for (int s = 0; s < _bridgeTrackers.Length; s++)
+        {
+            SideBridgeTracker tracker = _bridgeTrackers[s];
+            int sidePlayer = s + 1;
+            int sideTeam = world.GetPlayerTeam(sidePlayer);
+
+            for (int i = 0; i < bridgeCount; i++)
+            {
+                ref readonly BridgeRuntimeState brState = ref world.GetBridgeStateRef(i);
+                if (!brState.IsDamaged)
+                    continue;
+                if ((uint)brState.BridgeIndex >= (uint)geomBridges.Count)
+                    continue;
+
+                BridgeObservation currentObs = brState.ToObservation();
+                if (tracker.TryGet(brState.Id, out BridgeObservation known) && known == currentObs)
+                    continue;
+
+                if (IsBridgeVisibleToTeam(geomBridges[brState.BridgeIndex], unitCount, sideTeam))
+                {
+                    tracker.TryUpsert(in currentObs);
+                }
+            }
+        }
+    }
+
+    public bool IsBridgeObservedBy(int player, StructureId bridgeId, WorldState world)
+    {
+        int index = player - 1;
+        if (index < 0 || index >= _bridgeTrackers.Length)
+            return false;
+        if (!world.TryGetBridgeState(bridgeId, out BridgeRuntimeState brState))
+            return false;
+        if ((uint)brState.BridgeIndex >= (uint)_geometry.Bridges.Count)
+            return false;
+
+        int team = world.GetPlayerTeam(player);
+        int unitCount = Math.Min(_lastUnitCount, _maxUnits);
+        return IsBridgeVisibleToTeam(_geometry.Bridges[brState.BridgeIndex], unitCount, team);
+    }
+
+    private bool IsBridgeVisibleToTeam(BridgeStructure bridge, int unitCount, int observerTeam)
+    {
+        Vector2 center = bridge.Center;
+        float approxRadius = bridge.Length * 0.5f + bridge.Width * 0.5f;
+        for (int u = 0; u < unitCount; u++)
+        {
+            if (!_unitHasSensor[u] || _unitTeams[u] != observerTeam)
+                continue;
+
+            Vector2 obsPos = _unitPositions[u];
+            float maxDist = _unitSensorRange[u] + approxRadius;
+            float dx = obsPos.X - center.X;
+            float dz = obsPos.Y - center.Y;
+            if (dx * dx + dz * dz > maxDist * maxDist)
+                continue;
+
+            // Check closest point on bridge span plus bridge center slightly above deck height
+            Vector2 nearest = BridgeDestructionSystem.ClosestPointOnBridge2D(bridge, obsPos);
+            Vector3 targetNearest = new(nearest.X, bridge.GetHeight(nearest) + 1.2f, nearest.Y);
+            LosQueriesCount++;
+            if (_geometry.IsLineOfSightClear(_unitEyePos[u], targetNearest, _staticOnlyLosContext, out _))
+                return true;
+
+            Vector3 targetCenter = new(center.X, bridge.MidHeight + 1.2f, center.Y);
+            LosQueriesCount++;
+            if (_geometry.IsLineOfSightClear(_unitEyePos[u], targetCenter, _staticOnlyLosContext, out _))
+                return true;
+        }
+        return false;
     }
 
     private void UpdateKnownStructures(WorldState world, int unitCount)
@@ -977,6 +1062,26 @@ public sealed class DetectionSystem : ISimulationSystem
             return false;
         }
         return _structureTrackers[index].TryGet(structureId, out observation);
+    }
+
+    public ReadOnlySpan<BridgeObservation> GetKnownBridges(int player)
+    {
+        int index = player - 1;
+        if (index < 0 || index >= _bridgeTrackers.Length)
+            return [];
+
+        return _bridgeTrackers[index].ExportBridges();
+    }
+
+    public bool TryGetKnownBridge(int player, StructureId bridgeId, out BridgeObservation observation)
+    {
+        int index = player - 1;
+        if (index < 0 || index >= _bridgeTrackers.Length)
+        {
+            observation = default;
+            return false;
+        }
+        return _bridgeTrackers[index].TryGet(bridgeId, out observation);
     }
 
     /// <summary>

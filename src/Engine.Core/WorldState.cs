@@ -342,6 +342,57 @@ public sealed class WorldState : IDisposable
     public ref DestructibleStructureState GetDestructibleStructureRef(int index) =>
         ref _destructibleStructures[index];
 
+    public const int MaxBridges = 64;
+    private readonly BridgeRuntimeState[] _bridges = new BridgeRuntimeState[MaxBridges];
+    private readonly Dictionary<StructureId, int> _bridgeIndices = new(MaxBridges);
+    private int _bridgeCount;
+
+    public int BridgeCount => _bridgeCount;
+    public ReadOnlySpan<BridgeRuntimeState> Bridges => _bridges.AsSpan(0, _bridgeCount);
+
+    public bool TryRegisterBridgeState(BridgeStructure bridge, int bridgeIndex)
+    {
+        ArgumentNullException.ThrowIfNull(bridge);
+        if (!bridge.IsDestructible || bridgeIndex < 0)
+            return false;
+        if (_bridgeIndices.ContainsKey(bridge.Id) || _bridgeCount >= _bridges.Length)
+            return false;
+
+        int index = _bridgeCount++;
+        _bridges[index] = new BridgeRuntimeState
+        {
+            Id = bridge.Id,
+            BridgeIndex = bridgeIndex,
+            Health = bridge.MaxHealth,
+            MaxHealth = bridge.MaxHealth,
+            StructuralArmor = bridge.StructuralArmor,
+            State = BridgeDamageState.Intact,
+            DestroyedTick = -1
+        };
+        _bridgeIndices[bridge.Id] = index;
+        return true;
+    }
+
+    public bool TryGetBridgeIndex(StructureId id, out int index) =>
+        _bridgeIndices.TryGetValue(id, out index);
+
+    public bool TryGetBridgeState(StructureId id, out BridgeRuntimeState state)
+    {
+        if (_bridgeIndices.TryGetValue(id, out int index))
+        {
+            state = _bridges[index];
+            return true;
+        }
+        state = default;
+        return false;
+    }
+
+    public ref BridgeRuntimeState GetBridgeStateRef(int index) =>
+        ref _bridges[index];
+
+    public bool IsBridgeDestroyed(StructureId id) =>
+        _bridgeIndices.TryGetValue(id, out int index) && _bridges[index].IsDestroyed;
+
     public int CopyGuidedMissileObservations(int currentTick, Span<GuidedMissileObservation> destination)
     {
         int count = Math.Min(_guidedMissileCount, destination.Length);
@@ -1295,6 +1346,19 @@ public sealed class WorldState : IDisposable
             hash = Mix(hash, s.FloorBreachMask);
             hash = Mix(hash, s.FloorIntegrityPacked);
             hash = Mix(hash, (ulong)s.CollapsedTick);
+        }
+
+        if (_bridgeCount > 0)
+        {
+            hash = Mix(hash, (ulong)_bridgeCount);
+            for (int i = 0; i < _bridgeCount; i++)
+            {
+                ref readonly BridgeRuntimeState b = ref _bridges[i];
+                hash = Mix(hash, (ulong)(uint)b.Id.Value);
+                hash = Mix(hash, (ulong)(uint)b.Health);
+                hash = Mix(hash, (byte)b.State);
+                hash = Mix(hash, (ulong)b.DestroyedTick);
+            }
         }
 
         hash = Mix(hash, (ulong)_smokeCloudCount);

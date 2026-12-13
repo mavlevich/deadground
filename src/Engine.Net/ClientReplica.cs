@@ -27,6 +27,8 @@ public sealed class ClientReplica
     public int MissileCount => _count == 0 ? 0 : Latest.MissileCount;
     public ReadOnlySpan<StructureObservation> Structures => _count == 0 ? [] : Latest.Structures.AsSpan(0, Latest.StructureCount);
     public int StructureCount => _count == 0 ? 0 : Latest.StructureCount;
+    public ReadOnlySpan<BridgeObservation> Bridges => _count == 0 ? [] : Latest.Bridges.AsSpan(0, Latest.BridgeCount);
+    public int BridgeCount => _count == 0 ? 0 : Latest.BridgeCount;
     public ReadOnlySpan<CombatEventObservation> Events
     {
         get
@@ -95,6 +97,17 @@ public sealed class ClientReplica
             return false;
         }
         structure = Latest.Structures[index];
+        return true;
+    }
+
+    public bool TryGetBridge(StructureId id, out BridgeObservation bridge)
+    {
+        if (_count == 0 || !Latest.BridgeIndices.TryGetValue(id, out int index))
+        {
+            bridge = default;
+            return false;
+        }
+        bridge = Latest.Bridges[index];
         return true;
     }
 

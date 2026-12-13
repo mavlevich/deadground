@@ -24,7 +24,7 @@ public static class WireProtocol
     public const int SetFireStanceSize = 15;
     public const int CommandResultSize = 11;
     public const int MissionSize = 32;
-    public const int SnapshotHeaderSize = 24 + MissionSize;
+    public const int SnapshotHeaderSize = 26 + MissionSize;
     public const int UnitSize = 78;
     public const int MaxUnits = 1024;
     public const int ContactSize = 40;
@@ -39,7 +39,9 @@ public static class WireProtocol
     public const int MaxMissiles = WorldState.MaxGuidedMissiles;
     public const int StructureSize = 8;
     public const int MaxStructures = WorldState.MaxDestructibleStructures;
-    public const int MaxMessageSize = SnapshotHeaderSize + MaxUnits * UnitSize + MaxContacts * ContactSize + MaxWrecks * WreckSize + MaxSmokeClouds * SmokeSize + MaxEvents * EventSize + MaxMissiles * MissileSize + MaxStructures * StructureSize;
+    public const int BridgeSize = 6;
+    public const int MaxBridges = WorldState.MaxBridges;
+    public const int MaxMessageSize = SnapshotHeaderSize + MaxUnits * UnitSize + MaxContacts * ContactSize + MaxWrecks * WreckSize + MaxSmokeClouds * SmokeSize + MaxEvents * EventSize + MaxMissiles * MissileSize + MaxStructures * StructureSize + MaxBridges * BridgeSize;
     public const int HandshakeResponseSize = 5;
     public const int FragmentHeaderSize = 22;
     public const int MaxFragmentPayloadSize = 960;
@@ -804,10 +806,11 @@ public static class WireProtocol
         ReadOnlySpan<WreckObservation> wrecks = default,
         ReadOnlySpan<SmokeCloudObservation> smokeClouds = default,
         ReadOnlySpan<GuidedMissileObservation> missiles = default,
-        ReadOnlySpan<StructureObservation> structures = default)
+        ReadOnlySpan<StructureObservation> structures = default,
+        ReadOnlySpan<BridgeObservation> bridges = default)
     {
-        int length = checked(SnapshotHeaderSize + units.Length * UnitSize + contacts.Length * ContactSize + wrecks.Length * WreckSize + smokeClouds.Length * SmokeSize + events.Length * EventSize + missiles.Length * MissileSize + structures.Length * StructureSize);
-        if (units.Length > MaxUnits || contacts.Length > MaxContacts || wrecks.Length > MaxWrecks || smokeClouds.Length > MaxSmokeClouds || events.Length > MaxEvents || missiles.Length > MaxMissiles || structures.Length > MaxStructures || bytes.Length < length)
+        int length = checked(SnapshotHeaderSize + units.Length * UnitSize + contacts.Length * ContactSize + wrecks.Length * WreckSize + smokeClouds.Length * SmokeSize + events.Length * EventSize + missiles.Length * MissileSize + structures.Length * StructureSize + bridges.Length * BridgeSize);
+        if (units.Length > MaxUnits || contacts.Length > MaxContacts || wrecks.Length > MaxWrecks || smokeClouds.Length > MaxSmokeClouds || events.Length > MaxEvents || missiles.Length > MaxMissiles || structures.Length > MaxStructures || bridges.Length > MaxBridges || bytes.Length < length)
             throw new ArgumentException("Snapshot buffer is too small or capacity exceeded.");
 
         bytes[0] = Version; bytes[1] = SnapshotKind;
@@ -820,8 +823,9 @@ public static class WireProtocol
         BinaryPrimitives.WriteUInt16LittleEndian(bytes[18..], (ushort)smokeClouds.Length);
         BinaryPrimitives.WriteUInt16LittleEndian(bytes[20..], (ushort)missiles.Length);
         BinaryPrimitives.WriteUInt16LittleEndian(bytes[22..], (ushort)structures.Length);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes[24..], (ushort)bridges.Length);
 
-        Span<byte> missionRecord = bytes.Slice(24, MissionSize);
+        Span<byte> missionRecord = bytes.Slice(26, MissionSize);
         BinaryPrimitives.WriteUInt16LittleEndian(missionRecord, mission.MissionId);
         missionRecord[2] = (byte)mission.Status;
         missionRecord[3] = (byte)mission.EndReason;
@@ -980,6 +984,16 @@ public static class WireProtocol
             BinaryPrimitives.WriteUInt16LittleEndian(record[6..], st.Health);
         }
 
+        int bridgesOffset = structuresOffset + structures.Length * StructureSize;
+        for (int i = 0; i < bridges.Length; i++)
+        {
+            BridgeObservation br = bridges[i];
+            Span<byte> record = bytes.Slice(bridgesOffset + i * BridgeSize, BridgeSize);
+            BinaryPrimitives.WriteInt32LittleEndian(record, br.Id.Value);
+            record[4] = (byte)br.State;
+            record[5] = br.IntegrityPercent;
+        }
+
         return length;
     }
 
@@ -1049,14 +1063,15 @@ public static class WireProtocol
         int smokeCount = BinaryPrimitives.ReadUInt16LittleEndian(bytes[18..]);
         int missileCount = BinaryPrimitives.ReadUInt16LittleEndian(bytes[20..]);
         int structureCount = BinaryPrimitives.ReadUInt16LittleEndian(bytes[22..]);
+        int bridgeCount = BinaryPrimitives.ReadUInt16LittleEndian(bytes[24..]);
 
-        if (sequence == 0 || tick < 0 || unitCount > frame.Units.Length || contactCount > frame.Contacts.Length || eventCount > frame.Events.Length || wreckCount > frame.Wrecks.Length || smokeCount > frame.SmokeClouds.Length || missileCount > frame.Missiles.Length || structureCount > frame.Structures.Length)
+        if (sequence == 0 || tick < 0 || unitCount > frame.Units.Length || contactCount > frame.Contacts.Length || eventCount > frame.Events.Length || wreckCount > frame.Wrecks.Length || smokeCount > frame.SmokeClouds.Length || missileCount > frame.Missiles.Length || structureCount > frame.Structures.Length || bridgeCount > frame.Bridges.Length)
             return false;
 
-        int expectedLength = checked(SnapshotHeaderSize + unitCount * UnitSize + contactCount * ContactSize + wreckCount * WreckSize + smokeCount * SmokeSize + eventCount * EventSize + missileCount * MissileSize + structureCount * StructureSize);
+        int expectedLength = checked(SnapshotHeaderSize + unitCount * UnitSize + contactCount * ContactSize + wreckCount * WreckSize + smokeCount * SmokeSize + eventCount * EventSize + missileCount * MissileSize + structureCount * StructureSize + bridgeCount * BridgeSize);
         if (bytes.Length != expectedLength) return false;
 
-        ReadOnlySpan<byte> missionRecord = bytes.Slice(24, MissionSize);
+        ReadOnlySpan<byte> missionRecord = bytes.Slice(26, MissionSize);
         ushort missionId = BinaryPrimitives.ReadUInt16LittleEndian(missionRecord);
         byte statusByte = missionRecord[2];
         byte endReasonByte = missionRecord[3];
@@ -1334,10 +1349,12 @@ public static class WireProtocol
 
             bool isStructureEvent = kindByte is (byte)CombatEventKind.StructureDamaged
                 or (byte)CombatEventKind.StructureFloorCollapsed
-                or (byte)CombatEventKind.StructureCollapsed;
+                or (byte)CombatEventKind.StructureCollapsed
+                or (byte)CombatEventKind.BridgeDamaged
+                or (byte)CombatEventKind.BridgeDestroyed;
             if (eventId == 0 || serverTick < 0 ||
                 kindByte < (byte)CombatEventKind.ShotFired ||
-                kindByte > (byte)CombatEventKind.StructureCollapsed ||
+                kindByte > (byte)CombatEventKind.BridgeDestroyed ||
                 resultByte > (byte)HitResult.Miss ||
                 (isStructureEvent && (shooterIdVal == 0 || shooterIdVal > int.MaxValue)) ||
                 !float.IsFinite(origin.X) || !float.IsFinite(origin.Y) || !float.IsFinite(origin.Z) ||
@@ -1419,6 +1436,29 @@ public static class WireProtocol
                 health);
         }
 
+        int bridgesOffset = structuresOffset + structureCount * StructureSize;
+        frame.BridgeIndices.Clear();
+        for (int i = 0; i < bridgeCount; i++)
+        {
+            ReadOnlySpan<byte> record = bytes.Slice(bridgesOffset + i * BridgeSize, BridgeSize);
+            StructureId bridgeId = new(BinaryPrimitives.ReadInt32LittleEndian(record));
+            byte stateByte = record[4];
+            byte integrityPct = record[5];
+
+            if (bridgeId.Value <= 0 ||
+                stateByte > (byte)BridgeDamageState.Destroyed ||
+                integrityPct > 100 ||
+                !frame.BridgeIndices.TryAdd(bridgeId, i))
+            {
+                return false;
+            }
+
+            frame.Bridges[i] = new BridgeObservation(
+                bridgeId,
+                (BridgeDamageState)stateByte,
+                integrityPct);
+        }
+
         frame.Sequence = sequence;
         frame.Tick = tick;
         frame.Count = unitCount;
@@ -1428,6 +1468,7 @@ public static class WireProtocol
         frame.SmokeCount = smokeCount;
         frame.MissileCount = missileCount;
         frame.StructureCount = structureCount;
+        frame.BridgeCount = bridgeCount;
         return true;
     }
 }
@@ -1494,13 +1535,15 @@ internal sealed class SnapshotFrame
     public readonly SmokeCloudObservation[] SmokeClouds;
     public readonly GuidedMissileObservation[] Missiles;
     public readonly StructureObservation[] Structures;
+    public readonly BridgeObservation[] Bridges;
     public readonly Dictionary<EntityId, int> Indices;
     public readonly Dictionary<ContactId, int> ContactIndices;
     public readonly Dictionary<WreckId, int> WreckIndices;
     public readonly Dictionary<SmokeCloudId, int> SmokeIndices;
     public readonly Dictionary<uint, int> MissileIndices;
     public readonly Dictionary<StructureId, int> StructureIndices;
-    public int Count, ContactCount, EventCount, WreckCount, SmokeCount, MissileCount, StructureCount, Tick;
+    public readonly Dictionary<StructureId, int> BridgeIndices;
+    public int Count, ContactCount, EventCount, WreckCount, SmokeCount, MissileCount, StructureCount, BridgeCount, Tick;
     public uint Sequence;
     public MissionObservation Mission;
 
@@ -1511,7 +1554,8 @@ internal sealed class SnapshotFrame
         int wreckCapacity = WireProtocol.MaxWrecks,
         int smokeCapacity = WireProtocol.MaxSmokeClouds,
         int missileCapacity = WireProtocol.MaxMissiles,
-        int structureCapacity = WireProtocol.MaxStructures)
+        int structureCapacity = WireProtocol.MaxStructures,
+        int bridgeCapacity = WireProtocol.MaxBridges)
     {
         Units = new OwnUnitObservation[capacity];
         Contacts = new ContactObservation[contactCapacity];
@@ -1520,11 +1564,13 @@ internal sealed class SnapshotFrame
         SmokeClouds = new SmokeCloudObservation[smokeCapacity];
         Missiles = new GuidedMissileObservation[missileCapacity];
         Structures = new StructureObservation[structureCapacity];
+        Bridges = new BridgeObservation[bridgeCapacity];
         Indices = new Dictionary<EntityId, int>(capacity);
         ContactIndices = new Dictionary<ContactId, int>(contactCapacity);
         WreckIndices = new Dictionary<WreckId, int>(wreckCapacity);
         SmokeIndices = new Dictionary<SmokeCloudId, int>(smokeCapacity);
         MissileIndices = new Dictionary<uint, int>(missileCapacity);
         StructureIndices = new Dictionary<StructureId, int>(structureCapacity);
+        BridgeIndices = new Dictionary<StructureId, int>(bridgeCapacity);
     }
 }

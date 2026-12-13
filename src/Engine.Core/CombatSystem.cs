@@ -38,9 +38,11 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
     private readonly NavigationSystem? _navigation;
     private FlightSystem? _flight;
     private BuildingDestructionSystem? _buildingDestruction;
+    private BridgeDestructionSystem? _bridgeDestruction;
     private GarrisonSystem? _garrison;
     private readonly LineOfSightContext _losContext;
     private readonly StructureSplashResult[] _splashStructureResults = new StructureSplashResult[WorldState.MaxDestructibleStructures];
+    private readonly BridgeSplashResult[] _splashBridgeResults = new BridgeSplashResult[16];
     private readonly GarrisonCasualty[] _garrisonCasualtyBuffer = new GarrisonCasualty[BuildingGarrisonProfile.MaxOccupantsPerStructure];
     private DeterministicRandom? _combatRandom;
     private int _currentTick;
@@ -96,7 +98,8 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
         int maxEventsPerPlayer = DefaultMaxEventsPerPlayer,
         DeterministicRandom? combatRandom = null,
         FlightSystem? flight = null,
-        BuildingDestructionSystem? buildingDestruction = null)
+        BuildingDestructionSystem? buildingDestruction = null,
+        BridgeDestructionSystem? bridgeDestruction = null)
     {
         ArgumentNullException.ThrowIfNull(geometry);
         ArgumentNullException.ThrowIfNull(combatCatalog);
@@ -110,6 +113,7 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
         _navigation = navigation;
         _flight = flight;
         _buildingDestruction = buildingDestruction;
+        SetBridgeDestructionSystem(bridgeDestruction);
         _maxUnits = maxUnits;
         _maxSides = maxSides;
         _maxEventsPerPlayer = maxEventsPerPlayer;
@@ -1077,6 +1081,21 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                     Math.Clamp(targetPoint.Y, st.Min.Y + 0.25f, MathF.Max(st.Min.Y + 0.25f, knownMaxY - 0.1f)),
                     Math.Clamp(targetPoint.Z, st.Min.Z, st.Max.Z));
                 target2D = new Vector2(targetPoint.X, targetPoint.Z);
+            }
+            else if (world.TryGetBridgeState(targetStructure, out BridgeRuntimeState brState))
+            {
+                if (_detection.TryGetKnownBridge(player, targetStructure, out BridgeObservation knownBr) &&
+                    knownBr.State == BridgeDamageState.Destroyed)
+                {
+                    return false;
+                }
+                if ((uint)brState.BridgeIndex < (uint)_geometry.Bridges.Count)
+                {
+                    BridgeStructure bridge = _geometry.Bridges[brState.BridgeIndex];
+                    Vector2 clamped2D = BridgeDestructionSystem.ClosestPointOnBridge2D(bridge, target2D);
+                    targetPoint = new Vector3(clamped2D.X, bridge.GetHeight(clamped2D) + 0.15f, clamped2D.Y);
+                    target2D = clamped2D;
+                }
             }
             else if (!_geometry.TryGetStructureIndex(targetStructure, out _))
             {
@@ -2585,6 +2604,32 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
             }
         }
 
+        if (_bridgeDestruction is not null && projectile.StructuralDamage > 0)
+        {
+            int affectedBridges = _bridgeDestruction.ApplySplashDamage(
+                world,
+                tick,
+                projectile.Target,
+                splashRadius,
+                projectile.StructuralDamage,
+                _splashBridgeResults);
+
+            for (int b = 0; b < affectedBridges; b++)
+            {
+                BridgeSplashResult br = _splashBridgeResults[b];
+                RecordBridgeImpactEvent(
+                    tick,
+                    projectile.PresentationId,
+                    default,
+                    projectile.ShooterOwner,
+                    br.Id,
+                    projectile.Origin,
+                    br.ImpactPoint,
+                    br.Destroyed,
+                    world);
+            }
+        }
+
         float shotDistance = Vector2.Distance(
             new Vector2(projectile.Origin.X, projectile.Origin.Z),
             impact2D);
@@ -3070,6 +3115,20 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                 cs.AttackGroundTarget = targetPoint;
             }
         }
+        else if (targetStructure != default &&
+                 world.TryGetBridgeState(targetStructure, out _) &&
+                 _detection.TryGetKnownBridge(attacker.Owner, targetStructure, out BridgeObservation knownBridge) &&
+                 knownBridge.State == BridgeDamageState.Destroyed)
+        {
+            cs.HasAttackGroundOrder = false;
+            cs.AttackGroundTarget = default;
+            cs.AttackGroundStructureId = default;
+            cs.Status = AttackExecutionStatus.None;
+            cs.PursuitDestination = Vector2.Zero;
+            cs.LastPursuitRequestTick = -1;
+            world.SetCombatState(attacker.Id, cs);
+            return;
+        }
 
         Vector2 target2D = new(targetPoint.X, targetPoint.Z);
         TurnWeaponToward(ref cs, in profile, attacker.Moving, attacker.Position, target2D);
@@ -3214,7 +3273,8 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
             }
         }
 
-        if (_buildingDestruction is not null && targetStructure != default && weapon.StructuralDamage > 0)
+        if (_buildingDestruction is not null && targetStructure != default && weapon.StructuralDamage > 0 &&
+            world.TryGetDestructibleStructure(targetStructure, out _))
         {
             if (_buildingDestruction.ApplyDirectHit(
                     world,
@@ -3258,8 +3318,66 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                 }
             }
         }
+        else if (_bridgeDestruction is not null && targetStructure != default && weapon.StructuralDamage > 0 &&
+                 world.TryGetBridgeState(targetStructure, out _))
+        {
+            if (_bridgeDestruction.ApplyDirectHit(
+                    world,
+                    tick,
+                    targetStructure,
+                    impactPoint,
+                    weapon.StructuralDamage,
+                    out _,
+                    out bool bridgeDestroyed))
+            {
+                RecordBridgeImpactEvent(
+                    tick,
+                    weapon.PresentationId,
+                    attacker.Id,
+                    attacker.Owner,
+                    targetStructure,
+                    muzzlePos,
+                    impactPoint,
+                    bridgeDestroyed,
+                    world);
+
+                if (bridgeDestroyed && _detection.IsBridgeObservedBy(attacker.Owner, targetStructure, world))
+                {
+                    cs.HasAttackGroundOrder = false;
+                    cs.AttackGroundTarget = default;
+                    cs.AttackGroundStructureId = default;
+                    cs.Status = cs.Ammunition <= 0 ? AttackExecutionStatus.NoAmmo : AttackExecutionStatus.None;
+                }
+            }
+        }
         else if (targetStructure == default)
         {
+            if (_bridgeDestruction is not null && weapon.StructuralDamage > 0)
+            {
+                float splashR = MathF.Max(weapon.SplashRadius, 4.5f);
+                int hitBridges = _bridgeDestruction.ApplySplashDamage(
+                    world,
+                    tick,
+                    impactPoint,
+                    splashR,
+                    weapon.StructuralDamage,
+                    _splashBridgeResults);
+                for (int b = 0; b < hitBridges; b++)
+                {
+                    BridgeSplashResult br = _splashBridgeResults[b];
+                    RecordBridgeImpactEvent(
+                        tick,
+                        weapon.PresentationId,
+                        attacker.Id,
+                        attacker.Owner,
+                        br.Id,
+                        muzzlePos,
+                        br.ImpactPoint,
+                        br.Destroyed,
+                        world);
+                }
+            }
+
             // Pure ground-point AttackGround fires a single shot and returns the unit to normal auto-fire
             cs.HasAttackGroundOrder = false;
             cs.AttackGroundTarget = default;
@@ -3390,6 +3508,79 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                     candidate.Owner,
                     shotDistance);
             }
+        }
+    }
+
+    public void SetBridgeDestructionSystem(BridgeDestructionSystem? bridgeDestruction)
+    {
+        _bridgeDestruction = bridgeDestruction;
+        if (_bridgeDestruction is not null)
+        {
+            _bridgeDestruction.OnUnitLostToCollapse = HandleUnitLostToBridgeCollapse;
+        }
+    }
+
+    private void HandleUnitLostToBridgeCollapse(WorldState world, int tick, EntityId victimId, Vector3 dropPos)
+    {
+        if (!world.TryGetUnit(victimId, out UnitState victim))
+            return;
+
+        uint eventId = _nextEventId++;
+        if (_nextEventId == 0) _nextEventId = 1;
+
+        for (int p = 1; p <= _maxSides; p++)
+        {
+            if (p == victim.Owner || _detection.IsEntityObservedBy(p, victimId))
+            {
+                AppendEvent(p, new CombatEventObservation(
+                    eventId,
+                    tick,
+                    CombatEventKind.UnitDestroyed,
+                    0,
+                    dropPos,
+                    dropPos,
+                    p == victim.Owner ? victimId : default,
+                    HitResult.Penetrated));
+            }
+        }
+
+        TotalUnitsDestroyed++;
+        world.RemoveUnit(victimId);
+    }
+
+    private void RecordBridgeImpactEvent(
+        int tick,
+        ushort presentationId,
+        EntityId shooterId,
+        int shooterOwner,
+        StructureId bridgeId,
+        Vector3 origin,
+        Vector3 impactPoint,
+        bool isDestroyed,
+        WorldState world)
+    {
+        uint eventId = _nextEventId++;
+        if (_nextEventId == 0) _nextEventId = 1;
+        CombatEventKind kind = isDestroyed ? CombatEventKind.BridgeDestroyed : CombatEventKind.BridgeDamaged;
+
+        for (int p = 1; p <= _maxSides; p++)
+        {
+            if (!_detection.IsBridgeObservedBy(p, bridgeId, world))
+                continue;
+
+            bool shooterVisible = p == shooterOwner ||
+                (shooterId.Value != 0 && _detection.IsEntityObservedBy(p, shooterId));
+            Vector3 safeOrigin = shooterVisible ? origin : impactPoint;
+
+            AppendEvent(p, CombatEventObservation.ForStructure(
+                eventId,
+                tick,
+                kind,
+                presentationId,
+                safeOrigin,
+                impactPoint,
+                bridgeId,
+                isDestroyed ? HitResult.Penetrated : HitResult.None));
         }
     }
 

@@ -11,9 +11,9 @@ public sealed class BuildingDestructionNetworkTests
     [Fact]
     public void WireProtocolV32_RoundTripsAttackGroundStructuresAndCollapseEvents_AndRejectsInvalidAndV31Handshake()
     {
-        Assert.Equal(33, MatchSetup.CurrentProtocolVersion);
-        Assert.Equal(33, WireProtocol.Version);
-        Assert.Equal(56, WireProtocol.SnapshotHeaderSize);
+        Assert.Equal(34, MatchSetup.CurrentProtocolVersion);
+        Assert.Equal(34, WireProtocol.Version);
+        Assert.Equal(58, WireProtocol.SnapshotHeaderSize);
         Assert.Equal(8, WireProtocol.StructureSize);
         Assert.Equal(256, WireProtocol.MaxStructures);
         Assert.Equal(30, WireProtocol.AttackGroundSize);
@@ -142,7 +142,7 @@ public sealed class BuildingDestructionNetworkTests
 
         // Out-of-range CombatEventKind
         snapBuf.AsSpan(0, snapLen).CopyTo(badBuf);
-        badBuf[WireProtocol.SnapshotHeaderSize + 8] = (byte)CombatEventKind.StructureCollapsed + 1;
+        badBuf[WireProtocol.SnapshotHeaderSize + 8] = (byte)CombatEventKind.BridgeDestroyed + 1;
         Assert.False(new ClientReplica().TryApply(badBuf));
 
         // 3. Handshake rejects legacy v31 client connecting to v32 server

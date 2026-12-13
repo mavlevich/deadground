@@ -43,6 +43,10 @@ internal static class ParticleEffects
     private static QuadMesh? _additiveFireDrawPass;
     private static QuadMesh? _additiveSparkDrawPass;
     private static QuadMesh? _waterWakeDrawPass;
+    private static QuadMesh? _waterSplashDrawPass;
+    private static ParticleProcessMaterial? _waterSplashPlumeProcess;
+    private static ParticleProcessMaterial? _waterSplashSprayProcess;
+    private static ParticleProcessMaterial? _concreteCollapseDustProcess;
     private static CurveTexture? _waterWakeSize;
     private static GradientTexture1D? _waterWakeColor;
 
@@ -402,6 +406,123 @@ void fragment() {
             EmissionBoxExtents = boxExtents,
         },
         WaterWakeDrawPass);
+
+    private static QuadMesh WaterSplashDrawPass => _waterSplashDrawPass ??= BuildWaterSplashDrawPass();
+
+    private static QuadMesh BuildWaterSplashDrawPass()
+    {
+        StandardMaterial3D mat = new()
+        {
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.PerPixel,
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
+            Roughness = 0.85f,
+            VertexColorUseAsAlbedo = true,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
+            BillboardMode = BaseMaterial3D.BillboardModeEnum.Particles,
+            BillboardKeepScale = true,
+            AlbedoTexture = CloudPuff,
+            RenderPriority = 0,
+            NoDepthTest = false,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled
+        };
+        return new QuadMesh
+        {
+            Size = Vector2.One,
+            Material = mat
+        };
+    }
+
+    // Tall, cohesive aerated white-water geyser column kicked up by shells, rockets, or falling bridge spans hitting water.
+    internal static GpuParticles3D CreateWaterSplashPlume() => CreateEmitter(
+        "WaterSplashPlume",
+        oneShot: true,
+        amount: 52,
+        lifetime: 1.75f,
+        explosiveness: 0.88f,
+        _waterSplashPlumeProcess ??= new ParticleProcessMaterial
+        {
+            Direction = new Vector3(0f, 1f, 0f),
+            Spread = 13f,
+            InitialVelocityMin = 6.0f,
+            InitialVelocityMax = 14.5f,
+            DampingMin = 1.2f,
+            DampingMax = 2.2f,
+            Gravity = new Vector3(0f, -15.5f, 0f),
+            AngleMin = -180f,
+            AngleMax = 180f,
+            AngularVelocityMin = -24f,
+            AngularVelocityMax = 24f,
+            ScaleMin = 2.4f,
+            ScaleMax = 4.8f,
+            ScaleCurve = Grow(0.42f),
+            ColorRamp = Fade(new Color(0.84f, 0.89f, 0.90f, 0.62f)),
+            EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Sphere,
+            EmissionSphereRadius = 0.95f,
+        },
+        WaterSplashDrawPass);
+
+    // Dense low mist wall and frothy collar hugging the waterline around a water impact (zero sparse dot spray).
+    internal static GpuParticles3D CreateWaterSplashSpray() => CreateEmitter(
+        "WaterSplashSpray",
+        oneShot: true,
+        amount: 42,
+        lifetime: 1.45f,
+        explosiveness: 0.92f,
+        _waterSplashSprayProcess ??= new ParticleProcessMaterial
+        {
+            Direction = new Vector3(0f, 0.38f, 0f),
+            Spread = 52f,
+            InitialVelocityMin = 1.6f,
+            InitialVelocityMax = 4.8f,
+            DampingMin = 2.4f,
+            DampingMax = 3.8f,
+            Gravity = new Vector3(0f, -9.5f, 0f),
+            AngleMin = -180f,
+            AngleMax = 180f,
+            AngularVelocityMin = -28f,
+            AngularVelocityMax = 28f,
+            ScaleMin = 2.2f,
+            ScaleMax = 4.4f,
+            ScaleCurve = Grow(0.48f),
+            ColorRamp = Fade(new Color(0.80f, 0.86f, 0.88f, 0.42f)),
+            EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Ring,
+            EmissionRingRadius = 1.4f,
+            EmissionRingInnerRadius = 0.35f,
+            EmissionRingHeight = 0.20f,
+            EmissionRingAxis = Vector3.Up,
+        },
+        WaterSplashDrawPass);
+
+    // Wide rolling pale-grey pulverized concrete dust cloud billowing off fractured bridge piers and collapsing spans.
+    internal static GpuParticles3D CreateConcreteCollapseDust() => CreateEmitter(
+        "ConcreteCollapseDust",
+        oneShot: true,
+        amount: 46,
+        lifetime: 5.8f,
+        explosiveness: 0.86f,
+        _concreteCollapseDustProcess ??= new ParticleProcessMaterial
+        {
+            Direction = new Vector3(0f, 0.55f, 0f),
+            Spread = 78f,
+            InitialVelocityMin = 1.8f,
+            InitialVelocityMax = 6.2f,
+            DampingMin = 2.4f,
+            DampingMax = 4.2f,
+            Gravity = new Vector3(0.35f, 0.42f, 0.25f),
+            AngleMin = -180f,
+            AngleMax = 180f,
+            AngularVelocityMin = -18f,
+            AngularVelocityMax = 18f,
+            ScaleMin = 3.8f,
+            ScaleMax = 7.6f,
+            ScaleCurve = Grow(0.45f),
+            ColorRamp = Fade(new Color(0.74f, 0.72f, 0.68f, 0.54f)),
+            EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Sphere,
+            EmissionSphereRadius = 2.4f,
+        },
+        WaterSplashDrawPass,
+        visibilityHalfExtent: 90f);
 
     // Cohesive lingering diesel/compartment flame rising from engine deck or turret hatches.
     internal static GpuParticles3D CreateWreckFire() => CreateEmitter(

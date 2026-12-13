@@ -1,4 +1,5 @@
 using System.IO;
+using DeadGround.Engine;
 using DeadGround.Rules.Ops;
 using Godot;
 using NumericsVector2 = System.Numerics.Vector2;
@@ -71,6 +72,63 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
     private readonly Node3D?[] _panelkaLodRoots = new Node3D?[3];
     private int _panelkaLodLevel;
     private int _panelkaSectionCount;
+    private sealed class BridgeVisualState
+    {
+        internal StructureId Id;
+        internal Node3D BridgeRoot = null!;
+        internal Vector3 PA;
+        internal Vector3 PB;
+        internal Vector3 AxisX;
+        internal Vector3 AxisY;
+        internal Vector3 AxisZ;
+        internal Basis DeckBasis;
+        internal float Length;
+        internal float DeckWidth;
+        internal float RoadwayWidth;
+        internal float SlabThickness;
+        internal float GirderHeight;
+        internal float ArchHalfSpan;
+        internal bool IsMainHighway;
+        internal StandardMaterial3D ConcreteMat = null!;
+        internal StandardMaterial3D WetConcreteMat = null!;
+        internal StandardMaterial3D SteelMat = null!;
+        internal StandardMaterial3D CharredSteelMat = null!;
+        internal StandardMaterial3D DarkSteelMat = null!;
+        internal ShaderMaterial? RoadMat;
+        internal readonly List<Node3D> IntactSpanNodes = [];
+        internal readonly List<Node3D> CollapsingArchNodes = [];
+        internal readonly Node3D?[] ArchSections = new Node3D?[4];
+        internal readonly Vector3[] ArchSectionPivots = new Vector3[4];
+        internal Vector3 ArchHingeWest;
+        internal Vector3 ArchHingeEast;
+        internal BridgeDamageState AppliedState = BridgeDamageState.Intact;
+        internal Node3D? DamagedRoot;
+        internal Node3D? DestroyedRoot;
+        internal Node3D? HingePivotA;
+        internal Node3D? HingePivotB;
+        internal Node3D? MidWreckNode;
+        internal Node3D? WaterFoamRoot;
+        internal Basis HingeStartBasisA;
+        internal Basis HingeEndBasisA;
+        internal Basis HingeStartBasisB;
+        internal Basis HingeEndBasisB;
+        internal Vector3 MidWreckStartPos;
+        internal Vector3 MidWreckEndPos;
+        internal Vector3 SplashPosA;
+        internal Vector3 SplashPosB;
+        internal Vector3 ArchSplashWest;
+        internal Vector3 ArchSplashEast;
+        internal float CollapseAnimTime = -1f;
+        internal bool SecondarySplashFired;
+        internal bool ArchSplashWestFired;
+        internal bool ArchSplashEastFired;
+    }
+
+    private readonly Dictionary<StructureId, BridgeVisualState> _bridgeVisuals = new(8);
+    private StandardMaterial3D[]? _bridgeCraterMaterials;
+    private ShaderMaterial? _bridgeRuinsFoamMat;
+    private int _activeBridgeCollapseCount;
+    internal Action<Vector3, Vector3, Vector3, Vector3, int>? OnBridgeCollapseWaterSplash { get; set; }
     private ForestDestructionController? _forestDestruction;
     private Material? _terrainMaterial;
     private Action<bool>? _fogEnabledHandler;
@@ -590,7 +648,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
         _reflectionIdleFrameCounter++;
         if (!firstReflFrame)
         {
-            int interval = cameraMoved ? 2 : 4;
+            int interval = _activeBridgeCollapseCount > 0 ? 1 : (cameraMoved ? 2 : 4);
             if ((_reflectionIdleFrameCounter % interval) != 0)
             {
                 _reflectionViewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Disabled;
@@ -1714,6 +1772,28 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             Roughness = 0.92f
         };
 
+        StandardMaterial3D charredSteelMat = new()
+        {
+            AlbedoColor = new Color("4d575b"),
+            AlbedoTexture = tarAlb ?? concreteAlb,
+            NormalEnabled = (tarNrm ?? concreteNrm) is not null,
+            NormalTexture = tarNrm ?? concreteNrm,
+            NormalScale = 0.52f,
+            Uv1Triplanar = true,
+            Uv1Scale = new Vector3(0.28f, 0.28f, 0.28f),
+            Roughness = 0.76f,
+            Metallic = 0.24f
+        };
+
+        // Pre-cache bridge blast crater materials and river-eddy foam shader once at load (zero collapse-frame allocs)
+        ParticleEffects.CraterDecalTextures[] craterVariants = ParticleEffects.CraterDecalVariants;
+        _bridgeCraterMaterials = new StandardMaterial3D[craterVariants.Length];
+        for (int ci = 0; ci < craterVariants.Length; ci++)
+        {
+            _bridgeCraterMaterials[ci] = CreateBridgeCraterMaterial(ci);
+        }
+        _bridgeRuinsFoamMat = CreateBridgeRuinsFoamMaterial();
+
         foreach (UstyePlanData.Crossing crossing in _plan.Crossings)
         {
             Node3D bridgeRoot = new() { Name = $"Bridge_{crossing.Id}" };
@@ -1779,8 +1859,12 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             wetConcreteSt.Begin(Mesh.PrimitiveType.Triangles);
             SurfaceTool steelSt = new();
             steelSt.Begin(Mesh.PrimitiveType.Triangles);
-            SurfaceTool archSteelSt = new();
-            archSteelSt.Begin(Mesh.PrimitiveType.Triangles);
+            SurfaceTool[] archSectionSt = new SurfaceTool[4];
+            for (int asi = 0; asi < 4; asi++)
+            {
+                archSectionSt[asi] = new SurfaceTool();
+                archSectionSt[asi].Begin(Mesh.PrimitiveType.Triangles);
+            }
             SurfaceTool darkSteelSt = new();
             darkSteelSt.Begin(Mesh.PrimitiveType.Triangles);
             SurfaceTool jointSteelSt = new();
@@ -1892,6 +1976,8 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
 
                     for (int si = 0; si < archSegments; si++)
                     {
+                        int secIdx = Math.Clamp(si / 4, 0, 3);
+                        SurfaceTool secArchSt = archSectionSt[secIdx];
                         float u0 = (float)si / archSegments * 2f - 1f;
                         float u1 = (float)(si + 1) / archSegments * 2f - 1f;
                         float x0 = u0 * archHalfSpan;
@@ -1900,7 +1986,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                         float y1 = curbHeight + archRise * (1f - u1 * u1);
                         Vector3 p0 = topCenter + axisX * x0 + axisY * y0 + axisZ * zArch;
                         Vector3 p1 = topCenter + axisX * x1 + axisY * y1 + axisZ * zArch;
-                        AppendBridgeStrut(archSteelSt, p0, p1, 0.96f, 0.72f, axisZ);
+                        AppendBridgeStrut(secArchSt, p0, p1, 0.96f, 0.72f, axisZ);
 
                         // Vertical steel hanger cables/rods with deck tie gussets
                         if (si > 0 && si < archSegments)
@@ -1909,7 +1995,7 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                             AppendBridgeBox(darkSteelSt, deckBasis,
                                 (p0 + deckAnchor) * 0.5f,
                                 new Vector3(0.20f, y0 - curbHeight, 0.20f));
-                            AppendBridgeBox(archSteelSt, deckBasis,
+                            AppendBridgeBox(secArchSt, deckBasis,
                                 deckAnchor + axisY * 0.28f,
                                 new Vector3(0.56f, 0.56f, 0.42f));
                         }
@@ -1932,12 +2018,14 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                     {
                         for (int si = 3; si <= archSegments - 3; si++)
                         {
+                            int braceSecIdx = Math.Clamp(si / 4, 0, 3);
+                            SurfaceTool secBraceSt = archSectionSt[braceSecIdx];
                             float u = (float)si / archSegments * 2f - 1f;
                             float xB = u * archHalfSpan;
                             float yB = curbHeight + archRise * (1f - u * u);
                             if (yB < 6.8f) continue;
 
-                            AppendBridgeBox(archSteelSt, deckBasis,
+                            AppendBridgeBox(secBraceSt, deckBasis,
                                 topCenter + axisX * xB + axisY * yB,
                                 new Vector3(0.48f, 0.44f, deckWidth - 1.04f));
 
@@ -1952,8 +2040,8 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
                                     Vector3 fr = topCenter + axisX * xB + axisY * yB + axisZ * (deckWidth * 0.5f - 0.52f);
                                     Vector3 bl = topCenter + axisX * xNext + axisY * yNext - axisZ * (deckWidth * 0.5f - 0.52f);
                                     Vector3 br = topCenter + axisX * xNext + axisY * yNext + axisZ * (deckWidth * 0.5f - 0.52f);
-                                    AppendBridgeStrut(archSteelSt, fl, br, 0.26f, 0.26f, axisY);
-                                    AppendBridgeStrut(archSteelSt, fr, bl, 0.26f, 0.26f, axisY);
+                                    AppendBridgeStrut(secBraceSt, fl, br, 0.26f, 0.26f, axisY);
+                                    AppendBridgeStrut(secBraceSt, fr, bl, 0.26f, 0.26f, axisY);
                                 }
                             }
                         }
@@ -2233,13 +2321,1029 @@ public partial class UstyeMapView : Node3D, IMapShadowLayers
             AddCombinedBridgeMesh(bridgeRoot, "ConcreteDetails", concreteSt, concreteMat, castShadows: true);
             AddCombinedBridgeMesh(bridgeRoot, "WetPierCollars", wetConcreteSt, wetConcreteMat, castShadows: false, maxRange: 750f);
             AddCombinedBridgeMesh(bridgeRoot, "SteelSuperstructure", steelSt, bridgeSteelMat, castShadows: true);
-            AddCombinedBridgeMesh(bridgeRoot, "SteelArchRibs", archSteelSt, archSteelMat, castShadows: true);
+            for (int asi = 0; asi < 4; asi++)
+            {
+                AddCombinedBridgeMesh(bridgeRoot, $"SteelArchSec_{asi}", archSectionSt[asi], archSteelMat, castShadows: true);
+            }
             AddCombinedBridgeMesh(bridgeRoot, "SteelGirders", darkSteelSt, darkSteelMat, castShadows: true, maxRange: 950f);
             AddCombinedBridgeMesh(bridgeRoot, "ExpansionJoints", jointSteelSt, jointSteelMat, castShadows: false, maxRange: 650f);
             AddCombinedBridgeMesh(bridgeRoot, "BankRiprap", riprapSt, riprapMat, castShadows: false, maxRange: 800f);
             AddCombinedBridgeMesh(bridgeRoot, "HazardMarkersWhite", hazardWhiteSt, hazardWhiteMat, castShadows: false, maxRange: 600f);
             AddCombinedBridgeMesh(bridgeRoot, "HazardMarkersBlack", hazardBlackSt, hazardBlackMat, castShadows: false, maxRange: 600f);
+
+            int bridgeStructureId = crossing.Id switch
+            {
+                "CROSS-N" => 1,
+                "CROSS-C" => 2,
+                "CROSS-S" => 3,
+                _ => _bridgeVisuals.Count + 1
+            };
+            BridgeVisualState visualState = new()
+            {
+                Id = new StructureId(bridgeStructureId),
+                BridgeRoot = bridgeRoot,
+                PA = pA,
+                PB = pB,
+                AxisX = axisX,
+                AxisY = axisY,
+                AxisZ = axisZ,
+                DeckBasis = deckBasis,
+                Length = length,
+                DeckWidth = deckWidth,
+                RoadwayWidth = roadwayWidth,
+                SlabThickness = slabThickness,
+                GirderHeight = girderHeight,
+                ArchHalfSpan = archHalfSpan,
+                ArchHingeWest = topCenter - axisX * archHalfSpan,
+                ArchHingeEast = topCenter + axisX * archHalfSpan,
+                IsMainHighway = isMainHighway,
+                ConcreteMat = concreteMat,
+                WetConcreteMat = wetConcreteMat,
+                SteelMat = isMainHighway ? archSteelMat : bridgeSteelMat,
+                CharredSteelMat = charredSteelMat,
+                DarkSteelMat = darkSteelMat,
+                RoadMat = deckRoadMat
+            };
+            visualState.ArchSectionPivots[0] = topCenter - axisX * archHalfSpan;
+            visualState.ArchSectionPivots[1] = topCenter - axisX * (archHalfSpan * 0.25f) + axisY * 13.5f;
+            visualState.ArchSectionPivots[2] = topCenter + axisX * (archHalfSpan * 0.25f) + axisY * 13.5f;
+            visualState.ArchSectionPivots[3] = topCenter + axisX * archHalfSpan;
+            for (int ci = 0; ci < bridgeRoot.GetChildCount(); ci++)
+            {
+                if (bridgeRoot.GetChild(ci) is Node3D child)
+                {
+                    string childName = child.Name;
+                    if (isMainHighway && childName.StartsWith("SteelArchSec_", StringComparison.Ordinal) &&
+                        int.TryParse(childName.AsSpan("SteelArchSec_".Length), out int secIdx) &&
+                        (uint)secIdx < 4u)
+                    {
+                        visualState.ArchSections[secIdx] = child;
+                    }
+                    else if (!isMainHighway && childName == "SteelSuperstructure")
+                    {
+                        visualState.CollapsingArchNodes.Add(child);
+                    }
+                    else if (childName is "Deck" or "Roadway" or "ConcreteDetails" or "SteelSuperstructure" or "SteelGirders" or "ExpansionJoints" or "HazardMarkersWhite" or "HazardMarkersBlack")
+                    {
+                        visualState.IntactSpanNodes.Add(child);
+                    }
+                }
+            }
+            _bridgeVisuals[visualState.Id] = visualState;
         }
+    }
+
+    internal void SyncBridgeStates(ReadOnlySpan<BridgeObservation> bridges, bool snapImmediate = false)
+    {
+        for (int i = 0; i < bridges.Length; i++)
+        {
+            BridgeObservation obs = bridges[i];
+            if (_bridgeVisuals.TryGetValue(obs.Id, out BridgeVisualState? visual) && visual.AppliedState != obs.State)
+            {
+                ApplyBridgeDamageState(visual, obs.State, animateCollapse: !snapImmediate);
+            }
+        }
+    }
+
+    internal void ApplyBridgeVisualState(StructureId bridgeId, BridgeDamageState state, bool animateCollapse = false)
+    {
+        if (_bridgeVisuals.TryGetValue(bridgeId, out BridgeVisualState? visual) && visual.AppliedState != state)
+        {
+            ApplyBridgeDamageState(visual, state, animateCollapse);
+        }
+    }
+
+    internal void UpdateBridgeCollapse(double delta)
+    {
+        if (_activeBridgeCollapseCount <= 0)
+            return;
+
+        float dt = (float)delta;
+        if (dt <= 0f) return;
+
+        // Progressive 4-section structural failure (~2.55s total):
+        // 0.00..1.18s crown blowout (sections 1 & 2 snap loose and drop into mid-river)
+        // 0.14..1.42s broken roadway slabs groan & plunge into water
+        // 0.38..2.45s outer arch haunches (sections 0 & 3) lose lateral thrust and slowly buckle/topple heavily into the river!
+        const float DelayA = 0.14f;
+        const float AnimDurationA = 1.12f;
+        const float DelayB = 0.28f;
+        const float AnimDurationB = 1.22f;
+        const float AnimDurationTruss = 1.35f;
+        const float TotalDuration = 2.55f;
+
+        // Per-section progressive collapse timings: [0]=WestHaunch, [1]=WestCrown, [2]=EastCrown, [3]=EastHaunch
+        ReadOnlySpan<float> secDelays = [0.38f, 0.00f, 0.10f, 0.54f];
+        ReadOnlySpan<float> secDurations = [1.82f, 1.08f, 1.18f, 1.92f];
+
+        foreach (BridgeVisualState v in _bridgeVisuals.Values)
+        {
+            if (v.CollapseAnimTime < 0f)
+                continue;
+
+            v.CollapseAnimTime += dt;
+
+            // Progressive 4-piece arch collapse on CROSS-C: crown pieces shatter and drop cleanly into water,
+            // then outer haunches lose support and sink heavily into the river with hydrodynamic drag (no rubber bounce!).
+            for (int si = 0; si < 4; si++)
+            {
+                Node3D? secNode = v.ArchSections[si];
+                if (secNode is null) continue;
+                float uSec = Math.Clamp((v.CollapseAnimTime - secDelays[si]) / secDurations[si], 0f, 1f);
+                float easedSec = (si == 1 || si == 2) ? EaseWaterPlunge(uSec) : EaseHeavyArchTopple(uSec);
+                secNode.Visible = true;
+                secNode.Transform = ComputeArchSectionTransform(v, si, easedSec);
+            }
+
+            // Dramatic sideways buckle and gravity plunge of steel truss on secondary crossings
+            if (v.CollapsingArchNodes.Count > 0)
+            {
+                float uArch = Math.Clamp(v.CollapseAnimTime / AnimDurationTruss, 0f, 1f);
+                if (uArch >= 1f)
+                {
+                    for (int ai = 0; ai < v.CollapsingArchNodes.Count; ai++)
+                    {
+                        v.CollapsingArchNodes[ai].Visible = false;
+                        v.CollapsingArchNodes[ai].Transform = Transform3D.Identity;
+                    }
+                }
+                else
+                {
+                    float easeDrop = uArch * uArch;
+                    float easeRoll = uArch * (2f - uArch);
+                    Vector3 mid = (v.PA + v.PB) * 0.5f;
+                    float dropDist = 10.5f * easeDrop;
+                    Basis rollWorld = new Basis(v.AxisX, 0.44f * easeRoll)
+                        * new Basis(v.AxisY, 0.08f * easeRoll)
+                        * new Basis(v.AxisZ, -0.07f * easeDrop);
+                    Vector3 shiftedOrigin = mid - rollWorld * mid + Vector3.Down * dropDist;
+                    Transform3D archXform = new(rollWorld, shiftedOrigin);
+                    for (int ai = 0; ai < v.CollapsingArchNodes.Count; ai++)
+                    {
+                        v.CollapsingArchNodes[ai].Visible = true;
+                        v.CollapsingArchNodes[ai].Transform = archXform;
+                    }
+                }
+            }
+
+            // Reveal river-eddy foam collars smoothly as crown, slabs, and haunches settle into the river
+            if (v.WaterFoamRoot is not null)
+            {
+                bool showFoam = v.CollapseAnimTime >= 0.72f;
+                v.WaterFoamRoot.Visible = showFoam;
+                if (showFoam)
+                {
+                    float uF = Math.Clamp((v.CollapseAnimTime - 0.72f) / 1.15f, 0.15f, 1f);
+                    float sF = 0.45f + 0.55f * (uF * (2f - uF));
+                    for (int fi = 0; fi < v.WaterFoamRoot.GetChildCount(); fi++)
+                    {
+                        if (v.WaterFoamRoot.GetChild(fi) is Node3D fp)
+                        {
+                            fp.Scale = new Vector3(sF, sF, 1f);
+                        }
+                    }
+                }
+            }
+
+            // Asymmetric gravity-accelerated drop for West slab (HingePivotA)
+            if (v.HingePivotA is not null)
+            {
+                float uA = Math.Clamp((v.CollapseAnimTime - DelayA) / AnimDurationA, 0f, 1f);
+                float easedA = EaseBridgeDrop(uA);
+                v.HingePivotA.Basis = v.HingeStartBasisA.Slerp(v.HingeEndBasisA, easedA);
+            }
+
+            // Slightly delayed gravity-accelerated drop for East slab (HingePivotB)
+            if (v.HingePivotB is not null)
+            {
+                float uB = Math.Clamp((v.CollapseAnimTime - DelayB) / AnimDurationB, 0f, 1f);
+                float easedB = EaseBridgeDrop(uB);
+                v.HingePivotB.Basis = v.HingeStartBasisB.Slerp(v.HingeEndBasisB, easedB);
+            }
+
+            // Mid-river shattered deck falls vertically into the water
+            if (v.MidWreckNode is not null)
+            {
+                float uM = Math.Clamp(v.CollapseAnimTime / 0.78f, 0f, 1f);
+                float dropM = uM * uM;
+                v.MidWreckNode.Position = v.MidWreckStartPos.Lerp(v.MidWreckEndPos, dropM);
+            }
+
+            // Wave 1 (0.82s): broken crown sections & plunging roadway slabs slam into the river -> full splash curtain + concrete dust
+            if (!v.SecondarySplashFired && v.CollapseAnimTime >= 0.82f)
+            {
+                v.SecondarySplashFired = true;
+                Vector3 mid = (v.PA + v.PB) * 0.5f;
+                OnBridgeCollapseWaterSplash?.Invoke(v.SplashPosA, v.SplashPosB, mid, v.AxisX, 0);
+            }
+
+            // Wave 2 (1.68s): heavy West arch haunch finally slams sideways downstream (South) into the river
+            if (!v.ArchSplashWestFired && v.CollapseAnimTime >= 1.68f)
+            {
+                v.ArchSplashWestFired = true;
+                Vector3 mid = (v.PA + v.PB) * 0.5f;
+                OnBridgeCollapseWaterSplash?.Invoke(v.ArchSplashWest, v.ArchSplashEast, mid, v.AxisX, 1);
+            }
+
+            // Wave 3 (1.92s): heavy East arch haunch finally slams sideways upstream (North) into the river
+            if (!v.ArchSplashEastFired && v.CollapseAnimTime >= 1.92f)
+            {
+                v.ArchSplashEastFired = true;
+                Vector3 mid = (v.PA + v.PB) * 0.5f;
+                OnBridgeCollapseWaterSplash?.Invoke(v.ArchSplashWest, v.ArchSplashEast, mid, v.AxisX, 2);
+            }
+
+            if (v.CollapseAnimTime >= TotalDuration)
+            {
+                if (v.HingePivotA is not null) v.HingePivotA.Basis = v.HingeEndBasisA;
+                if (v.HingePivotB is not null) v.HingePivotB.Basis = v.HingeEndBasisB;
+                if (v.MidWreckNode is not null) v.MidWreckNode.Position = v.MidWreckEndPos;
+                if (v.WaterFoamRoot is not null)
+                {
+                    v.WaterFoamRoot.Visible = true;
+                    for (int fi = 0; fi < v.WaterFoamRoot.GetChildCount(); fi++)
+                    {
+                        if (v.WaterFoamRoot.GetChild(fi) is Node3D fp)
+                        {
+                            fp.Scale = Vector3.One;
+                        }
+                    }
+                }
+                for (int si = 0; si < 4; si++)
+                {
+                    Node3D? secNode = v.ArchSections[si];
+                    if (secNode is not null)
+                    {
+                        secNode.Visible = true;
+                        secNode.Transform = ComputeArchSectionTransform(v, si, 1f);
+                    }
+                }
+                for (int ai = 0; ai < v.CollapsingArchNodes.Count; ai++)
+                {
+                    v.CollapsingArchNodes[ai].Visible = false;
+                    v.CollapsingArchNodes[ai].Transform = Transform3D.Identity;
+                }
+                v.CollapseAnimTime = -1f;
+                _activeBridgeCollapseCount = Math.Max(0, _activeBridgeCollapseCount - 1);
+            }
+        }
+    }
+
+    private static Transform3D ComputeArchSectionTransform(BridgeVisualState v, int sectionIndex, float progress)
+    {
+        float p = Math.Clamp(progress, 0f, 1.05f);
+        if (p <= 0.0001f)
+            return Transform3D.Identity;
+
+        Vector3 pivot = v.ArchSectionPivots[sectionIndex];
+        float rollAngle;
+        float pitchAngle;
+        float yawAngle;
+        Vector3 worldShift;
+
+        switch (sectionIndex)
+        {
+            case 0: // West Haunch: loses crown thrust, leans slowly downstream (South) and plunges off west pier into river
+                rollAngle = 1.18f * p;
+                pitchAngle = -0.32f * p;
+                yawAngle = 0.09f * p;
+                worldShift = Vector3.Down * (5.2f * p);
+                break;
+            case 1: // West Crown: snaps loose immediately, twists sideways & plunges into mid-river channel with X-bracing exposed
+                rollAngle = 0.56f * p;
+                pitchAngle = -0.38f * p;
+                yawAngle = 0.22f * p;
+                worldShift = Vector3.Down * (15.4f * p) + v.AxisZ * (3.6f * p) - v.AxisX * (1.8f * p);
+                break;
+            case 2: // East Crown: breaks slightly later in opposite twist, crashing asymmetrically into center channel
+                rollAngle = -0.66f * p;
+                pitchAngle = 0.44f * p;
+                yawAngle = -0.26f * p;
+                worldShift = Vector3.Down * (15.8f * p) - v.AxisZ * (4.2f * p) + v.AxisX * (1.6f * p);
+                break;
+            default: // East Haunch: buckles last and heaviest upstream (North) off east pier into river
+                rollAngle = -1.24f * p;
+                pitchAngle = 0.29f * p;
+                yawAngle = -0.07f * p;
+                worldShift = Vector3.Down * (5.3f * p);
+                break;
+        }
+
+        Basis rot = new Basis(v.AxisZ, pitchAngle)
+            * new Basis(v.AxisY, yawAngle)
+            * new Basis(v.AxisX, rollAngle);
+        Vector3 origin = pivot - rot * pivot + worldShift;
+        return new Transform3D(rot, origin);
+    }
+
+    private static float EaseWaterPlunge(float u)
+    {
+        // Pure gravity acceleration into water followed by smooth hydrodynamic drag deceleration (zero rubber bounce)
+        if (u <= 0f) return 0f;
+        if (u >= 1f) return 1f;
+        if (u < 0.72f)
+        {
+            float t = u / 0.72f;
+            return 0.78f * t * t;
+        }
+        float s = (u - 0.72f) / 0.28f;
+        return 0.78f + 0.22f * (1f - (1f - s) * (1f - s));
+    }
+
+    private static float EaseHeavyArchTopple(float u)
+    {
+        // Massive steel arch starts leaning slowly under cubic/quadratic inertia, accelerates into the river,
+        // and decelerates smoothly into water drag as it comes to rest on the riverbed (zero bounce).
+        if (u <= 0f) return 0f;
+        if (u >= 1f) return 1f;
+        if (u < 0.76f)
+        {
+            float t = u / 0.76f;
+            return 0.82f * (0.35f * t * t + 0.65f * t * t * t);
+        }
+        float s = (u - 0.76f) / 0.24f;
+        return 0.82f + 0.18f * (1f - (1f - s) * (1f - s));
+    }
+
+    private static float EaseBridgeDrop(float u)
+    {
+        // Gravity acceleration followed by a subtle damped structural settle when hitting water/bed
+        if (u < 0.86f)
+        {
+            float t = u / 0.86f;
+            return t * t * 1.03f;
+        }
+        float s = (u - 0.86f) / 0.14f;
+        return 1.03f - 0.03f * (3f * s * s - 2f * s * s * s);
+    }
+
+    private void ApplyBridgeDamageState(BridgeVisualState visual, BridgeDamageState newState, bool animateCollapse)
+    {
+        visual.AppliedState = newState;
+
+        if (newState == BridgeDamageState.Damaged)
+        {
+            if (visual.DamagedRoot is null)
+            {
+                visual.DamagedRoot = BuildDamagedBridgeOverlay(visual);
+                visual.BridgeRoot.AddChild(visual.DamagedRoot);
+            }
+            visual.DamagedRoot.Visible = true;
+            return;
+        }
+
+        if (newState == BridgeDamageState.Destroyed)
+        {
+            for (int i = 0; i < visual.IntactSpanNodes.Count; i++)
+            {
+                visual.IntactSpanNodes[i].Visible = false;
+            }
+            if (visual.DamagedRoot is not null)
+            {
+                visual.DamagedRoot.Visible = false;
+            }
+            if (visual.DestroyedRoot is null)
+            {
+                visual.DestroyedRoot = BuildDestroyedBridgeRuins(visual);
+                visual.BridgeRoot.AddChild(visual.DestroyedRoot);
+            }
+            visual.DestroyedRoot.Visible = true;
+
+            if (animateCollapse)
+            {
+                // Exclude collapsing arch sections from planar water reflection while plunging below Y=2.0m
+                // so the mirrored reflection camera never projects submerged steel upside-down on the river.
+                for (int si = 0; si < 4; si++)
+                {
+                    Node3D? secNode = visual.ArchSections[si];
+                    if (secNode is not null)
+                    {
+                        secNode.Transform = Transform3D.Identity;
+                        secNode.Visible = true;
+                        if (secNode is VisualInstance3D viS) viS.Layers = ReflectionExcludeLayer;
+                    }
+                }
+                for (int ai = 0; ai < visual.CollapsingArchNodes.Count; ai++)
+                {
+                    visual.CollapsingArchNodes[ai].Transform = Transform3D.Identity;
+                    visual.CollapsingArchNodes[ai].Visible = true;
+                    if (visual.CollapsingArchNodes[ai] is VisualInstance3D viA) viA.Layers = ReflectionExcludeLayer;
+                }
+                if (visual.HingePivotA is not null) visual.HingePivotA.Basis = visual.HingeStartBasisA;
+                if (visual.HingePivotB is not null) visual.HingePivotB.Basis = visual.HingeStartBasisB;
+                if (visual.MidWreckNode is not null) visual.MidWreckNode.Position = visual.MidWreckStartPos;
+                if (visual.WaterFoamRoot is not null)
+                {
+                    visual.WaterFoamRoot.Visible = false;
+                }
+                if (visual.CollapseAnimTime < 0f)
+                {
+                    _activeBridgeCollapseCount++;
+                }
+                visual.CollapseAnimTime = 0f;
+                visual.SecondarySplashFired = false;
+                visual.ArchSplashWestFired = false;
+                visual.ArchSplashEastFired = false;
+            }
+            else
+            {
+                for (int si = 0; si < 4; si++)
+                {
+                    Node3D? secNode = visual.ArchSections[si];
+                    if (secNode is not null)
+                    {
+                        secNode.Visible = true;
+                        secNode.Transform = ComputeArchSectionTransform(visual, si, 1f);
+                        if (secNode is VisualInstance3D viS) viS.Layers = ReflectionExcludeLayer;
+                    }
+                }
+                for (int ai = 0; ai < visual.CollapsingArchNodes.Count; ai++)
+                {
+                    visual.CollapsingArchNodes[ai].Visible = false;
+                    visual.CollapsingArchNodes[ai].Transform = Transform3D.Identity;
+                }
+                if (visual.HingePivotA is not null) visual.HingePivotA.Basis = visual.HingeEndBasisA;
+                if (visual.HingePivotB is not null) visual.HingePivotB.Basis = visual.HingeEndBasisB;
+                if (visual.MidWreckNode is not null) visual.MidWreckNode.Position = visual.MidWreckEndPos;
+                if (visual.WaterFoamRoot is not null)
+                {
+                    visual.WaterFoamRoot.Visible = true;
+                    for (int fi = 0; fi < visual.WaterFoamRoot.GetChildCount(); fi++)
+                    {
+                        if (visual.WaterFoamRoot.GetChild(fi) is Node3D fp)
+                        {
+                            fp.Scale = Vector3.One;
+                        }
+                    }
+                }
+                visual.CollapseAnimTime = -1f;
+                visual.SecondarySplashFired = true;
+                visual.ArchSplashWestFired = true;
+                visual.ArchSplashEastFired = true;
+            }
+        }
+    }
+
+    private static ShaderMaterial CreateBridgeRuinsFoamMaterial()
+    {
+        Shader shader = new()
+        {
+            Code = """
+shader_type spatial;
+render_mode depth_draw_never, cull_disabled, diffuse_lambert;
+
+float hash21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.5);
+    return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+void fragment() {
+    vec2 centered = (UV - 0.5) * 2.0;
+    float r = length(centered);
+    float radial = smoothstep(1.0, 0.30, r);
+    float ring = smoothstep(0.14, 0.46, r) * smoothstep(1.0, 0.58, r);
+    vec2 flow_uv = UV * vec2(6.5, 5.2) + vec2(0.0, -TIME * 0.26);
+    float n1 = vnoise(flow_uv);
+    float n2 = vnoise(flow_uv * 2.4 + vec2(TIME * 0.14, -TIME * 0.40));
+    float lacy = smoothstep(0.42, 0.82, n1 * 0.58 + n2 * 0.42);
+    float wave_ripple = 0.5 + 0.5 * sin(r * 16.0 - TIME * 2.2 + n1 * 3.0);
+    float alpha = (radial * lacy * 0.28 + ring * wave_ripple * lacy * 0.20) * smoothstep(1.0, 0.72, r);
+    ALBEDO = mix(vec3(0.55, 0.62, 0.62), vec3(0.80, 0.84, 0.85), lacy);
+    ROUGHNESS = 0.72;
+    SPECULAR = 0.22;
+    ALPHA = clamp(alpha, 0.0, 0.28);
+}
+"""
+        };
+        return new ShaderMaterial
+        {
+            Shader = shader,
+            RenderPriority = -54
+        };
+    }
+
+    private static StandardMaterial3D CreateBridgeCraterMaterial(int variantIndex)
+    {
+        ParticleEffects.CraterDecalTextures[] variants = ParticleEffects.CraterDecalVariants;
+        ParticleEffects.CraterDecalTextures tex = variants[Math.Abs(variantIndex) % variants.Length];
+        return new StandardMaterial3D
+        {
+            AlbedoTexture = tex.Albedo,
+            NormalEnabled = true,
+            NormalTexture = tex.Normal,
+            NormalScale = 1.15f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
+            Roughness = 0.94f,
+            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Lambert,
+            RenderPriority = -20
+        };
+    }
+
+    private StandardMaterial3D GetCachedBridgeCraterMaterial(int variantIndex)
+    {
+        if (_bridgeCraterMaterials is not null && _bridgeCraterMaterials.Length > 0)
+        {
+            return _bridgeCraterMaterials[Math.Abs(variantIndex) % _bridgeCraterMaterials.Length];
+        }
+        return CreateBridgeCraterMaterial(variantIndex);
+    }
+
+    private Node3D BuildDamagedBridgeOverlay(BridgeVisualState v)
+    {
+        Node3D root = new() { Name = "DamagedOverlay" };
+        SurfaceTool rubbleSt = new();
+        rubbleSt.Begin(Mesh.PrimitiveType.Triangles);
+
+        Vector3 mid = (v.PA + v.PB) * 0.5f;
+        float halfW = v.RoadwayWidth * 0.34f;
+        // 4 organic circular shell craters + scattered chipped concrete spall chunks (zero boxy black rectangles)
+        (float AlongFrac, float AcrossFrac, float Diameter, float Yaw)[] craters =
+        [
+            (-0.14f, -0.32f, 5.2f, 0.4f),
+            (-0.02f,  0.26f, 6.4f, 1.9f),
+            ( 0.08f, -0.18f, 4.6f, 3.1f),
+            ( 0.17f,  0.34f, 4.9f, 5.2f),
+        ];
+
+        for (int i = 0; i < craters.Length; i++)
+        {
+            var cr = craters[i];
+            Vector3 c = mid + v.AxisX * (cr.AlongFrac * v.Length) + v.AxisZ * (cr.AcrossFrac * halfW) + v.AxisY * 0.055f;
+            MeshInstance3D craterMesh = new()
+            {
+                Name = $"DamageCrater_{i}",
+                Mesh = new QuadMesh { Size = new Vector2(cr.Diameter, cr.Diameter) },
+                MaterialOverride = GetCachedBridgeCraterMaterial(i + v.Id.Value),
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                Transform = new Transform3D(
+                    v.DeckBasis * new Basis(Vector3.Up, cr.Yaw) * new Basis(Vector3.Right, -Mathf.Pi * 0.5f),
+                    c)
+            };
+            root.AddChild(craterMesh);
+
+            // Small irregular concrete spall chunks thrown around each blast rim
+            for (int r = 0; r < 3; r++)
+            {
+                float ang = cr.Yaw + r * 2.1f;
+                Vector3 off = (v.AxisX * MathF.Cos(ang) + v.AxisZ * MathF.Sin(ang)) * (cr.Diameter * 0.36f);
+                Basis rb = v.DeckBasis * Basis.FromEuler(new Vector3(r * 0.3f, ang, (r - 1) * 0.25f));
+                AppendBridgeBox(rubbleSt, rb, c + off + v.AxisY * 0.12f, new Vector3(0.55f + r * 0.18f, 0.22f, 0.48f + (r % 2) * 0.20f));
+            }
+        }
+
+        AddCombinedBridgeMesh(root, "DamageRubble", rubbleSt, v.ConcreteMat, castShadows: false, maxRange: 850f);
+        return root;
+    }
+
+    private Node3D BuildDestroyedBridgeRuins(BridgeVisualState v)
+    {
+        Node3D root = new() { Name = "DestroyedSpan" };
+
+        SurfaceTool staticConcreteSt = new();
+        staticConcreteSt.Begin(Mesh.PrimitiveType.Triangles);
+        SurfaceTool staticSteelSt = new();
+        staticSteelSt.Begin(Mesh.PrimitiveType.Triangles);
+        SurfaceTool staticDarkSteelSt = new();
+        staticDarkSteelSt.Begin(Mesh.PrimitiveType.Triangles);
+
+        Vector3 mid = (v.PA + v.PB) * 0.5f;
+        float waterY = 2.0f;
+
+        // Locate exact bank/channel-pier break distances by sampling terrain along the bridge span
+        // so dry-land approach viaducts stay standing and ONLY the center river span collapses into water.
+        float FindShoreBreakDistance(Vector3 startPt, Vector3 inwardDir)
+        {
+            float maxSearch = v.Length * 0.40f;
+            float found = v.Length * 0.28f;
+            for (float d = 12f; d <= maxSearch; d += 2.0f)
+            {
+                Vector3 probe = startPt + inwardDir * d;
+                if (_plan.SampleTerrainElevation(probe.X, probe.Z) < waterY + 0.35f)
+                {
+                    found = Math.Clamp(d + 2.0f, 16f, maxSearch);
+                    break;
+                }
+            }
+            return found;
+        }
+
+        // On CROSS-C, snap the fracture directly to the two monumental channel arch piers (+/- ArchHalfSpan)
+        // so the standing piers, concrete pilasters, and approach streetlamps never jump when the span collapses.
+        // On truss bridges, sample terrain elevation to locate the exact riverbank break line.
+        float stubLenA;
+        float stubLenB;
+        if (v.IsMainHighway && v.ArchHalfSpan > 10f)
+        {
+            float archPierDist = MathF.Max(18f, v.Length * 0.5f - v.ArchHalfSpan);
+            stubLenA = archPierDist;
+            stubLenB = archPierDist;
+        }
+        else
+        {
+            stubLenA = FindShoreBreakDistance(v.PA, v.AxisX) - 1.5f;
+            stubLenB = FindShoreBreakDistance(v.PB, -v.AxisX) + 4.0f;
+        }
+        float riverGap = MathF.Max(28f, v.Length - stubLenA - stubLenB);
+        float plungeLenA = Math.Clamp(riverGap * 0.40f, 16f, 36f);
+        float plungeLenB = Math.Clamp(riverGap * 0.31f, 13f, 28f);
+        float curbW = v.IsMainHighway ? 1.30f : 0.65f;
+
+        // 1. Both surviving dry-bank approach viaducts + jagged fractured lips + hinged plunging spans
+        for (int endSign = -1; endSign <= 1; endSign += 2)
+        {
+            bool isWest = endSign < 0;
+            Vector3 endPt = isWest ? v.PA : v.PB;
+            Vector3 inward = isWest ? v.AxisX : -v.AxisX;
+            float stubLen = isWest ? stubLenA : stubLenB;
+            float plungeLen = isWest ? plungeLenA : plungeLenB;
+            Vector3 stubEndPt = endPt + inward * stubLen;
+
+            // Surviving approach deck concrete slab (recessed 3.2m back from jagged fracture fingers)
+            float solidLen = MathF.Max(8f, stubLen - 3.2f);
+            Vector3 stubCenter = endPt + inward * (solidLen * 0.5f) - v.AxisY * (v.SlabThickness * 0.5f);
+            AppendBridgeBox(staticConcreteSt, v.DeckBasis, stubCenter, new Vector3(solidLen + 0.6f, v.SlabThickness, v.DeckWidth));
+
+            // Jagged stepped concrete fracture fingers along the break lip (4 uneven strips across deck width)
+            float[] fingerExt = isWest ? [3.8f, 1.6f, 4.4f, 2.3f] : [2.1f, 4.2f, 1.4f, 3.6f];
+            float stripW = v.DeckWidth / fingerExt.Length;
+            for (int f = 0; f < fingerExt.Length; f++)
+            {
+                float zCenter = ((f + 0.5f) / fingerExt.Length - 0.5f) * v.DeckWidth;
+                float flen = fingerExt[f];
+                Vector3 fPos = endPt + inward * (solidLen + flen * 0.5f) - v.AxisY * (v.SlabThickness * 0.5f) + v.AxisZ * zCenter;
+                AppendBridgeBox(staticConcreteSt, v.DeckBasis, fPos, new Vector3(flen + 0.3f, v.SlabThickness, stripW + 0.08f));
+            }
+
+            // Under-deck girders + jagged bent steel I-beams / exposed rebar jutting past the concrete fracture lip
+            int girderCount = v.IsMainHighway ? 5 : 3;
+            float girderSpanZ = v.DeckWidth - 1.4f;
+            for (int g = 0; g < girderCount; g++)
+            {
+                float gt = girderCount > 1 ? (float)g / (girderCount - 1) - 0.5f : 0f;
+                float zG = gt * girderSpanZ;
+                float overhang = 1.6f + ((g * 3 + (isWest ? 1 : 2)) % 4) * 0.95f;
+                AppendBridgeBox(v.IsMainHighway ? staticConcreteSt : staticDarkSteelSt, v.DeckBasis,
+                    endPt + inward * (stubLen * 0.5f) - v.AxisY * (v.SlabThickness + v.GirderHeight * 0.5f) + v.AxisZ * zG,
+                    new Vector3(stubLen, v.GirderHeight, 0.42f));
+                // Bent exposed steel rebar / I-beam stub poking raggedly into the gap
+                Basis bentBarBasis = v.DeckBasis * Basis.FromEuler(new Vector3((g - 2) * 0.08f, (g % 2 == 0 ? 0.09f : -0.11f), isWest ? -0.26f : 0.28f));
+                AppendBridgeBox(staticDarkSteelSt, bentBarBasis,
+                    stubEndPt + inward * (overhang * 0.5f) - v.AxisY * (v.SlabThickness * 0.75f + 0.18f) + v.AxisZ * zG,
+                    new Vector3(overhang + 1.8f, 0.22f, 0.24f));
+            }
+
+            // Surviving asphalt wearing surface on the intact approach viaduct
+            ArrayMesh stubRoad = BuildBridgeRoadwayMesh(endPt, endPt + inward * (stubLen - 0.6f), inward, v.AxisY, v.AxisZ, stubLen - 0.6f, v.RoadwayWidth, 0.028f);
+            root.AddChild(new MeshInstance3D
+            {
+                Name = isWest ? "StubRoadA" : "StubRoadB",
+                Mesh = stubRoad,
+                MaterialOverride = v.RoadMat,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            });
+
+            // Blast crater right at the snapped fracture edge on the approach road
+            root.AddChild(new MeshInstance3D
+            {
+                Name = isWest ? "FractureCraterA" : "FractureCraterB",
+                Mesh = new QuadMesh { Size = new Vector2(v.RoadwayWidth * 0.92f, 6.2f) },
+                MaterialOverride = GetCachedBridgeCraterMaterial(isWest ? 0 : 2),
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                Transform = new Transform3D(
+                    v.DeckBasis * new Basis(Vector3.Right, -Mathf.Pi * 0.5f),
+                    stubEndPt - inward * 1.8f + v.AxisY * 0.055f)
+            });
+
+            // Raised curbs and steel guardrails along the intact approach viaduct (stopping jaggedly before fracture)
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float zCurb = side * (v.DeckWidth * 0.5f - curbW * 0.5f);
+                float sideStubLen = stubLen - (side > 0 ? (isWest ? 1.8f : 0.5f) : (isWest ? 0.4f : 2.1f));
+                AppendBridgeBox(staticConcreteSt, v.DeckBasis,
+                    endPt + inward * (sideStubLen * 0.5f) + v.AxisY * 0.13f + v.AxisZ * zCurb,
+                    new Vector3(sideStubLen, 0.26f, curbW));
+
+                float zRail = side * (v.DeckWidth * 0.5f - 0.16f);
+                float railLen = MathF.Max(4f, sideStubLen - 1.5f);
+                AppendBridgeBox(staticSteelSt, v.DeckBasis,
+                    endPt + inward * (railLen * 0.5f) + v.AxisY * 0.96f + v.AxisZ * zRail,
+                    new Vector3(railLen, 0.12f, 0.10f));
+                AppendBridgeBox(staticSteelSt, v.DeckBasis,
+                    endPt + inward * (railLen * 0.5f) + v.AxisY * 0.56f + v.AxisZ * zRail,
+                    new Vector3(railLen, 0.18f, 0.08f));
+                int posts = Math.Max(3, (int)(railLen / 5.0f));
+                for (int p = 0; p <= posts; p++)
+                {
+                    float pd = (float)p / posts * railLen;
+                    AppendBridgeBox(staticSteelSt, v.DeckBasis,
+                        endPt + inward * pd + v.AxisY * 0.56f + v.AxisZ * zRail,
+                        new Vector3(0.14f, 1.05f, 0.14f));
+                }
+            }
+
+            // Standing concrete channel pier + overhanging crosshead cap directly supporting the fracture lip
+            float bedY = _plan.SampleTerrainElevation(stubEndPt.X, stubEndPt.Z);
+            float pierTopY = stubEndPt.Y - v.SlabThickness;
+            float pierBaseY = MathF.Min(bedY - 0.5f, 0.5f);
+            float pierH = MathF.Max(2.5f, pierTopY - pierBaseY);
+            AppendBridgeBox(staticConcreteSt, v.DeckBasis,
+                new Vector3(stubEndPt.X, pierBaseY + pierH * 0.5f, stubEndPt.Z),
+                new Vector3(3.4f, pierH, v.DeckWidth * 0.94f));
+            AppendBridgeBox(staticConcreteSt, v.DeckBasis,
+                new Vector3(stubEndPt.X, pierTopY - 0.45f, stubEndPt.Z),
+                new Vector3(4.3f, 0.90f, v.DeckWidth * 1.04f));
+
+            // On CROSS-C: keep the exact concrete arch-springing pilasters at both piers + surviving approach streetlamps,
+            // plus grounded sheared arch-springer stubs curving cleanly out of the concrete pilasters (zero floating bars!)
+            if (v.IsMainHighway)
+            {
+                float structuralDepth = v.SlabThickness + v.GirderHeight;
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float zArch = side * (v.DeckWidth * 0.5f - 0.52f);
+                    // Concrete arch-springing pilasters matching intact CROSS-C position
+                    AppendBridgeBox(staticConcreteSt, v.DeckBasis,
+                        stubEndPt + v.AxisY * (0.24f + 0.95f) + v.AxisZ * zArch,
+                        new Vector3(3.1f, 1.95f, 1.42f));
+                    AppendBridgeBox(staticConcreteSt, v.DeckBasis,
+                        stubEndPt - v.AxisY * (structuralDepth * 0.5f) + v.AxisZ * (side * (v.DeckWidth * 0.5f - 0.10f)),
+                        new Vector3(3.5f, structuralDepth + 0.35f, 1.15f));
+
+                    // Surviving galvanized streetlamps along the intact dry-land approach viaducts
+                    float lampSpacing = 24f;
+                    for (float dLamp = 12f; dLamp <= stubLen - 4.5f; dLamp += lampSpacing)
+                    {
+                        Vector3 lampBase = endPt + inward * dLamp + v.AxisY * 0.24f + v.AxisZ * (side * (v.DeckWidth * 0.5f - 0.34f));
+                        // Slight blast lean on the pole closest to the fracture
+                        bool nearBlast = dLamp > stubLen - 18f;
+                        Basis poleBasis = nearBlast
+                            ? v.DeckBasis * Basis.FromEuler(new Vector3(side * 0.08f, 0f, isWest ? 0.12f : -0.10f))
+                            : v.DeckBasis;
+                        AppendBridgeBox(staticConcreteSt, v.DeckBasis, lampBase + v.AxisY * 0.30f, new Vector3(0.42f, 0.60f, 0.42f));
+                        AppendBridgeBox(staticSteelSt, poleBasis, lampBase + poleBasis.Y * 3.7f, new Vector3(0.20f, 6.9f, 0.20f));
+                        AppendBridgeBox(staticSteelSt, poleBasis,
+                            lampBase + poleBasis.Y * 7.10f - poleBasis.Z * (side * 0.95f),
+                            new Vector3(0.14f, 0.14f, 1.95f));
+                        AppendBridgeBox(staticDarkSteelSt, poleBasis,
+                            lampBase + poleBasis.Y * 6.98f - poleBasis.Z * (side * 1.80f),
+                            new Vector3(0.36f, 0.16f, 0.66f));
+                    }
+                }
+            }
+
+            // 2. Animated hinged plunging center deck slab (real textured asphalt + jagged concrete + twisted steel!)
+            Vector3 hingePt = stubEndPt + inward * 0.35f - v.AxisY * 0.14f;
+            float dropY = stubEndPt.Y - (waterY - (isWest ? 1.15f : 0.65f));
+            float pitchMag = MathF.Atan2(dropY, plungeLen);
+            float signedPitch = isWest ? -pitchMag : pitchMag;
+            float rollTwist = isWest ? 0.10f : -0.14f;
+            float yawSkew = isWest ? 0.03f : -0.05f;
+
+            Basis hingeStart = v.DeckBasis;
+            Basis hingeEnd = v.DeckBasis * Basis.FromEuler(new Vector3(rollTwist, yawSkew, signedPitch));
+
+            Node3D hingePivot = new()
+            {
+                Name = isWest ? "HingePivotA" : "HingePivotB",
+                Position = hingePt,
+                Basis = hingeEnd
+            };
+            root.AddChild(hingePivot);
+
+            SurfaceTool slabConcreteSt = new();
+            slabConcreteSt.Begin(Mesh.PrimitiveType.Triangles);
+            SurfaceTool slabSteelSt = new();
+            slabSteelSt.Begin(Mesh.PrimitiveType.Triangles);
+            SurfaceTool slabDarkSteelSt = new();
+            slabDarkSteelSt.Begin(Mesh.PrimitiveType.Triangles);
+
+            // Local space of hingePivot: X is along v.AxisX (inward = +X for west, -X for east), Y is up, Z is cross-deck
+            Vector3 localInward = isWest ? Vector3.Right : Vector3.Left;
+            float mainSlabLen = plungeLen - 3.6f;
+
+            // Main concrete deck slab
+            AppendBridgeBox(slabConcreteSt, Basis.Identity,
+                localInward * (mainSlabLen * 0.5f) - Vector3.Up * (v.SlabThickness * 0.5f),
+                new Vector3(mainSlabLen, v.SlabThickness + 0.14f, v.DeckWidth * 0.96f));
+
+            // Jagged broken distal concrete fingers plunging into the water
+            float[] distalExt = isWest ? [4.2f, 1.9f, 5.1f, 2.8f] : [3.4f, 4.9f, 2.2f, 1.5f];
+            for (int f = 0; f < distalExt.Length; f++)
+            {
+                float zCenter = ((f + 0.5f) / distalExt.Length - 0.5f) * (v.DeckWidth * 0.94f);
+                float flen = distalExt[f];
+                AppendBridgeBox(slabConcreteSt, Basis.Identity,
+                    localInward * (mainSlabLen + flen * 0.5f) - Vector3.Up * (v.SlabThickness * 0.5f) + Vector3.Back * zCenter,
+                    new Vector3(flen + 0.3f, v.SlabThickness + 0.10f, stripW * 0.94f));
+            }
+
+            // REAL TEXTURED ASPHALT ROADWAY WITH WHITE LANE MARKINGS right on the plunging broken slab!
+            ArrayMesh brokenRoad = BuildBridgeRoadwayMesh(
+                Vector3.Zero,
+                localInward * (mainSlabLen + 1.2f),
+                localInward,
+                Vector3.Up,
+                isWest ? Vector3.Back : Vector3.Forward,
+                mainSlabLen + 1.2f,
+                v.RoadwayWidth,
+                0.105f);
+            hingePivot.AddChild(new MeshInstance3D
+            {
+                Name = isWest ? "PlungingRoadA" : "PlungingRoadB",
+                Mesh = brokenRoad,
+                MaterialOverride = v.RoadMat,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            });
+
+            // Circular blast craters + scattered concrete rubble chunks right on the tilted roadway
+            hingePivot.AddChild(new MeshInstance3D
+            {
+                Name = isWest ? "PlungingCraterA" : "PlungingCraterB",
+                Mesh = new QuadMesh { Size = new Vector2(6.4f, 6.4f) },
+                MaterialOverride = GetCachedBridgeCraterMaterial(isWest ? 1 : 3),
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                Transform = new Transform3D(
+                    new Basis(Vector3.Up, isWest ? 0.7f : 2.3f) * new Basis(Vector3.Right, -Mathf.Pi * 0.5f),
+                    localInward * (mainSlabLen * 0.42f) + Vector3.Up * 0.135f + Vector3.Back * (isWest ? -1.4f : 1.7f))
+            });
+
+            // Broken curbs along edges of plunging slab + protruding twisted under-deck steel I-beams
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float zCurb = side * (v.DeckWidth * 0.5f - curbW * 0.5f);
+                float cLen = mainSlabLen * (side < 0 ? 0.92f : 0.78f);
+                AppendBridgeBox(slabConcreteSt, Basis.Identity,
+                    localInward * (cLen * 0.5f) + Vector3.Up * 0.13f + Vector3.Back * zCurb,
+                    new Vector3(cLen, 0.26f, curbW));
+            }
+            for (int g = -1; g <= 1; g++)
+            {
+                float zOff = g * (v.DeckWidth * 0.30f);
+                float gExtra = 3.2f + Math.Abs(g) * 1.4f + (isWest ? 1.0f : 0.4f);
+                AppendBridgeBox(slabDarkSteelSt, Basis.Identity,
+                    localInward * ((mainSlabLen + gExtra) * 0.5f) - Vector3.Up * (v.SlabThickness + 0.24f) + Vector3.Back * zOff,
+                    new Vector3(mainSlabLen + gExtra, 0.34f, 0.36f));
+            }
+
+            // Torn vertical hanger cables splayed across CROSS-C plunging slabs (the real toppled steel arches remain in the river!),
+            // and collapsed side truss wreckage for secondary truss bridges.
+            if (v.IsMainHighway)
+            {
+                for (int h = 0; h < 3; h++)
+                {
+                    Basis cableB = Basis.FromEuler(new Vector3(0.58f + h * 0.20f, h * 0.42f, isWest ? -0.42f : 0.38f));
+                    AppendBridgeBox(slabDarkSteelSt, cableB,
+                        localInward * (6.2f + h * 7.1f) + Vector3.Up * 0.48f + Vector3.Back * ((isWest ? 1f : -1f) * (v.DeckWidth * 0.26f - h * 0.65f)),
+                        new Vector3(0.14f, 4.4f, 0.14f));
+                }
+            }
+            else
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float zTruss = side * (v.DeckWidth * 0.42f);
+                    Basis trussB = Basis.FromEuler(new Vector3(side * (isWest ? 0.32f : -0.26f), side * 0.10f, 0.05f));
+                    AppendBridgeBox(slabSteelSt, trussB,
+                        localInward * (plungeLen * 0.48f) + Vector3.Up * 0.78f + Vector3.Back * zTruss,
+                        new Vector3(plungeLen * 0.85f, 0.38f, 0.26f));
+                }
+            }
+
+            // Scattered concrete rubble blocks resting on the tilted slab
+            for (int r = 0; r < 6; r++)
+            {
+                float fracAlong = 0.12f + r * 0.14f;
+                float zOff = ((r * 37 + (isWest ? 11 : 23)) % 100 / 100f - 0.5f) * (v.DeckWidth * 0.76f);
+                Basis chunkB = Basis.FromEuler(new Vector3(r * 0.45f, r * 1.15f, (r % 2 == 0 ? 0.25f : -0.30f)));
+                AppendBridgeBox(slabConcreteSt, chunkB,
+                    localInward * (mainSlabLen * fracAlong) + Vector3.Up * 0.32f + Vector3.Back * zOff,
+                    new Vector3(1.1f + (r % 3) * 0.65f, 0.48f + (r % 2) * 0.22f, 0.95f + ((r + 1) % 3) * 0.45f));
+            }
+
+            AddCombinedBridgeMesh(hingePivot, "SlabConcrete", slabConcreteSt, v.ConcreteMat, castShadows: true);
+            AddCombinedBridgeMesh(hingePivot, "SlabSteel", slabSteelSt, v.CharredSteelMat, castShadows: true);
+            AddCombinedBridgeMesh(hingePivot, "SlabGirders", slabDarkSteelSt, v.DarkSteelMat, castShadows: false, maxRange: 950f);
+
+            Vector3 splashPt = hingePt + inward * (plungeLen * 0.72f);
+            splashPt.Y = waterY;
+            if (isWest)
+            {
+                v.HingePivotA = hingePivot;
+                v.HingeStartBasisA = hingeStart;
+                v.HingeEndBasisA = hingeEnd;
+                v.SplashPosA = splashPt;
+                v.ArchSplashWest = v.IsMainHighway
+                    ? new Vector3(
+                        v.ArchHingeWest.X + v.AxisX.X * (v.ArchHalfSpan * 0.56f) + v.AxisZ.X * 11.5f,
+                        waterY,
+                        v.ArchHingeWest.Z + v.AxisX.Z * (v.ArchHalfSpan * 0.56f) + v.AxisZ.Z * 11.5f)
+                    : splashPt + v.AxisZ * 4.2f;
+            }
+            else
+            {
+                v.HingePivotB = hingePivot;
+                v.HingeStartBasisB = hingeStart;
+                v.HingeEndBasisB = hingeEnd;
+                v.SplashPosB = splashPt;
+                v.ArchSplashEast = v.IsMainHighway
+                    ? new Vector3(
+                        v.ArchHingeEast.X - v.AxisX.X * (v.ArchHalfSpan * 0.56f) - v.AxisZ.X * 11.5f,
+                        waterY,
+                        v.ArchHingeEast.Z - v.AxisX.Z * (v.ArchHalfSpan * 0.56f) - v.AxisZ.Z * 11.5f)
+                    : splashPt - v.AxisZ * 4.2f;
+            }
+        }
+
+        // 3. Half-submerged curved arch crown & wet shattered concrete deck reef poking out of the open river gap
+        Vector3 midEndPos = new(mid.X + v.AxisX.X * 3.5f, waterY - 0.12f, mid.Z + v.AxisX.Z * 3.5f);
+        Vector3 midStartPos = new(midEndPos.X, mid.Y + 0.5f, midEndPos.Z);
+        Node3D midWreck = new()
+        {
+            Name = "MidRiverWreck",
+            Position = midEndPos
+        };
+        root.AddChild(midWreck);
+
+        SurfaceTool midConcreteSt = new();
+        midConcreteSt.Begin(Mesh.PrimitiveType.Triangles);
+        SurfaceTool midSteelSt = new();
+        midSteelSt.Begin(Mesh.PrimitiveType.Triangles);
+
+        Basis mainChunkB = v.DeckBasis * Basis.FromEuler(new Vector3(0.24f, 0.16f, -0.15f));
+        AppendBridgeBox(midConcreteSt, mainChunkB, new Vector3(-3.0f, 0.24f, -1.8f), new Vector3(10.6f, 0.82f, v.DeckWidth * 0.62f));
+
+        // Broken curved steel arch crown arching jaggedly out of the river around the submerged slab
+        Vector3 c0 = v.DeckBasis * new Vector3(-9.5f, -0.35f, -3.4f);
+        Vector3 c1 = v.DeckBasis * new Vector3(-3.2f, 2.45f, -1.6f);
+        Vector3 c2 = v.DeckBasis * new Vector3(3.4f, 2.05f, 0.9f);
+        Vector3 c3 = v.DeckBasis * new Vector3(9.2f, -0.45f, 3.2f);
+        AppendBridgeStrut(midSteelSt, c0, c1, 0.78f, 0.54f, v.AxisY);
+        AppendBridgeStrut(midSteelSt, c1, c2, 0.78f, 0.54f, v.AxisY);
+        AppendBridgeStrut(midSteelSt, c2, c3, 0.74f, 0.52f, v.AxisY);
+        // Torn cross-bracing diagonal poking up out of the water
+        AppendBridgeStrut(midSteelSt, c1, c1 + v.DeckBasis * new Vector3(3.6f, -1.8f, 5.2f), 0.30f, 0.28f, v.AxisY);
+
+        // Secondary half-submerged concrete slab chunk slightly downstream
+        Basis subChunkB = v.DeckBasis * Basis.FromEuler(new Vector3(-0.21f, -0.26f, 0.18f));
+        AppendBridgeBox(midConcreteSt, subChunkB, new Vector3(5.8f, 0.14f, 3.8f), new Vector3(6.8f, 0.68f, 5.2f));
+
+        AddCombinedBridgeMesh(midWreck, "MidWreckConcrete", midConcreteSt, v.WetConcreteMat, castShadows: true);
+        AddCombinedBridgeMesh(midWreck, "MidWreckSteel", midSteelSt, v.CharredSteelMat, castShadows: true);
+        v.MidWreckNode = midWreck;
+        v.MidWreckStartPos = midStartPos;
+        v.MidWreckEndPos = midEndPos;
+
+        // 4. Live animated river-eddy foam collars hugging the waterline around plunging slab tips & mid-river wreckage
+        if (_bridgeRuinsFoamMat is not null)
+        {
+            Node3D foamRoot = new() { Name = "RuinsWaterFoam" };
+            root.AddChild(foamRoot);
+
+            void AddFoamPatch(string name, Vector3 worldPos, float sizeX, float sizeZ, float yawExtra)
+            {
+                Vector3 pos = new(worldPos.X, waterY + 0.045f, worldPos.Z);
+                MeshInstance3D patch = new()
+                {
+                    Name = name,
+                    Mesh = new QuadMesh { Size = new Vector2(sizeX, sizeZ) },
+                    MaterialOverride = _bridgeRuinsFoamMat,
+                    CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                    Layers = WaterVisualLayer,
+                    Transform = new Transform3D(
+                        v.DeckBasis * new Basis(Vector3.Up, yawExtra) * new Basis(Vector3.Right, -Mathf.Pi * 0.5f),
+                        pos)
+                };
+                foamRoot.AddChild(patch);
+            }
+
+            AddFoamPatch("FoamWestTip", v.SplashPosA + v.AxisX * 5.6f, 16f, v.DeckWidth * 1.38f, 0.08f);
+            AddFoamPatch("FoamEastTip", v.SplashPosB - v.AxisX * 5.2f, 15f, v.DeckWidth * 1.34f, -0.10f);
+            AddFoamPatch("FoamMidWreck", midEndPos, 23f, v.DeckWidth * 1.30f, 0.16f);
+            if (v.IsMainHighway)
+            {
+                AddFoamPatch("FoamArchWest", v.ArchSplashWest - v.AxisZ * 2.2f, 34f, 11.5f, 0.22f);
+                AddFoamPatch("FoamArchEast", v.ArchSplashEast + v.AxisZ * 2.2f, 34f, 11.5f, -0.22f);
+            }
+            v.WaterFoamRoot = foamRoot;
+        }
+
+        AddCombinedBridgeMesh(root, "DestroyedConcrete", staticConcreteSt, v.ConcreteMat, castShadows: true);
+        AddCombinedBridgeMesh(root, "DestroyedSteel", staticSteelSt, v.SteelMat, castShadows: true);
+        AddCombinedBridgeMesh(root, "DestroyedGirders", staticDarkSteelSt, v.DarkSteelMat, castShadows: false, maxRange: 950f);
+        return root;
     }
 
     private static ArrayMesh BuildBridgeRoadwayMesh(

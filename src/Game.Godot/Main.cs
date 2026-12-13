@@ -362,6 +362,7 @@ public partial class Main : Node3D
         bool demoBuildingRuins = false;
         bool demoBuildingCollapse = false;
         bool demoAmphibiousCrossing = false;
+        bool demoBridgeDestruction = false;
         bool disableFogCli = false;
         Vector3? overrideCameraFocus = null;
         int port = 7777;
@@ -461,6 +462,10 @@ public partial class Main : Node3D
                 else if (args[i] == "--demo-amphibious-crossing")
                 {
                     demoAmphibiousCrossing = true;
+                }
+                else if (args[i] == "--demo-bridge-destruction")
+                {
+                    demoBridgeDestruction = true;
                 }
                 else if (args[i] == "--camera-size" && i + 1 < args.Length && float.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out float cSize))
                 {
@@ -775,7 +780,28 @@ public partial class Main : Node3D
                     _ => PrototypeScenario.Create(_map)
                 };
                 // Test switch: the enemy holds fire, so own units can be tried out without losing them.
-                if (enemyHoldFire || demoAmphibiousCrossing) TestOptions.HoldFireForOthers(localSimulation, 1);
+                if (enemyHoldFire || demoAmphibiousCrossing || demoBridgeDestruction) TestOptions.HoldFireForOthers(localSimulation, 1);
+                if (demoBridgeDestruction && _scenario == "ustye-ground" && scenarioGeometry is not null)
+                {
+                    uint cmdSeq = 1;
+                    // Damage CROSS-C to near-collapse so the live preview opens mid-demolition with tanks
+                    // finishing off the central bridge and splashing shells into the Ustye river.
+                    StructureId crossC = new(2);
+                    localSimulation.BridgeDestruction?.ApplyDirectHit(
+                        localSimulation.World,
+                        localSimulation.Tick,
+                        crossC,
+                        new NumericsVector3(2650f, 4.2f, 2450f),
+                        structuralDamage: 840,
+                        out _,
+                        out _);
+                    // Order T-62 #1 to finish demolishing CROSS-C via Attack Ground, and T-62 #2 to fire a shell
+                    // into the river just south of the span to showcase water impact geyser splashes.
+                    localSimulation.TryEnqueue(1, new AttackGroundCommand(cmdSeq++, localSimulation.Tick, new EntityId(1), new NumericsVector3(2650f, 4.2f, 2450f), crossC));
+                    localSimulation.TryEnqueue(1, new AttackGroundCommand(cmdSeq++, localSimulation.Tick, new EntityId(2), new NumericsVector3(2650f, 1.8f, 2488f), default));
+                    // Advance 1 tick so detection observes the damaged bridge immediately
+                    localSimulation.Step();
+                }
                 if (demoAmphibiousCrossing && _scenario == "ustye-ground")
                 {
                     uint cmdSeq = 1;
@@ -1052,6 +1078,10 @@ public partial class Main : Node3D
         _ustyeMapView?.UpdateBuildingLods(_cameraRig.Size);
         _combatEffects = new CombatEffects(_map, _scenarioGeometry);
         _combatEffects.OnBlastImpulse = _cameraRig.AddBlastShake;
+        if (_ustyeMapView is not null)
+        {
+            _ustyeMapView.OnBridgeCollapseWaterSplash = _combatEffects.SpawnBridgeCollapseWaterPlumes;
+        }
         if (_environmentView?.ActiveProfile is not null)
         {
             _combatEffects.ApplyEnvironment(_environmentView.ActiveProfile);
@@ -1622,6 +1652,27 @@ public partial class Main : Node3D
             _ustyeMapView.ProcessForestCombatEvents(_session.Replica.Events, _unitViews.Catalog);
             _ustyeMapView.ProcessForestVehicleContacts(_session.Replica.OwnUnits, _unitViews.Catalog);
             _ustyeMapView.UpdateForest(delta);
+            _ustyeMapView.SyncBridgeStates(_session.Replica.Bridges);
+            _ustyeMapView.UpdateBridgeCollapse(delta);
+        }
+        if (_destinationEvaluator is not null && _scenarioGeometry is not null && _session.Replica.BridgeCount > 0)
+        {
+            ReadOnlySpan<BridgeObservation> knownBridges = _session.Replica.Bridges;
+            IReadOnlyList<BridgeStructure> geoBridges = _scenarioGeometry.Bridges;
+            for (int i = 0; i < knownBridges.Length; i++)
+            {
+                if (knownBridges[i].State == BridgeDamageState.Destroyed)
+                {
+                    for (int b = 0; b < geoBridges.Count; b++)
+                    {
+                        if (geoBridges[b].Id == knownBridges[i].Id)
+                        {
+                            _destinationEvaluator.SetBridgeDestroyed(b, true);
+                            break;
+                        }
+                    }
+                }
+            }
         }
         _smokeView?.Update((float)delta, _session.Replica, _session.RenderTick);
         _buildingDestructionView?.Update(_session.Replica, (float)delta);
@@ -3613,7 +3664,28 @@ public partial class Main : Node3D
                         _buildingDestructionView.ContainsStructure(hitStructureId)
                             ? hitStructureId
                             : default;
+                    bool isBridgeTarget = false;
                     System.Numerics.Vector3 targetPoint = new(hitPoint3D.X, hitPoint3D.Y, hitPoint3D.Z);
+                    if (targetStructureId == default && _scenarioGeometry is not null && _scenarioGeometry.Bridges.Count > 0)
+                    {
+                        NumericsVector2 click2D = new(hitPoint3D.X, hitPoint3D.Z);
+                        for (int b = 0; b < _scenarioGeometry.Bridges.Count; b++)
+                        {
+                            BridgeStructure br = _scenarioGeometry.Bridges[b];
+                            if (br.IsDestructible && br.Contains(click2D, 1.5f))
+                            {
+                                bool knownDestroyed = _session.Replica.TryGetBridge(br.Id, out BridgeObservation knownBr) &&
+                                                      knownBr.State == BridgeDamageState.Destroyed;
+                                if (!knownDestroyed)
+                                {
+                                    targetStructureId = br.Id;
+                                    targetPoint = new System.Numerics.Vector3(hitPoint3D.X, br.GetHeight(click2D) + 0.15f, hitPoint3D.Z);
+                                    isBridgeTarget = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     int ordered = 0;
                     uint minSeq = 0;
                     uint maxSeq = 0;
@@ -3653,7 +3725,7 @@ public partial class Main : Node3D
 
                     if (ordered > 0)
                     {
-                        string targetDesc = targetStructureId != default ? "building" : "ground point";
+                        string targetDesc = isBridgeTarget ? "bridge" : (targetStructureId != default ? "building" : "ground point");
                         _pendingAttackGroundMinSeq = minSeq;
                         _pendingAttackGroundMaxSeq = maxSeq;
                         _pendingAttackGroundTargetDesc = targetDesc;
@@ -5907,6 +5979,10 @@ public partial class Main : Node3D
         _combatEffects?.QueueFree();
         _combatEffects = new CombatEffects(_map, _scenarioGeometry);
         _combatEffects.OnBlastImpulse = _cameraRig.AddBlastShake;
+        if (_ustyeMapView is not null)
+        {
+            _ustyeMapView.OnBridgeCollapseWaterSplash = _combatEffects.SpawnBridgeCollapseWaterPlumes;
+        }
         if (_environmentView?.ActiveProfile is not null)
         {
             _combatEffects.ApplyEnvironment(_environmentView.ActiveProfile);
@@ -6183,6 +6259,10 @@ public partial class Main : Node3D
         _combatEffects?.QueueFree();
         _combatEffects = new CombatEffects(_map, _scenarioGeometry);
         _combatEffects.OnBlastImpulse = _cameraRig.AddBlastShake;
+        if (_ustyeMapView is not null)
+        {
+            _ustyeMapView.OnBridgeCollapseWaterSplash = _combatEffects.SpawnBridgeCollapseWaterPlumes;
+        }
         if (_environmentView?.ActiveProfile is not null)
         {
             _combatEffects.ApplyEnvironment(_environmentView.ActiveProfile);

@@ -16,10 +16,15 @@ public sealed class BridgeStructure : IEquatable<BridgeStructure>
     public float StartHeight { get; }
     public float EndHeight { get; }
     public float Thickness { get; }
+    public int MaxHealth { get; }
+    public int StructuralArmor { get; }
+    public bool IsDestructible { get; }
 
     public float Length { get; }
     public Vector2 Direction { get; }
     public Vector2 Perpendicular { get; }
+    public Vector2 Center => (Start + End) * 0.5f;
+    public float MidHeight => (StartHeight + EndHeight) * 0.5f;
 
     public float MinX { get; }
     public float MaxX { get; }
@@ -33,7 +38,10 @@ public sealed class BridgeStructure : IEquatable<BridgeStructure>
         float width,
         float startHeight,
         float endHeight,
-        float thickness = 0.8f)
+        float thickness = 0.8f,
+        int maxHealth = 600,
+        int structuralArmor = 25,
+        bool isDestructible = true)
     {
         if (id.Value <= 0)
             throw new ArgumentOutOfRangeException(nameof(id), "Bridge structure ID must be positive.");
@@ -45,6 +53,10 @@ public sealed class BridgeStructure : IEquatable<BridgeStructure>
             throw new ArgumentException("Bridge deck heights must be finite.");
         if (!float.IsFinite(thickness) || thickness <= 0f)
             throw new ArgumentOutOfRangeException(nameof(thickness), "Bridge thickness must be positive and finite.");
+        if (maxHealth <= 0)
+            throw new ArgumentOutOfRangeException(nameof(maxHealth), "Bridge max health must be positive.");
+        if (structuralArmor < 0)
+            throw new ArgumentOutOfRangeException(nameof(structuralArmor), "Bridge structural armor cannot be negative.");
 
         Vector2 delta = end - start;
         float len = delta.Length();
@@ -58,6 +70,9 @@ public sealed class BridgeStructure : IEquatable<BridgeStructure>
         StartHeight = startHeight;
         EndHeight = endHeight;
         Thickness = thickness;
+        MaxHealth = maxHealth;
+        StructuralArmor = structuralArmor;
+        IsDestructible = isDestructible;
 
         Length = len;
         Direction = delta / len;
@@ -206,12 +221,28 @@ public sealed class BridgeStructure : IEquatable<BridgeStructure>
         if (ReferenceEquals(this, other)) return true;
         return Id == other.Id && Start.Equals(other.Start) && End.Equals(other.End) &&
                Width.Equals(other.Width) && StartHeight.Equals(other.StartHeight) &&
-               EndHeight.Equals(other.EndHeight) && Thickness.Equals(other.Thickness);
+               EndHeight.Equals(other.EndHeight) && Thickness.Equals(other.Thickness) &&
+               MaxHealth == other.MaxHealth && StructuralArmor == other.StructuralArmor &&
+               IsDestructible == other.IsDestructible;
     }
 
     public override bool Equals(object? obj) => Equals(obj as BridgeStructure);
 
-    public override int GetHashCode() => HashCode.Combine(Id, Start, End, Width, StartHeight, EndHeight, Thickness);
+    public override int GetHashCode()
+    {
+        HashCode hash = new();
+        hash.Add(Id);
+        hash.Add(Start);
+        hash.Add(End);
+        hash.Add(Width);
+        hash.Add(StartHeight);
+        hash.Add(EndHeight);
+        hash.Add(Thickness);
+        hash.Add(MaxHealth);
+        hash.Add(StructuralArmor);
+        hash.Add(IsDestructible);
+        return hash.ToHashCode();
+    }
 
     public override string ToString() => $"Bridge {Id} [{Start} -> {End}] W={Width:F1}m H=[{StartHeight:F1}..{EndHeight:F1}]m";
 }

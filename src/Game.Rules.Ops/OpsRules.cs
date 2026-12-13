@@ -99,10 +99,12 @@ public sealed class OpsRules : RuleSet
         IUnitCountermeasureCatalog? countermeasureCatalog = null)
     {
         FlightSystem? flight = flightCatalog is not null ? new FlightSystem(geometry, flightCatalog) : null;
-        NavigationSystem nav = new(new NavigationGrid(geometry, navTuning?.CellSize ?? NavigationTuning.DefaultCellSize, enableHierarchical: true, buildLimits: buildLimits, sectorSize: navTuning?.SectorSize ?? NavigationTuning.DefaultSectorSize), movementCatalog, navTuning);
+        NavigationGrid navGrid = new(geometry, navTuning?.CellSize ?? NavigationTuning.DefaultCellSize, enableHierarchical: true, buildLimits: buildLimits, sectorSize: navTuning?.SectorSize ?? NavigationTuning.DefaultSectorSize);
+        NavigationSystem nav = new(navGrid, movementCatalog, navTuning);
         ContainerSystem container = new(nav);
         SmokeSystem? smoke = smokeCatalog is not null ? new SmokeSystem(geometry, smokeCatalog) : null;
         BuildingDestructionSystem buildingDestruction = new(geometry, smoke);
+        BridgeDestructionSystem bridgeDestruction = new(geometry, navGrid, nav, movementCatalog, smoke);
         GarrisonSystem garrison = new(geometry, def => perceptionCatalog.TryGetProfile(def, out UnitPerceptionProfile p) && p.Classification == ContactClassification.Infantry);
         garrison.SetNavigationSystem(nav);
         flight?.SetGarrisonSystem(garrison);
@@ -118,7 +120,7 @@ public sealed class OpsRules : RuleSet
         DetectionSystem det = new(geometry, perceptionCatalog, detTuning, smokeSystem: smoke, buildingDestruction: buildingDestruction);
         det.SetGarrisonSystem(garrison);
         CombatSystem? combat = combatCatalog is not null
-            ? new CombatSystem(geometry, combatCatalog, perceptionCatalog, det, nav, combatRandom: combatRandom, flight: flight, buildingDestruction: buildingDestruction)
+            ? new CombatSystem(geometry, combatCatalog, perceptionCatalog, det, nav, combatRandom: combatRandom, flight: flight, buildingDestruction: buildingDestruction, bridgeDestruction: bridgeDestruction)
             : null;
         combat?.SetGarrisonSystem(garrison);
         ArtillerySystem? artillery = combatCatalog is not null
@@ -128,11 +130,12 @@ public sealed class OpsRules : RuleSet
             ? new GuidedMissileSystem(geometry, countermeasureCatalog, combatCatalog)
             : null;
 
-        List<ISimulationSystem> list = new(11);
+        List<ISimulationSystem> list = new(12);
         if (flight is not null) list.Add(flight);
         list.Add(nav);
         list.Add(container);
         list.Add(buildingDestruction);
+        list.Add(bridgeDestruction);
         list.Add(garrison);
         if (smoke is not null) list.Add(smoke);
         list.Add(det);

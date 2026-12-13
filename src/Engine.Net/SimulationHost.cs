@@ -528,7 +528,8 @@ public sealed class SimulationHost : IDisposable
             knowledge.Wrecks,
             knowledge.SmokeClouds,
             knowledge.Missiles,
-            knowledge.Structures);
+            knowledge.Structures,
+            knowledge.Bridges);
 
         bool sentSuccessfully = false;
         if (_transport is SinglePlayerServerTransport || length <= WireProtocol.MaxFragmentPayloadSize)

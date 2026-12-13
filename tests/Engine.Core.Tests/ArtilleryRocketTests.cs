@@ -260,8 +260,8 @@ public sealed class ArtilleryRocketTests
     [Fact]
     public void WireProtocolV29_RoundTripsFireMissionArtillerySnapshotAndRejectsV28Handshake()
     {
-        Assert.Equal(33, MatchSetup.CurrentProtocolVersion);
-        Assert.Equal(33, WireProtocol.Version);
+        Assert.Equal(34, MatchSetup.CurrentProtocolVersion);
+        Assert.Equal(34, WireProtocol.Version);
         Assert.Equal(78, WireProtocol.UnitSize);
         Assert.Equal(40, WireProtocol.ContactSize);
 

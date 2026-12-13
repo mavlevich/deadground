@@ -27,24 +27,24 @@ public sealed class HierarchicalNavGraph
     public float ClassRadius { get; }
 
     // Portal data
-    private readonly Vector2[] _portalPositions;
-    private readonly float[] _portalClearances;
-    private readonly int[] _portalSectorA;
-    private readonly int[] _portalSectorB;
-    private readonly int[] _portalCompA;
-    private readonly int[] _portalCompB;
+    private Vector2[] _portalPositions = null!;
+    private float[] _portalClearances = null!;
+    private int[] _portalSectorA = null!;
+    private int[] _portalSectorB = null!;
+    private int[] _portalCompA = null!;
+    private int[] _portalCompB = null!;
     private int _portalCount;
 
     // Per-sector portal indices (CSR format, no fixed cap)
-    private int[] _sectorPortalOffsets;
-    private int[] _sectorPortalCounts;
-    private int[] _sectorPortalList;
+    private int[] _sectorPortalOffsets = null!;
+    private int[] _sectorPortalCounts = null!;
+    private int[] _sectorPortalList = null!;
 
     // Intra-sector edges connecting portals sharing the same connected component
     public readonly record struct IntraEdge(int TargetPortal, float Cost, float BottleneckClearance);
-    private IntraEdge[] _intraEdges;
-    private readonly int[] _portalEdgeOffsets;
-    private readonly int[] _portalEdgeCounts;
+    private IntraEdge[] _intraEdges = null!;
+    private int[] _portalEdgeOffsets = null!;
+    private int[] _portalEdgeCounts = null!;
 
     // Per-sector local component maps for fast sector component query
     // Only obstacle-adjacent sectors have stored cells. Offset -1 means implicit open terrain.
@@ -54,22 +54,23 @@ public sealed class HierarchicalNavGraph
     private readonly ushort[] _sectorComponentGrid;
     // Prefix sums index each (sector, local component) into its load-time global connectivity label.
     private readonly int[] _sectorRegionOffsets;
-    private readonly int[] _globalRegionIds;
+    private readonly int[] _sectorRegionCounts;
+    private int[] _globalRegionIds = null!;
 
     // Preallocated Global A* scratch buffers
-    private readonly int _virtualStartNode;
-    private readonly int _virtualGoalNode;
-    private readonly int _totalGraphNodes;
+    private int _virtualStartNode;
+    private int _virtualGoalNode;
+    private int _totalGraphNodes;
 
-    private readonly int[] _heap;
+    private int[] _heap = null!;
     private int _heapCount;
-    private readonly int[] _heapPosition;
-    private readonly uint[] _heapGen;
-    private readonly float[] _gScore;
-    private readonly int[] _cameFrom;
-    private readonly uint[] _searchGen;
-    private readonly uint[] _closedGen;
-    private readonly int[] _portalTraceBuffer;
+    private int[] _heapPosition = null!;
+    private uint[] _heapGen = null!;
+    private float[] _gScore = null!;
+    private int[] _cameFrom = null!;
+    private uint[] _searchGen = null!;
+    private uint[] _closedGen = null!;
+    private int[] _portalTraceBuffer = null!;
     private uint _globalSearchGeneration;
 
     // In-flight resumable global search state
@@ -158,6 +159,7 @@ public sealed class HierarchicalNavGraph
         _sectorGridCols = new int[_totalSectors];
         _sectorGridRows = new int[_totalSectors];
         _sectorRegionOffsets = new int[_totalSectors + 1];
+        _sectorRegionCounts = new int[_totalSectors];
         _sectorHasBridges = new bool[_totalSectors];
 
         // Sizing sector component grids
@@ -192,7 +194,30 @@ public sealed class HierarchicalNavGraph
         }
         _sectorComponentGrid = new ushort[totalSectorCells];
 
-        BuildSectorComponents();
+        BuildConnectivityGraph(bridgeSectorsOnly: false);
+    }
+
+    public void RebuildAfterBridgeChange(BridgeStructure changedBridge)
+    {
+        if ((Capabilities & TraversabilityCapabilities.Bridge) == 0 || _grid.Bridges.Count == 0)
+            return;
+
+        _hasActiveGlobalSearch = false;
+        _heapCount = 0;
+        _globalSearchGeneration++;
+
+        // Fast incremental rebuild: only re-flood the 1-2 sectors overlapping the changed bridge,
+        // then re-bind existing portal components, intra-sector edges, and union-find regions
+        // without scanning all 180 map boundaries in DiscoverPortals (cuts rebuild from ~1.5s to <5ms).
+        BuildSectorComponents(changedBridge);
+        AssignPortalComponents();
+        BuildIntraSectorEdges();
+        _globalRegionIds = BuildGlobalConnectivity();
+    }
+
+    private void BuildConnectivityGraph(bool bridgeSectorsOnly)
+    {
+        BuildSectorComponents(bridgeFilter: null);
         List<Portal> portals = DiscoverPortals();
         _portalCount = portals.Count;
         _portalPositions = new Vector2[_portalCount];
@@ -228,7 +253,6 @@ public sealed class HierarchicalNavGraph
         _searchGen = new uint[_totalGraphNodes];
         _closedGen = new uint[_totalGraphNodes];
         _portalTraceBuffer = new int[_portalCount];
-
     }
 
     public (float MinX, float MinZ, float MaxX, float MaxZ) GetSectorBounds(int sectorIndex)
@@ -249,30 +273,42 @@ public sealed class HierarchicalNavGraph
         return sy * _sectorCols + sx;
     }
 
-    private void BuildSectorComponents()
+    private void BuildSectorComponents(BridgeStructure? bridgeFilter)
     {
         // Temporary BFS queue for flood filling components within a sector
         int maxSectorCells = 0;
         for (int s = 0; s < _totalSectors; s++)
         {
             if (_sectorCellsOffset[s] < 0) continue;
+            if (bridgeFilter is not null)
+            {
+                if (!_sectorHasBridges[s]) continue;
+                var bnd = GetSectorBounds(s);
+                if (changedOverlaps(bnd, bridgeFilter) == false) continue;
+            }
             int cellCount = _sectorGridCols[s] * _sectorGridRows[s];
             if (_sectorHasBridges[s]) cellCount *= 2;
             if (cellCount > maxSectorCells) maxSectorCells = cellCount;
         }
 
-        int[] bfsQueue = new int[maxSectorCells];
+        static bool changedOverlaps((float MinX, float MinZ, float MaxX, float MaxZ) bnd, BridgeStructure br) =>
+            br.MaxX + 8f >= bnd.MinX && br.MinX - 8f <= bnd.MaxX &&
+            br.MaxZ + 8f >= bnd.MinZ && br.MinZ - 8f <= bnd.MaxZ;
+
+        int[] bfsQueue = maxSectorCells > 0 ? new int[maxSectorCells] : [];
         int[] sectorObstacles = new int[_grid.GroundedObstacleCount];
 
         for (int s = 0; s < _totalSectors; s++)
         {
             var bounds = GetSectorBounds(s);
+            if (bridgeFilter is not null && (!_sectorHasBridges[s] || !changedOverlaps(bounds, bridgeFilter)))
+                continue;
             int cols = _sectorGridCols[s];
             int rows = _sectorGridRows[s];
             int baseOffset = _sectorCellsOffset[s];
             if (baseOffset < 0)
             {
-                _sectorRegionOffsets[s + 1] = 1;
+                _sectorRegionCounts[s] = 1;
                 continue;
             }
             int cellCount = cols * rows;
@@ -404,6 +440,7 @@ public sealed class HierarchicalNavGraph
                         for (int b = 0; b < _grid.Bridges.Count; b++)
                         {
                             BridgeStructure br = _grid.Bridges[b];
+                            if (!_grid.IsBridgePassable(br.Id)) continue;
                             if (br.Contains(pt))
                             {
                                 // Bridge deck in Layer 1
@@ -485,6 +522,7 @@ public sealed class HierarchicalNavGraph
                                         for (int b = 0; b < _grid.Bridges.Count; b++)
                                         {
                                             BridgeStructure br = _grid.Bridges[b];
+                                            if (!_grid.IsBridgePassable(br.Id)) continue;
                                             float threshold = MathF.Max(6.0f, br.Width * 0.5f + 1.0f);
                                             if (br.IsNearEntry(posCur, threshold) && br.IsNearEntry(posNext, threshold))
                                             {
@@ -518,10 +556,11 @@ public sealed class HierarchicalNavGraph
                     }
                 }
             }
-            _sectorRegionOffsets[s + 1] = currentComponent - 1;
+            _sectorRegionCounts[s] = currentComponent - 1;
         }
+        _sectorRegionOffsets[0] = 0;
         for (int s = 1; s <= _totalSectors; s++)
-            _sectorRegionOffsets[s] += _sectorRegionOffsets[s - 1];
+            _sectorRegionOffsets[s] = _sectorRegionOffsets[s - 1] + _sectorRegionCounts[s - 1];
     }
 
     private List<Portal> DiscoverPortals()
@@ -710,16 +749,33 @@ public sealed class HierarchicalNavGraph
             int sB = _portalSectorB[p];
 
             uint bridgeSurf = 0;
+            bool onDestroyedBridge = false;
             if ((Capabilities & TraversabilityCapabilities.Bridge) != 0 && _grid.Bridges.Count > 0)
             {
                 for (int b = 0; b < _grid.Bridges.Count; b++)
                 {
-                    if (_grid.Bridges[b].Contains(pos))
+                    BridgeStructure br = _grid.Bridges[b];
+                    if (_grid.IsBridgePassable(br.Id))
                     {
-                        bridgeSurf = (uint)_grid.Bridges[b].Id.Value;
+                        if (br.Contains(pos))
+                        {
+                            bridgeSurf = (uint)br.Id.Value;
+                            break;
+                        }
+                    }
+                    else if (br.Contains(pos, 2.0f))
+                    {
+                        onDestroyedBridge = true;
                         break;
                     }
                 }
+            }
+
+            if (onDestroyedBridge && !_grid.IsPointClear(pos, ClassRadius, Capabilities, supportSurface: 0))
+            {
+                _portalCompA[p] = -1;
+                _portalCompB[p] = -1;
+                continue;
             }
 
             _portalCompA[p] = FindClosestComponentInSector(sA, pos, bridgeSurf);
@@ -741,8 +797,18 @@ public sealed class HierarchicalNavGraph
         {
             if (supportSurface > 0)
             {
-                preferredLayer = 1;
-                pointBridge = (int)supportSurface - 1;
+                if (_grid.IsBridgePassable(new StructureId((int)supportSurface)))
+                {
+                    preferredLayer = 1;
+                    for (int b = 0; b < _grid.Bridges.Count; b++)
+                    {
+                        if (_grid.Bridges[b].Id.Value == supportSurface)
+                        {
+                            pointBridge = b;
+                            break;
+                        }
+                    }
+                }
             }
             else
             {
@@ -754,6 +820,7 @@ public sealed class HierarchicalNavGraph
                 {
                     for (int b = 0; b < _grid.Bridges.Count; b++)
                     {
+                        if (!_grid.IsBridgePassable(_grid.Bridges[b].Id)) continue;
                         if (_grid.Bridges[b].Contains(point))
                         {
                             preferredLayer = 1;
@@ -865,12 +932,15 @@ public sealed class HierarchicalNavGraph
             int sB = _portalSectorB[p];
             int compB = _portalCompB[p];
 
-            // 1. Connect across sector boundary to the other sector's portals
-            // In sector A
-            ConnectPortalsInSector(p, sA, compA, edges);
+            if (compA > 0 && compB > 0)
+            {
+                // 1. Connect across sector boundary to the other sector's portals
+                // In sector A
+                ConnectPortalsInSector(p, sA, compA, edges);
 
-            // In sector B
-            ConnectPortalsInSector(p, sB, compB, edges);
+                // In sector B
+                ConnectPortalsInSector(p, sB, compB, edges);
+            }
 
             _portalEdgeCounts[p] = edges.Count - startCount;
         }
@@ -965,6 +1035,7 @@ public sealed class HierarchicalNavGraph
             for (int b = 0; b < _grid.Bridges.Count; b++)
             {
                 BridgeStructure br = _grid.Bridges[b];
+                if (!_grid.IsBridgePassable(br.Id)) continue;
                 if (br.Contains(point))
                 {
                     return br.GetSideClearance(point);
