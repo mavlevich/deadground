@@ -312,6 +312,26 @@ public sealed class ClientSession : IGameSession
         return true;
     }
 
+    public bool DeployBridge(EntityId unit, Vector2 bankPosition, Vector2 crossingDirection = default)
+    {
+        if (State != SessionConnectionState.Connected) return false;
+        DeployBridgeCommand command = new(_nextCommand, Replica.LatestTick, unit, bankPosition, crossingDirection);
+        WireProtocol.WriteDeployBridge(_command, command);
+        if (!_transport.TrySend(_command.AsSpan(0, WireProtocol.DeployBridgeSize))) return false;
+        _nextCommand = checked(_nextCommand + 1);
+        return true;
+    }
+
+    public bool RetrieveBridge(EntityId unit)
+    {
+        if (State != SessionConnectionState.Connected) return false;
+        RetrieveBridgeCommand command = new(_nextCommand, Replica.LatestTick, unit);
+        WireProtocol.WriteRetrieveBridge(_command, command);
+        if (!_transport.TrySend(_command.AsSpan(0, WireProtocol.RetrieveBridgeSize))) return false;
+        _nextCommand = checked(_nextCommand + 1);
+        return true;
+    }
+
     private void Poll()
     {
         _transport.Poll(MaxMessagesPerPoll);

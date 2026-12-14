@@ -159,6 +159,16 @@ public sealed class PlayerKnowledge
                 countermeasureFlags = world.GetCountermeasureFlags(unit.Id);
             }
 
+            BridgeLayerPhase bridgeLayerPhase = BridgeLayerPhase.Packed;
+            byte bridgeLayerProgress = 0;
+            StructureId deployedBridgeId = default;
+            if (world.TryGetBridgeLayerState(unit.Id, out BridgeLayerUnitState blState))
+            {
+                bridgeLayerPhase = blState.Phase;
+                bridgeLayerProgress = blState.ProgressPercent;
+                deployedBridgeId = blState.BridgeId;
+            }
+
             if (world.TryGetCombatState(unit.Id, out WorldState.CombatState combat))
             {
                 _ownUnits[count++] = new OwnUnitObservation(
@@ -198,7 +208,10 @@ public sealed class PlayerKnowledge
                     flareCooldown,
                     countermeasureFlags,
                     garrisonStructureId,
-                    garrisonSlotKind);
+                    garrisonSlotKind,
+                    bridgeLayerPhase,
+                    bridgeLayerProgress,
+                    deployedBridgeId);
             }
             else
             {
@@ -233,7 +246,10 @@ public sealed class PlayerKnowledge
                     FlareCooldownTicks: flareCooldown,
                     CountermeasureFlags: countermeasureFlags,
                     GarrisonStructureId: garrisonStructureId,
-                    GarrisonSlotKind: garrisonSlotKind);
+                    GarrisonSlotKind: garrisonSlotKind,
+                    BridgeLayerPhase: bridgeLayerPhase,
+                    BridgeLayerProgressPercent: bridgeLayerProgress,
+                    DeployedBridgeId: deployedBridgeId);
             }
         }
         Count = count;

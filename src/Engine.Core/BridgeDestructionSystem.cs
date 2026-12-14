@@ -13,6 +13,7 @@ public sealed class BridgeDestructionSystem : ISimulationSystem
 {
     public const int DamagedThresholdPercent = 65;
     public const int CollapseSmokeDurationTicks = 240;
+    public const int DynamicDestroyedRetentionTicks = 200;
 
     private readonly StaticGeometry _geometry;
     private readonly NavigationGrid? _navigationGrid;
@@ -68,7 +69,17 @@ public sealed class BridgeDestructionSystem : ISimulationSystem
 
     public void Update(WorldState world, int tick)
     {
-        // Bridge damage and collapse are event-driven from CombatSystem/ArtillerySystem impacts.
+        // Reclaim destroyed dynamic bridge slots after a retention window so collapse visuals
+        // and fog-of-war observations replicate cleanly without leaking WorldState bridge slots.
+        for (int i = world.BridgeCount - 1; i >= 0; i--)
+        {
+            ref readonly BridgeRuntimeState state = ref world.GetBridgeStateRef(i);
+            if (state.IsDynamic && state.IsDestroyed && state.DestroyedTick >= 0 &&
+                tick - state.DestroyedTick >= DynamicDestroyedRetentionTicks)
+            {
+                world.RemoveDynamicBridge(state.Id);
+            }
+        }
     }
 
     public bool ApplyDirectHit(
@@ -115,17 +126,16 @@ public sealed class BridgeDestructionSystem : ISimulationSystem
         int count = 0;
         Vector2 impact2D = new(impactCenter.X, impactCenter.Z);
         int bridgeCount = world.BridgeCount;
-        IReadOnlyList<BridgeStructure> geomBridges = _geometry.Bridges;
 
         for (int i = 0; i < bridgeCount; i++)
         {
             ref BridgeRuntimeState state = ref world.GetBridgeStateRef(i);
             if (state.IsDestroyed)
                 continue;
-            if ((uint)state.BridgeIndex >= (uint)geomBridges.Count)
+            BridgeStructure? bridge = world.GetBridgeGeometryAt(i);
+            if (bridge is null)
                 continue;
 
-            BridgeStructure bridge = geomBridges[state.BridgeIndex];
             Vector2 closest2D = ClosestPointOnBridge2D(bridge, impact2D);
             float dist2D = Vector2.Distance(impact2D, closest2D);
             if (dist2D > splashRadius)
@@ -174,7 +184,22 @@ public sealed class BridgeDestructionSystem : ISimulationSystem
             state.DestroyedTick = tick;
             destroyed = true;
             TotalBridgesDestroyed++;
-            HandleBridgeCollapse(world, tick, state.Id, state.BridgeIndex);
+
+            // If this was a dynamically deployed military bridge, mark the owning engineering vehicle as expended
+            if (state.IsDynamic && state.OwnerUnitId != default &&
+                world.TryGetBridgeLayerIndex(state.OwnerUnitId, out int blIdx))
+            {
+                ref BridgeLayerUnitState bl = ref world.GetBridgeLayerStateRef(blIdx);
+                if (bl.BridgeId == state.Id)
+                {
+                    bl.Phase = BridgeLayerPhase.Expended;
+                    bl.BridgeId = default;
+                    bl.ProgressTicks = 0;
+                    bl.TotalTicks = 0;
+                }
+            }
+
+            HandleBridgeCollapse(world, tick, state.Id, state.IsDynamic);
         }
         else if (prevState == BridgeDamageState.Intact && state.IntegrityPercent <= DamagedThresholdPercent)
         {
@@ -183,16 +208,20 @@ public sealed class BridgeDestructionSystem : ISimulationSystem
         }
     }
 
-    private void HandleBridgeCollapse(WorldState world, int tick, StructureId bridgeId, int bridgeIndex)
+    private void HandleBridgeCollapse(WorldState world, int tick, StructureId bridgeId, bool isDynamic)
     {
-        IReadOnlyList<BridgeStructure> geomBridges = _geometry.Bridges;
-        if ((uint)bridgeIndex >= (uint)geomBridges.Count)
+        if (!world.TryGetBridgeGeometry(bridgeId, out BridgeStructure bridge))
             return;
 
-        BridgeStructure bridge = geomBridges[bridgeIndex];
-
         // 1. Mark bridge impassable and rebuild hierarchical navigation connectivity
-        _navigationGrid?.SetBridgeDestroyed(bridgeId, true);
+        if (isDynamic)
+        {
+            _navigationGrid?.RemoveDynamicBridge(bridgeId);
+        }
+        else
+        {
+            _navigationGrid?.SetBridgeDestroyed(bridgeId, true);
+        }
 
         // 2. Resolve units currently standing on the collapsed span
         uint bridgeSurface = (uint)bridgeId.Value;

@@ -343,19 +343,41 @@ public sealed class WorldState : IDisposable
         ref _destructibleStructures[index];
 
     public const int MaxBridges = 64;
+    public const int FirstDynamicBridgeId = 100;
     private readonly BridgeRuntimeState[] _bridges = new BridgeRuntimeState[MaxBridges];
+    private readonly BridgeStructure?[] _bridgeGeometries = new BridgeStructure?[MaxBridges];
     private readonly Dictionary<StructureId, int> _bridgeIndices = new(MaxBridges);
     private int _bridgeCount;
+    private int _nextDynamicBridgeId = FirstDynamicBridgeId;
+
+    public const int MaxBridgeLayers = 64;
+    private readonly BridgeLayerUnitState[] _bridgeLayers = new BridgeLayerUnitState[MaxBridgeLayers];
+    private readonly Dictionary<EntityId, int> _bridgeLayerIndices = new(MaxBridgeLayers);
+    private int _bridgeLayerCount;
 
     public int BridgeCount => _bridgeCount;
     public ReadOnlySpan<BridgeRuntimeState> Bridges => _bridges.AsSpan(0, _bridgeCount);
+    public int BridgeLayerCount => _bridgeLayerCount;
+    public ReadOnlySpan<BridgeLayerUnitState> BridgeLayers => _bridgeLayers.AsSpan(0, _bridgeLayerCount);
+
+    public StructureId AllocateDynamicBridgeId()
+    {
+        while (true)
+        {
+            StructureId candidate = new(_nextDynamicBridgeId++);
+            if (!_bridgeIndices.ContainsKey(candidate))
+                return candidate;
+        }
+    }
 
     public bool TryRegisterBridgeState(BridgeStructure bridge, int bridgeIndex)
     {
         ArgumentNullException.ThrowIfNull(bridge);
         if (!bridge.IsDestructible || bridgeIndex < 0)
             return false;
-        if (_bridgeIndices.ContainsKey(bridge.Id) || _bridgeCount >= _bridges.Length)
+        if (_bridgeIndices.ContainsKey(bridge.Id))
+            return false;
+        if (_bridgeCount >= _bridges.Length && !TryReclaimOldestDestroyedDynamicBridge())
             return false;
 
         int index = _bridgeCount++;
@@ -367,10 +389,105 @@ public sealed class WorldState : IDisposable
             MaxHealth = bridge.MaxHealth,
             StructuralArmor = bridge.StructuralArmor,
             State = BridgeDamageState.Intact,
-            DestroyedTick = -1
+            DestroyedTick = -1,
+            IsDynamic = false,
+            LayerKind = BridgeLayerKind.None,
+            OwnerSide = 0,
+            OwnerUnitId = default,
+            DeployProgressPercent = 100
         };
+        _bridgeGeometries[index] = bridge;
         _bridgeIndices[bridge.Id] = index;
         return true;
+    }
+
+    public bool TryRegisterDynamicBridge(
+        BridgeStructure bridge,
+        BridgeLayerKind kind,
+        int ownerSide,
+        EntityId ownerUnitId,
+        BridgeDamageState initialState,
+        byte deployProgressPercent,
+        out int index)
+    {
+        ArgumentNullException.ThrowIfNull(bridge);
+        index = -1;
+        if (_bridgeIndices.ContainsKey(bridge.Id))
+            return false;
+        if (_bridgeCount >= _bridges.Length && !TryReclaimOldestDestroyedDynamicBridge())
+            return false;
+
+        index = _bridgeCount++;
+        _bridges[index] = new BridgeRuntimeState
+        {
+            Id = bridge.Id,
+            BridgeIndex = index,
+            Health = bridge.MaxHealth,
+            MaxHealth = bridge.MaxHealth,
+            StructuralArmor = bridge.StructuralArmor,
+            State = initialState,
+            DestroyedTick = -1,
+            IsDynamic = true,
+            LayerKind = kind,
+            OwnerSide = ownerSide,
+            OwnerUnitId = ownerUnitId,
+            DeployProgressPercent = deployProgressPercent
+        };
+        _bridgeGeometries[index] = bridge;
+        _bridgeIndices[bridge.Id] = index;
+        return true;
+    }
+
+    public bool RemoveDynamicBridge(StructureId id)
+    {
+        if (!_bridgeIndices.TryGetValue(id, out int index) || !_bridges[index].IsDynamic)
+            return false;
+
+        int last = _bridgeCount - 1;
+        _bridgeIndices.Remove(id);
+        if (index != last)
+        {
+            _bridges[index] = _bridges[last];
+            _bridgeGeometries[index] = _bridgeGeometries[last];
+            if (_bridges[index].IsDynamic)
+                _bridges[index].BridgeIndex = index;
+            _bridgeIndices[_bridges[index].Id] = index;
+        }
+        _bridges[last] = default;
+        _bridgeGeometries[last] = null;
+        _bridgeCount = last;
+        return true;
+    }
+
+    public bool HasCapacityForDynamicBridge()
+    {
+        if (_bridgeCount < _bridges.Length)
+            return true;
+        for (int i = 0; i < _bridgeCount; i++)
+        {
+            if (_bridges[i].IsDynamic && _bridges[i].IsDestroyed)
+                return true;
+        }
+        return false;
+    }
+
+    public bool TryReclaimOldestDestroyedDynamicBridge()
+    {
+        int oldestIdx = -1;
+        int oldestTick = int.MaxValue;
+        for (int i = 0; i < _bridgeCount; i++)
+        {
+            ref readonly BridgeRuntimeState b = ref _bridges[i];
+            if (!b.IsDynamic || !b.IsDestroyed)
+                continue;
+            int destroyedTick = b.DestroyedTick >= 0 ? b.DestroyedTick : 0;
+            if (oldestIdx < 0 || destroyedTick < oldestTick)
+            {
+                oldestIdx = i;
+                oldestTick = destroyedTick;
+            }
+        }
+        return oldestIdx >= 0 && RemoveDynamicBridge(_bridges[oldestIdx].Id);
     }
 
     public bool TryGetBridgeIndex(StructureId id, out int index) =>
@@ -387,11 +504,90 @@ public sealed class WorldState : IDisposable
         return false;
     }
 
+    public bool TryGetBridgeGeometry(StructureId id, out BridgeStructure bridge)
+    {
+        if (_bridgeIndices.TryGetValue(id, out int index) && _bridgeGeometries[index] is BridgeStructure geom)
+        {
+            bridge = geom;
+            return true;
+        }
+        bridge = null!;
+        return false;
+    }
+
+    public bool TryGetBridgeGeometry(uint bridgeId, out BridgeStructure bridge) =>
+        TryGetBridgeGeometry(new StructureId((int)bridgeId), out bridge);
+
+    public BridgeStructure? GetBridgeGeometryAt(int index) =>
+        (uint)index < (uint)_bridgeCount ? _bridgeGeometries[index] : null;
+
+    public float GetSurfaceHeight(StaticGeometry geometry, Vector2 position, uint supportSurface = 0)
+    {
+        if (supportSurface > 0 && TryGetBridgeGeometry(supportSurface, out BridgeStructure bridge))
+        {
+            if (bridge.Contains(position))
+                return bridge.GetHeight(position);
+        }
+        return geometry.GetSurfaceHeight(position, supportSurface);
+    }
+
     public ref BridgeRuntimeState GetBridgeStateRef(int index) =>
         ref _bridges[index];
 
     public bool IsBridgeDestroyed(StructureId id) =>
         _bridgeIndices.TryGetValue(id, out int index) && _bridges[index].IsDestroyed;
+
+    public bool TryGetBridgeLayerState(EntityId unitId, out BridgeLayerUnitState state)
+    {
+        if (_bridgeLayerIndices.TryGetValue(unitId, out int index))
+        {
+            state = _bridgeLayers[index];
+            return true;
+        }
+        state = default;
+        return false;
+    }
+
+    public bool TryGetBridgeLayerIndex(EntityId unitId, out int index) =>
+        _bridgeLayerIndices.TryGetValue(unitId, out index);
+
+    public ref BridgeLayerUnitState GetBridgeLayerStateRef(int index) =>
+        ref _bridgeLayers[index];
+
+    public bool TryGetOrCreateBridgeLayerState(EntityId unitId, out int index)
+    {
+        if (_bridgeLayerIndices.TryGetValue(unitId, out index))
+            return true;
+        if (_bridgeLayerCount >= _bridgeLayers.Length)
+        {
+            index = -1;
+            return false;
+        }
+        index = _bridgeLayerCount++;
+        _bridgeLayers[index] = new BridgeLayerUnitState
+        {
+            UnitId = unitId,
+            Phase = BridgeLayerPhase.Packed
+        };
+        _bridgeLayerIndices[unitId] = index;
+        return true;
+    }
+
+    public bool RemoveBridgeLayerState(EntityId unitId)
+    {
+        if (!_bridgeLayerIndices.TryGetValue(unitId, out int index))
+            return false;
+        int last = _bridgeLayerCount - 1;
+        _bridgeLayerIndices.Remove(unitId);
+        if (index != last)
+        {
+            _bridgeLayers[index] = _bridgeLayers[last];
+            _bridgeLayerIndices[_bridgeLayers[index].UnitId] = index;
+        }
+        _bridgeLayers[last] = default;
+        _bridgeLayerCount = last;
+        return true;
+    }
 
     public int CopyGuidedMissileObservations(int currentTick, Span<GuidedMissileObservation> destination)
     {
@@ -633,6 +829,7 @@ public sealed class WorldState : IDisposable
         }
 
         _indices.Remove(id);
+        RemoveBridgeLayerState(id);
 
         if (_boardingOrders.Remove(id, out EntityId targetTransport))
         {
@@ -1358,6 +1555,26 @@ public sealed class WorldState : IDisposable
                 hash = Mix(hash, (ulong)(uint)b.Health);
                 hash = Mix(hash, (byte)b.State);
                 hash = Mix(hash, (ulong)b.DestroyedTick);
+                if (b.IsDynamic)
+                {
+                    hash = Mix(hash, 1UL);
+                    hash = Mix(hash, (byte)b.LayerKind);
+                    hash = Mix(hash, (ulong)(uint)b.OwnerSide);
+                    hash = Mix(hash, b.DeployProgressPercent);
+                }
+            }
+        }
+
+        if (_bridgeLayerCount > 0)
+        {
+            hash = Mix(hash, (ulong)_bridgeLayerCount);
+            for (int i = 0; i < _bridgeLayerCount; i++)
+            {
+                ref readonly BridgeLayerUnitState bl = ref _bridgeLayers[i];
+                hash = Mix(hash, bl.UnitId.Value);
+                hash = Mix(hash, (byte)bl.Phase);
+                hash = Mix(hash, (ulong)(uint)bl.BridgeId.Value);
+                hash = Mix(hash, (ulong)(uint)bl.ProgressTicks);
             }
         }
 

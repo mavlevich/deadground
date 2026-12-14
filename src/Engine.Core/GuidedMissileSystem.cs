@@ -636,7 +636,7 @@ public sealed class GuidedMissileSystem : ISimulationSystem, IRandomStreamsAware
 
     private Vector3 GetUnitCenter3D(WorldState world, UnitState unit)
     {
-        float groundY = _geometry.GetSurfaceHeight(unit.Position, unit.SupportSurface);
+        float groundY = world.GetSurfaceHeight(_geometry, unit.Position, unit.SupportSurface);
         float alt = world.GetUnitAltitude(unit.Id);
         return new Vector3(unit.Position.X, groundY + alt + 2.2f, unit.Position.Y);
     }

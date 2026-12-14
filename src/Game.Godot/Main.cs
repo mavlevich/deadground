@@ -52,6 +52,7 @@ public partial class Main : Node3D
     private OrderCursorOverlay _orderCursorOverlay = null!;
     private OrderPreviewController _previewController = null!;
     private DestinationEvaluator _destinationEvaluator = null!;
+    private readonly List<StructureId> _syncedDynamicBridgeIds = new(16);
     private double _hudTimer, _smokeTimer;
     private bool _smokeTest;
     private int _smokeQuitFrames = -1;
@@ -1655,22 +1656,59 @@ public partial class Main : Node3D
             _ustyeMapView.SyncBridgeStates(_session.Replica.Bridges);
             _ustyeMapView.UpdateBridgeCollapse(delta);
         }
-        if (_destinationEvaluator is not null && _scenarioGeometry is not null && _session.Replica.BridgeCount > 0)
+        if (_destinationEvaluator is not null && _scenarioGeometry is not null)
         {
             ReadOnlySpan<BridgeObservation> knownBridges = _session.Replica.Bridges;
             IReadOnlyList<BridgeStructure> geoBridges = _scenarioGeometry.Bridges;
             for (int i = 0; i < knownBridges.Length; i++)
             {
-                if (knownBridges[i].State == BridgeDamageState.Destroyed)
+                BridgeObservation obs = knownBridges[i];
+                if (obs.IsDynamic)
+                {
+                    bool passable = obs.State is BridgeDamageState.Intact or BridgeDamageState.Damaged;
+                    if (passable)
+                    {
+                        if (!_destinationEvaluator.IsBridgePassable(obs.Id))
+                        {
+                            BridgeStructure dynBridge = new(
+                                obs.Id,
+                                obs.Start,
+                                obs.End,
+                                obs.Width,
+                                obs.StartHeight,
+                                obs.EndHeight);
+                            _destinationEvaluator.AddDynamicBridge(dynBridge);
+                            if (!_syncedDynamicBridgeIds.Contains(obs.Id))
+                                _syncedDynamicBridgeIds.Add(obs.Id);
+                        }
+                    }
+                    else if (_syncedDynamicBridgeIds.Remove(obs.Id))
+                    {
+                        _destinationEvaluator.RemoveDynamicBridge(obs.Id);
+                    }
+                }
+                else if (obs.State == BridgeDamageState.Destroyed)
                 {
                     for (int b = 0; b < geoBridges.Count; b++)
                     {
-                        if (geoBridges[b].Id == knownBridges[i].Id)
+                        if (geoBridges[b].Id == obs.Id)
                         {
                             _destinationEvaluator.SetBridgeDestroyed(b, true);
                             break;
                         }
                     }
+                }
+            }
+
+            // Remove any dynamic bridge that vanished from the snapshot (e.g. retrieved or aborted).
+            for (int k = _syncedDynamicBridgeIds.Count - 1; k >= 0; k--)
+            {
+                StructureId dynId = _syncedDynamicBridgeIds[k];
+                if (!_session.Replica.TryGetBridge(dynId, out BridgeObservation curObs) ||
+                    curObs.State is not (BridgeDamageState.Intact or BridgeDamageState.Damaged))
+                {
+                    _destinationEvaluator.RemoveDynamicBridge(dynId);
+                    _syncedDynamicBridgeIds.RemoveAt(k);
                 }
             }
         }

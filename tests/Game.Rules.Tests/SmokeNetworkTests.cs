@@ -260,8 +260,8 @@ public sealed class SmokeNetworkTests
     [Fact]
     public void WireProtocol_DeploySmokeAndSmokeCloudSnapshot_RoundTripAndRejectInvalid()
     {
-        Assert.Equal(34, MatchSetup.CurrentProtocolVersion);
-        Assert.Equal(34, WireProtocol.Version);
+        Assert.Equal(35, MatchSetup.CurrentProtocolVersion);
+        Assert.Equal(35, WireProtocol.Version);
 
         byte[] cmdBuf = new byte[WireProtocol.DeploySmokeSize];
         DeploySmokeCommand cmd = new(77, 120, new EntityId(9), HasTarget: true, Target: new Vector2(210.5f, 340.25f), TargetSurface: 2);

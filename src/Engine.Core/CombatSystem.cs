@@ -213,7 +213,7 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
 
             if (!_garrison.TryGetElevatedPoint(world, attacker.Id, targetUnit.Position, out muzzlePos))
             {
-                float attackerGroundY = _geometry.GetSurfaceHeight(attacker.Position, attacker.SupportSurface) + world.GetUnitAltitude(attacker.Id);
+                float attackerGroundY = world.GetSurfaceHeight(_geometry, attacker.Position, attacker.SupportSurface) + world.GetUnitAltitude(attacker.Id);
                 muzzlePos = new Vector3(attacker.Position.X, attackerGroundY + weapon.MuzzleHeight, attacker.Position.Y);
             }
 
@@ -228,7 +228,7 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                 return false;
             }
 
-            float targetGroundY = _geometry.GetSurfaceHeight(targetUnit.Position, targetUnit.SupportSurface) + world.GetUnitAltitude(targetUnit.Id);
+            float targetGroundY = world.GetSurfaceHeight(_geometry, targetUnit.Position, targetUnit.SupportSurface) + world.GetUnitAltitude(targetUnit.Id);
             if (_perceptionCatalog.TryGetProfile(targetUnit.Definition, out UnitPerceptionProfile tp) &&
                 tp.TargetPoints is { RelativeHeights.Length: > 0 } pts)
             {
@@ -255,12 +255,13 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
             return false;
         }
 
-        return HasLineOfSightToTarget(
+        return HasLineOfSightToTargetCore(
             attacker,
             weapon,
             targetUnit,
             world.GetUnitAltitude(attacker.Id),
             world.GetUnitAltitude(targetUnit.Id),
+            world,
             out hitPoint,
             out muzzlePos);
     }
@@ -272,12 +273,27 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
         float attackerAltitude,
         float targetAltitude,
         out Vector3 hitPoint,
+        out Vector3 muzzlePos) =>
+        HasLineOfSightToTargetCore(attacker, weapon, targetUnit, attackerAltitude, targetAltitude, null, out hitPoint, out muzzlePos);
+
+    private bool HasLineOfSightToTargetCore(
+        UnitState attacker,
+        WeaponDefinition weapon,
+        UnitState targetUnit,
+        float attackerAltitude,
+        float targetAltitude,
+        WorldState? world,
+        out Vector3 hitPoint,
         out Vector3 muzzlePos)
     {
-        float attackerGroundY = _geometry.GetSurfaceHeight(attacker.Position, attacker.SupportSurface) + attackerAltitude;
+        float attackerGroundY = (world is not null
+            ? world.GetSurfaceHeight(_geometry, attacker.Position, attacker.SupportSurface)
+            : _geometry.GetSurfaceHeight(attacker.Position, attacker.SupportSurface)) + attackerAltitude;
         muzzlePos = new Vector3(attacker.Position.X, attackerGroundY + weapon.MuzzleHeight, attacker.Position.Y);
 
-        float targetGroundY = _geometry.GetSurfaceHeight(targetUnit.Position, targetUnit.SupportSurface) + targetAltitude;
+        float targetGroundY = (world is not null
+            ? world.GetSurfaceHeight(_geometry, targetUnit.Position, targetUnit.SupportSurface)
+            : _geometry.GetSurfaceHeight(targetUnit.Position, targetUnit.SupportSurface)) + targetAltitude;
         hitPoint = Vector3.Zero;
 
         if (_perceptionCatalog.TryGetProfile(targetUnit.Definition, out UnitPerceptionProfile targetPerception) &&
@@ -319,7 +335,7 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
 
             if (!_garrison.TryGetElevatedPoint(world, attacker.Id, targetUnit.Position, out Vector3 muzzlePos))
             {
-                float attackerGroundY = _geometry.GetSurfaceHeight(attacker.Position, attacker.SupportSurface) + world.GetUnitAltitude(attacker.Id);
+                float attackerGroundY = world.GetSurfaceHeight(_geometry, attacker.Position, attacker.SupportSurface) + world.GetUnitAltitude(attacker.Id);
                 float muzzleHeight = 1.8f;
                 if (_combatCatalog.TryGetProfile(attacker.Definition, out UnitCombatProfile ap) && ap.Weapon is not null)
                     muzzleHeight = ap.Weapon.MuzzleHeight;
@@ -333,7 +349,7 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                 return _geometry.IsLineOfSightClear(muzzlePos, garrisonTargetPt, _losContext, out _) ? 1.0f : 0f;
             }
 
-            float targetGroundY = _geometry.GetSurfaceHeight(targetUnit.Position, targetUnit.SupportSurface) + world.GetUnitAltitude(targetUnit.Id);
+            float targetGroundY = world.GetSurfaceHeight(_geometry, targetUnit.Position, targetUnit.SupportSurface) + world.GetUnitAltitude(targetUnit.Id);
             if (_perceptionCatalog.TryGetProfile(targetUnit.Definition, out UnitPerceptionProfile tp) &&
                 tp.TargetPoints is { RelativeHeights.Length: > 0 } pts)
             {
@@ -351,12 +367,17 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
             return _geometry.IsLineOfSightClear(muzzlePos, fallbackPt, _losContext, out _) ? 1.0f : 0.0f;
         }
 
-        return ComputeVisibleShare(attacker, targetUnit, world.GetUnitAltitude(attacker.Id), world.GetUnitAltitude(targetUnit.Id));
+        return ComputeVisibleShareCore(attacker, targetUnit, world.GetUnitAltitude(attacker.Id), world.GetUnitAltitude(targetUnit.Id), world);
     }
 
-    public float ComputeVisibleShare(UnitState attacker, UnitState targetUnit, float attackerAltitude, float targetAltitude)
+    public float ComputeVisibleShare(UnitState attacker, UnitState targetUnit, float attackerAltitude, float targetAltitude) =>
+        ComputeVisibleShareCore(attacker, targetUnit, attackerAltitude, targetAltitude, null);
+
+    private float ComputeVisibleShareCore(UnitState attacker, UnitState targetUnit, float attackerAltitude, float targetAltitude, WorldState? world)
     {
-        float attackerGroundY = _geometry.GetSurfaceHeight(attacker.Position, attacker.SupportSurface) + attackerAltitude;
+        float attackerGroundY = (world is not null
+            ? world.GetSurfaceHeight(_geometry, attacker.Position, attacker.SupportSurface)
+            : _geometry.GetSurfaceHeight(attacker.Position, attacker.SupportSurface)) + attackerAltitude;
         float muzzleHeight = 1.8f;
         if (_combatCatalog.TryGetProfile(attacker.Definition, out UnitCombatProfile attackerProfile) &&
             attackerProfile.Weapon is not null)
@@ -365,7 +386,9 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
         }
         Vector3 muzzlePos = new(attacker.Position.X, attackerGroundY + muzzleHeight, attacker.Position.Y);
 
-        float targetGroundY = _geometry.GetSurfaceHeight(targetUnit.Position, targetUnit.SupportSurface) + targetAltitude;
+        float targetGroundY = (world is not null
+            ? world.GetSurfaceHeight(_geometry, targetUnit.Position, targetUnit.SupportSurface)
+            : _geometry.GetSurfaceHeight(targetUnit.Position, targetUnit.SupportSurface)) + targetAltitude;
         if (_perceptionCatalog.TryGetProfile(targetUnit.Definition, out UnitPerceptionProfile targetPerception) &&
             targetPerception.TargetPoints is { RelativeHeights.Length: > 0 } points)
         {
@@ -1089,9 +1112,8 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                 {
                     return false;
                 }
-                if ((uint)brState.BridgeIndex < (uint)_geometry.Bridges.Count)
+                if (world.TryGetBridgeGeometry(targetStructure, out BridgeStructure bridge))
                 {
-                    BridgeStructure bridge = _geometry.Bridges[brState.BridgeIndex];
                     Vector2 clamped2D = BridgeDestructionSystem.ClosestPointOnBridge2D(bridge, target2D);
                     targetPoint = new Vector3(clamped2D.X, bridge.GetHeight(clamped2D) + 0.15f, clamped2D.Y);
                     target2D = clamped2D;
@@ -3187,7 +3209,7 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
     {
         if (_garrison is null || !_garrison.TryGetElevatedPoint(world, attacker.Id, new Vector2(targetPoint.X, targetPoint.Z), out muzzlePos))
         {
-            float attackerGround = _geometry.GetSurfaceHeight(attacker.Position, attacker.SupportSurface);
+            float attackerGround = world.GetSurfaceHeight(_geometry, attacker.Position, attacker.SupportSurface);
             float attackerAlt = world.GetUnitAltitude(attacker.Id);
             muzzlePos = new Vector3(attacker.Position.X, attackerGround + attackerAlt + weapon.MuzzleHeight, attacker.Position.Y);
         }

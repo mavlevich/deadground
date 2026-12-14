@@ -32,5 +32,7 @@ public interface IGameSession : IDisposable
     bool AttackGround(EntityId unit, System.Numerics.Vector3 targetPoint, StructureId targetStructure = default);
     bool EnterBuilding(EntityId unit, StructureId targetStructure, GarrisonSlotKind slotKind = GarrisonSlotKind.Interior);
     bool ExitBuilding(EntityId unit);
+    bool DeployBridge(EntityId unit, System.Numerics.Vector2 bankPosition, System.Numerics.Vector2 crossingDirection = default);
+    bool RetrieveBridge(EntityId unit);
     void Advance(double elapsedSeconds);
 }

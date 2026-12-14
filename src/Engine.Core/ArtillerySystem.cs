@@ -301,7 +301,7 @@ public sealed class ArtillerySystem : ISimulationSystem, IRandomStreamsAware
             Math.Clamp(art.Target.X + MathF.Cos(angle) * radius, margin, MathF.Max(margin, world.Map.Width - margin)),
             Math.Clamp(art.Target.Y + MathF.Sin(angle) * radius, margin, MathF.Max(margin, world.Map.Depth - margin)));
 
-        float launchGroundY = _geometry.GetSurfaceHeight(unit.Position, unit.SupportSurface);
+        float launchGroundY = world.GetSurfaceHeight(_geometry, unit.Position, unit.SupportSurface);
         Vector3 origin3D = new(unit.Position.X, launchGroundY + weapon.MuzzleHeight, unit.Position.Y);
 
         float impactGroundY = _geometry.GetSurfaceHeight(impact2D, supportSurface: 0);

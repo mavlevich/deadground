@@ -11,9 +11,9 @@ public sealed class BuildingGarrisonNetworkTests
     [Fact]
     public void WireProtocolV33_RoundTripsEnterExitCommandsAndGarrisonObservations_AndRejectsMalformedAndV32Handshake()
     {
-        Assert.Equal(34, MatchSetup.CurrentProtocolVersion);
-        Assert.Equal(34, WireProtocol.Version);
-        Assert.Equal(78, WireProtocol.UnitSize);
+        Assert.Equal(35, MatchSetup.CurrentProtocolVersion);
+        Assert.Equal(35, WireProtocol.Version);
+        Assert.Equal(84, WireProtocol.UnitSize);
         Assert.Equal(40, WireProtocol.ContactSize);
         Assert.Equal(19, WireProtocol.EnterBuildingSize);
         Assert.Equal(14, WireProtocol.ExitBuildingSize);

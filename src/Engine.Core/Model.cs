@@ -201,7 +201,10 @@ public readonly record struct OwnUnitObservation(
     ushort FlareCooldownTicks = 0,
     CountermeasureFlags CountermeasureFlags = CountermeasureFlags.None,
     StructureId GarrisonStructureId = default,
-    GarrisonSlotKind GarrisonSlotKind = GarrisonSlotKind.None);
+    GarrisonSlotKind GarrisonSlotKind = GarrisonSlotKind.None,
+    BridgeLayerPhase BridgeLayerPhase = BridgeLayerPhase.Packed,
+    byte BridgeLayerProgressPercent = 0,
+    StructureId DeployedBridgeId = default);
 
 public interface ISimulationRules
 {
