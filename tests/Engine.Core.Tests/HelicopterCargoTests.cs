@@ -248,9 +248,9 @@ public sealed class HelicopterCargoTests
     [Fact]
     public void WireProtocol_V28_RoundTripsCargoCommandsAndSlingState_AndRejectsV27Handshake()
     {
-        Assert.Equal(34, MatchSetup.CurrentProtocolVersion);
-        Assert.Equal(34, WireProtocol.Version);
-        Assert.Equal(78, WireProtocol.UnitSize);
+        Assert.Equal(35, MatchSetup.CurrentProtocolVersion);
+        Assert.Equal(35, WireProtocol.Version);
+        Assert.Equal(84, WireProtocol.UnitSize);
         Assert.Equal(29, WireProtocol.HelicopterSize);
 
         // 1. Round-trip SlingPickup command with TargetUnit

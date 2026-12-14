@@ -770,6 +770,43 @@ public sealed class NavigationSystem : ISimulationSystem
         _grid.GetHierarchicalGraph(_activeRadius > 0f ? _activeRadius : MovementClassExtensions.TrackedRadius, _activeRequest.Capabilities).CancelGlobalSearch();
     }
 
+    /// <summary>
+    /// Invalidates cached area preparation and restarts any in-progress multi-tick path search
+    /// after dynamic navigation geometry changes (such as a newly deployed pontoon bridge).
+    /// </summary>
+    public void InvalidateActiveSearchForGeometryChange(WorldState world)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        _preparedValid = false;
+        if (!_hasActiveSearch)
+            return;
+
+        PathRequest interrupted = _activeRequest;
+        CancelActiveSearch();
+
+        if (!TryGetSlot(interrupted.Unit, out int slot) ||
+            _unitOrderGenerations[slot] != interrupted.OrderGeneration ||
+            !world.TryGetUnit(interrupted.Unit, out UnitState unit))
+        {
+            return;
+        }
+
+        if (_queueCount < _requestQueue.Length)
+        {
+            _requestQueue[_queueTail] = interrupted with { Start = unit.Position };
+            _queueTail = (_queueTail + 1) % _requestQueue.Length;
+            _queueCount++;
+            _unitStatuses[slot] = PathRequestStatus.Pending;
+        }
+        else
+        {
+            _unitStatuses[slot] = PathRequestStatus.CapacityExceeded;
+            _unitHasActiveRoutes[slot] = false;
+            _unitLinearSpeed[slot] = 0f;
+            world.UpdateUnitNavigation(interrupted.Unit, unit.Position, unit.Position, false, supportSurface: unit.SupportSurface);
+        }
+    }
+
     public PathRequestStatus GetUnitStatus(EntityId unit)
     {
         if (TryGetSlot(unit, out int slot))

@@ -11,8 +11,8 @@ public sealed class BuildingDestructionNetworkTests
     [Fact]
     public void WireProtocolV32_RoundTripsAttackGroundStructuresAndCollapseEvents_AndRejectsInvalidAndV31Handshake()
     {
-        Assert.Equal(34, MatchSetup.CurrentProtocolVersion);
-        Assert.Equal(34, WireProtocol.Version);
+        Assert.Equal(35, MatchSetup.CurrentProtocolVersion);
+        Assert.Equal(35, WireProtocol.Version);
         Assert.Equal(58, WireProtocol.SnapshotHeaderSize);
         Assert.Equal(8, WireProtocol.StructureSize);
         Assert.Equal(256, WireProtocol.MaxStructures);

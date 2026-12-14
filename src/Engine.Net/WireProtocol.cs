@@ -25,7 +25,7 @@ public static class WireProtocol
     public const int CommandResultSize = 11;
     public const int MissionSize = 32;
     public const int SnapshotHeaderSize = 26 + MissionSize;
-    public const int UnitSize = 78;
+    public const int UnitSize = 84;
     public const int MaxUnits = 1024;
     public const int ContactSize = 40;
     public const int MaxContacts = 256;
@@ -39,7 +39,7 @@ public static class WireProtocol
     public const int MaxMissiles = WorldState.MaxGuidedMissiles;
     public const int StructureSize = 8;
     public const int MaxStructures = WorldState.MaxDestructibleStructures;
-    public const int BridgeSize = 6;
+    public const int BridgeSize = 37;
     public const int MaxBridges = WorldState.MaxBridges;
     public const int MaxMessageSize = SnapshotHeaderSize + MaxUnits * UnitSize + MaxContacts * ContactSize + MaxWrecks * WreckSize + MaxSmokeClouds * SmokeSize + MaxEvents * EventSize + MaxMissiles * MissileSize + MaxStructures * StructureSize + MaxBridges * BridgeSize;
     public const int HandshakeResponseSize = 5;
@@ -60,6 +60,8 @@ public static class WireProtocol
     public const int AttackGroundSize = 30;
     public const int EnterBuildingSize = 19;
     public const int ExitBuildingSize = 14;
+    public const int DeployBridgeSize = 30;
+    public const int RetrieveBridgeSize = 14;
 
     public const byte MoveKind = 1;
     public const byte SnapshotKind = 2;
@@ -82,6 +84,8 @@ public static class WireProtocol
     public const byte AttackGroundKind = 19;
     public const byte EnterBuildingKind = 20;
     public const byte ExitBuildingKind = 21;
+    public const byte DeployBridgeKind = 22;
+    public const byte RetrieveBridgeKind = 23;
 
     // Yaw in 65536 steps over a full turn: code 32768 is exactly 0, and the quarter turns are exact too.
     // +pi and -pi share code 0.
@@ -795,6 +799,68 @@ public static class WireProtocol
         return true;
     }
 
+    public static void WriteDeployBridge(Span<byte> bytes, DeployBridgeCommand command)
+    {
+        if (bytes.Length < DeployBridgeSize) throw new ArgumentException("Deploy bridge buffer is too small.");
+        bytes[0] = Version;
+        bytes[1] = DeployBridgeKind;
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes[2..], command.Sequence);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes[6..], command.Tick);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes[10..], command.UnitId.Value);
+        BinaryPrimitives.WriteSingleLittleEndian(bytes[14..], command.BankPosition.X);
+        BinaryPrimitives.WriteSingleLittleEndian(bytes[18..], command.BankPosition.Y);
+        BinaryPrimitives.WriteSingleLittleEndian(bytes[22..], command.CrossingDirection.X);
+        BinaryPrimitives.WriteSingleLittleEndian(bytes[26..], command.CrossingDirection.Y);
+    }
+
+    public static bool TryReadDeployBridge(ReadOnlySpan<byte> bytes, out DeployBridgeCommand command)
+    {
+        command = default;
+        if (bytes.Length != DeployBridgeSize || bytes[0] != Version || bytes[1] != DeployBridgeKind) return false;
+        uint sequence = BinaryPrimitives.ReadUInt32LittleEndian(bytes[2..]);
+        int tick = BinaryPrimitives.ReadInt32LittleEndian(bytes[6..]);
+        uint unitId = BinaryPrimitives.ReadUInt32LittleEndian(bytes[10..]);
+        Vector2 bankPos = new(
+            BinaryPrimitives.ReadSingleLittleEndian(bytes[14..]),
+            BinaryPrimitives.ReadSingleLittleEndian(bytes[18..]));
+        Vector2 dir = new(
+            BinaryPrimitives.ReadSingleLittleEndian(bytes[22..]),
+            BinaryPrimitives.ReadSingleLittleEndian(bytes[26..]));
+        if (sequence == 0 || tick < 0 || unitId == 0 ||
+            !float.IsFinite(bankPos.X) || !float.IsFinite(bankPos.Y) ||
+            !float.IsFinite(dir.X) || !float.IsFinite(dir.Y))
+        {
+            return false;
+        }
+        command = new DeployBridgeCommand(sequence, tick, new EntityId(unitId), bankPos, dir);
+        return true;
+    }
+
+    public static void WriteRetrieveBridge(Span<byte> bytes, RetrieveBridgeCommand command)
+    {
+        if (bytes.Length < RetrieveBridgeSize) throw new ArgumentException("Retrieve bridge buffer is too small.");
+        bytes[0] = Version;
+        bytes[1] = RetrieveBridgeKind;
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes[2..], command.Sequence);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes[6..], command.Tick);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes[10..], command.UnitId.Value);
+    }
+
+    public static bool TryReadRetrieveBridge(ReadOnlySpan<byte> bytes, out RetrieveBridgeCommand command)
+    {
+        command = default;
+        if (bytes.Length != RetrieveBridgeSize || bytes[0] != Version || bytes[1] != RetrieveBridgeKind) return false;
+        uint sequence = BinaryPrimitives.ReadUInt32LittleEndian(bytes[2..]);
+        int tick = BinaryPrimitives.ReadInt32LittleEndian(bytes[6..]);
+        uint unitId = BinaryPrimitives.ReadUInt32LittleEndian(bytes[10..]);
+        if (sequence == 0 || tick < 0 || unitId == 0)
+        {
+            return false;
+        }
+        command = new RetrieveBridgeCommand(sequence, tick, new EntityId(unitId));
+        return true;
+    }
+
     public static int WriteSnapshot(
         Span<byte> bytes,
         uint sequence,
@@ -882,6 +948,9 @@ public static class WireProtocol
             record[72] = (byte)unit.CountermeasureFlags;
             BinaryPrimitives.WriteInt32LittleEndian(record[73..], unit.GarrisonStructureId.Value);
             record[77] = (byte)unit.GarrisonSlotKind;
+            record[78] = (byte)unit.BridgeLayerPhase;
+            record[79] = unit.BridgeLayerProgressPercent;
+            BinaryPrimitives.WriteInt32LittleEndian(record[80..], unit.DeployedBridgeId.Value);
         }
 
         int contactsOffset = SnapshotHeaderSize + units.Length * UnitSize;
@@ -992,6 +1061,24 @@ public static class WireProtocol
             BinaryPrimitives.WriteInt32LittleEndian(record, br.Id.Value);
             record[4] = (byte)br.State;
             record[5] = br.IntegrityPercent;
+            byte bridgeFlags = (byte)((br.IsDynamic ? 0x01 : 0) | (((byte)br.LayerKind & 0x07) << 1));
+            record[6] = bridgeFlags;
+            if (br.IsDynamic)
+            {
+                record[7] = br.OwnerSide;
+                record[8] = br.DeployProgressPercent;
+                BinaryPrimitives.WriteSingleLittleEndian(record[9..], br.Start.X);
+                BinaryPrimitives.WriteSingleLittleEndian(record[13..], br.Start.Y);
+                BinaryPrimitives.WriteSingleLittleEndian(record[17..], br.End.X);
+                BinaryPrimitives.WriteSingleLittleEndian(record[21..], br.End.Y);
+                BinaryPrimitives.WriteSingleLittleEndian(record[25..], br.Width);
+                BinaryPrimitives.WriteSingleLittleEndian(record[29..], br.StartHeight);
+                BinaryPrimitives.WriteSingleLittleEndian(record[33..], br.EndHeight);
+            }
+            else
+            {
+                record[7..].Clear();
+            }
         }
 
         return length;
@@ -1147,6 +1234,9 @@ public static class WireProtocol
             byte countermeasureFlagsByte = record[72];
             int garrisonStructureIdVal = BinaryPrimitives.ReadInt32LittleEndian(record[73..]);
             byte garrisonSlotByte = record[77];
+            byte bridgeLayerPhaseByte = record[78];
+            byte bridgeLayerProgressPct = record[79];
+            int deployedBridgeIdVal = BinaryPrimitives.ReadInt32LittleEndian(record[80..]);
 
             if (id.Value == 0 || !float.IsFinite(position.X) || !float.IsFinite(position.Y) ||
                 !float.IsFinite(altitude) || altitude < 0f ||
@@ -1160,6 +1250,9 @@ public static class WireProtocol
                 garrisonStructureIdVal < 0 ||
                 garrisonSlotByte > (byte)GarrisonSlotKind.Roof ||
                 ((garrisonStructureIdVal == 0) != (garrisonSlotByte == 0)) ||
+                bridgeLayerPhaseByte > (byte)BridgeLayerPhase.Expended ||
+                bridgeLayerProgressPct > 100 ||
+                deployedBridgeIdVal < 0 ||
                 !frame.Indices.TryAdd(id, i)) return false;
 
             frame.Units[i] = new OwnUnitObservation(
@@ -1199,7 +1292,10 @@ public static class WireProtocol
                 flareCooldownTicks,
                 (CountermeasureFlags)countermeasureFlagsByte,
                 new StructureId(garrisonStructureIdVal),
-                (GarrisonSlotKind)garrisonSlotByte);
+                (GarrisonSlotKind)garrisonSlotByte,
+                (BridgeLayerPhase)bridgeLayerPhaseByte,
+                bridgeLayerProgressPct,
+                new StructureId(deployedBridgeIdVal));
         }
 
         int contactsOffset = SnapshotHeaderSize + unitCount * UnitSize;
@@ -1444,19 +1540,79 @@ public static class WireProtocol
             StructureId bridgeId = new(BinaryPrimitives.ReadInt32LittleEndian(record));
             byte stateByte = record[4];
             byte integrityPct = record[5];
+            byte bridgeFlags = record[6];
+            bool isDynamic = (bridgeFlags & 0x01) != 0;
+            byte layerKindByte = (byte)((bridgeFlags >> 1) & 0x07);
 
             if (bridgeId.Value <= 0 ||
-                stateByte > (byte)BridgeDamageState.Destroyed ||
+                stateByte > (byte)BridgeDamageState.Retrieving ||
                 integrityPct > 100 ||
+                (bridgeFlags & ~0x0F) != 0 ||
+                layerKindByte > (byte)BridgeLayerKind.ScissorSpan ||
                 !frame.BridgeIndices.TryAdd(bridgeId, i))
             {
                 return false;
             }
 
-            frame.Bridges[i] = new BridgeObservation(
-                bridgeId,
-                (BridgeDamageState)stateByte,
-                integrityPct);
+            if (isDynamic)
+            {
+                if (layerKindByte is not ((byte)BridgeLayerKind.PontoonRibbon or (byte)BridgeLayerKind.ScissorSpan))
+                    return false;
+
+                byte ownerSide = record[7];
+                byte deployProgressPct = record[8];
+                Vector2 start = new(
+                    BinaryPrimitives.ReadSingleLittleEndian(record[9..]),
+                    BinaryPrimitives.ReadSingleLittleEndian(record[13..]));
+                Vector2 end = new(
+                    BinaryPrimitives.ReadSingleLittleEndian(record[17..]),
+                    BinaryPrimitives.ReadSingleLittleEndian(record[21..]));
+                float width = BinaryPrimitives.ReadSingleLittleEndian(record[25..]);
+                float startHeight = BinaryPrimitives.ReadSingleLittleEndian(record[29..]);
+                float endHeight = BinaryPrimitives.ReadSingleLittleEndian(record[33..]);
+
+                if (deployProgressPct > 100 ||
+                    !float.IsFinite(start.X) || !float.IsFinite(start.Y) ||
+                    !float.IsFinite(end.X) || !float.IsFinite(end.Y) ||
+                    Vector2.DistanceSquared(start, end) < 0.01f ||
+                    !float.IsFinite(width) || width <= 0f || width > 100f ||
+                    !float.IsFinite(startHeight) || !float.IsFinite(endHeight))
+                {
+                    return false;
+                }
+
+                frame.Bridges[i] = new BridgeObservation(
+                    bridgeId,
+                    (BridgeDamageState)stateByte,
+                    integrityPct,
+                    IsDynamic: true,
+                    LayerKind: (BridgeLayerKind)layerKindByte,
+                    OwnerSide: ownerSide,
+                    DeployProgressPercent: deployProgressPct,
+                    Start: start,
+                    End: end,
+                    Width: width,
+                    StartHeight: startHeight,
+                    EndHeight: endHeight);
+            }
+            else
+            {
+                if (layerKindByte != (byte)BridgeLayerKind.None ||
+                    stateByte > (byte)BridgeDamageState.Destroyed)
+                {
+                    return false;
+                }
+                for (int b = 7; b < BridgeSize; b++)
+                {
+                    if (record[b] != 0)
+                        return false;
+                }
+
+                frame.Bridges[i] = new BridgeObservation(
+                    bridgeId,
+                    (BridgeDamageState)stateByte,
+                    integrityPct);
+            }
         }
 
         frame.Sequence = sequence;

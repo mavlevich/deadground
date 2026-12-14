@@ -14,7 +14,7 @@ public sealed record MatchSetup(
     int[]? PlayerTeams = null,
     string[]? PlayerFactions = null)
 {
-    public const byte CurrentProtocolVersion = 34;
+    public const byte CurrentProtocolVersion = 35;
 
     public bool Matches(MatchSetup other)
     {

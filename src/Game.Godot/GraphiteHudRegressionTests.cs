@@ -616,6 +616,8 @@ internal static class GraphiteHudRegressionTests
         public bool AttackGround(EntityId unit, System.Numerics.Vector3 targetPoint, StructureId targetStructure = default) => false;
         public bool EnterBuilding(EntityId unit, StructureId targetStructure, GarrisonSlotKind slotKind = GarrisonSlotKind.Interior) => false;
         public bool ExitBuilding(EntityId unit) => false;
+        public bool DeployBridge(EntityId unit, System.Numerics.Vector2 bankPosition, System.Numerics.Vector2 crossingDirection = default) => false;
+        public bool RetrieveBridge(EntityId unit) => false;
         public void Advance(double elapsedSeconds) { }
         public void Dispose() { }
     }

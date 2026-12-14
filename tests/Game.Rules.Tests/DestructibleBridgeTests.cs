@@ -199,8 +199,8 @@ public sealed class DestructibleBridgeTests
     [Fact]
     public void FogOfWar_AndWireProtocolV34_ReplicateBridgeCollapseOnlyWhenObserved_AndZeroTickAllocs()
     {
-        Assert.Equal(34, MatchSetup.CurrentProtocolVersion);
-        Assert.Equal(34, WireProtocol.Version);
+        Assert.Equal(35, MatchSetup.CurrentProtocolVersion);
+        Assert.Equal(35, WireProtocol.Version);
 
         StaticGeometry geometry = CreateSingleBridgeRiverGeometry(out BridgeStructure bridge, maxHealth: 150, structuralArmor: 0);
         UnitCatalog catalog = ColdWarContent.LoadCatalog();

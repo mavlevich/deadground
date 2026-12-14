@@ -35,6 +35,8 @@ public sealed class NullSession : IGameSession
     public bool AttackGround(EntityId unit, Vector3 targetPoint, StructureId targetStructure = default) => false;
     public bool EnterBuilding(EntityId unit, StructureId targetStructure, GarrisonSlotKind slotKind = GarrisonSlotKind.Interior) => false;
     public bool ExitBuilding(EntityId unit) => false;
+    public bool DeployBridge(EntityId unit, Vector2 bankPosition, Vector2 crossingDirection = default) => false;
+    public bool RetrieveBridge(EntityId unit) => false;
     public void Advance(double elapsedSeconds) { }
     public void Dispose() { }
 }

@@ -33,12 +33,13 @@ public sealed class OpsRules : RuleSet
         NavigationBuildLimits? buildLimits = null,
         IUnitSmokeCatalog? smokeCatalog = null,
         IUnitFlightCatalog? flightCatalog = null,
-        IUnitCountermeasureCatalog? countermeasureCatalog = null)
-        : base(CreateSystems(geometry, perceptionCatalog, movementCatalog, combatCatalog, navTuning, detTuning, combatRandom, buildLimits, mission: null, smokeCatalog: smokeCatalog, flightCatalog: flightCatalog, countermeasureCatalog: countermeasureCatalog))
+        IUnitCountermeasureCatalog? countermeasureCatalog = null,
+        IUnitBridgeLayerCatalog? bridgeLayerCatalog = null)
+        : base(CreateSystems(geometry, perceptionCatalog, movementCatalog, combatCatalog, navTuning, detTuning, combatRandom, buildLimits, mission: null, smokeCatalog: smokeCatalog, flightCatalog: flightCatalog, countermeasureCatalog: countermeasureCatalog, bridgeLayerCatalog: bridgeLayerCatalog))
     { }
 
     public OpsRules(StaticGeometry geometry, UnitCatalog catalog, DeterministicRandom? combatRandom = null)
-        : this(geometry, new OpsPerceptionCatalog(catalog), new OpsMovementCatalog(catalog), new OpsCombatCatalog(catalog), null, PrototypeScenario.CreateDetectionTuning(catalog), combatRandom, null, new OpsSmokeCatalog(catalog), new OpsFlightCatalog(catalog), new OpsCountermeasureCatalog(catalog)) { }
+        : this(geometry, new OpsPerceptionCatalog(catalog), new OpsMovementCatalog(catalog), new OpsCombatCatalog(catalog), null, PrototypeScenario.CreateDetectionTuning(catalog), combatRandom, null, new OpsSmokeCatalog(catalog), new OpsFlightCatalog(catalog), new OpsCountermeasureCatalog(catalog), new OpsBridgeLayerCatalog(catalog)) { }
 
     public OpsRules(StaticGeometry geometry, UnitCatalog catalog, NavigationTuning? navTuning, DetectionTuning? detTuning = null, DeterministicRandom? combatRandom = null, NavigationBuildLimits? buildLimits = null)
         : this(
@@ -52,7 +53,8 @@ public sealed class OpsRules : RuleSet
             buildLimits,
             new OpsSmokeCatalog(catalog),
             new OpsFlightCatalog(catalog),
-            new OpsCountermeasureCatalog(catalog))
+            new OpsCountermeasureCatalog(catalog),
+            new OpsBridgeLayerCatalog(catalog))
     { }
 
     public static OpsRules CreateWithMission(
@@ -67,6 +69,7 @@ public sealed class OpsRules : RuleSet
         OpsSmokeCatalog smokeCatalog = new(catalog);
         OpsFlightCatalog flightCatalog = new(catalog);
         OpsCountermeasureCatalog countermeasureCatalog = new(catalog);
+        OpsBridgeLayerCatalog bridgeLayerCatalog = new(catalog);
         DetectionTuning detTuning = PrototypeScenario.CreateDetectionTuning(catalog);
         ISimulationSystem[] systems = CreateSystems(
             geometry,
@@ -80,7 +83,8 @@ public sealed class OpsRules : RuleSet
             mission: mission,
             smokeCatalog: smokeCatalog,
             flightCatalog: flightCatalog,
-            countermeasureCatalog: countermeasureCatalog);
+            countermeasureCatalog: countermeasureCatalog,
+            bridgeLayerCatalog: bridgeLayerCatalog);
         return new OpsRules(systems);
     }
 
@@ -96,7 +100,8 @@ public sealed class OpsRules : RuleSet
         IMissionSystem? mission = null,
         IUnitSmokeCatalog? smokeCatalog = null,
         IUnitFlightCatalog? flightCatalog = null,
-        IUnitCountermeasureCatalog? countermeasureCatalog = null)
+        IUnitCountermeasureCatalog? countermeasureCatalog = null,
+        IUnitBridgeLayerCatalog? bridgeLayerCatalog = null)
     {
         FlightSystem? flight = flightCatalog is not null ? new FlightSystem(geometry, flightCatalog) : null;
         NavigationGrid navGrid = new(geometry, navTuning?.CellSize ?? NavigationTuning.DefaultCellSize, enableHierarchical: true, buildLimits: buildLimits, sectorSize: navTuning?.SectorSize ?? NavigationTuning.DefaultSectorSize);
@@ -105,6 +110,7 @@ public sealed class OpsRules : RuleSet
         SmokeSystem? smoke = smokeCatalog is not null ? new SmokeSystem(geometry, smokeCatalog) : null;
         BuildingDestructionSystem buildingDestruction = new(geometry, smoke);
         BridgeDestructionSystem bridgeDestruction = new(geometry, navGrid, nav, movementCatalog, smoke);
+        BridgeLayerSystem? bridgeLayer = bridgeLayerCatalog is not null ? new BridgeLayerSystem(geometry, bridgeLayerCatalog, navGrid, nav) : null;
         GarrisonSystem garrison = new(geometry, def => perceptionCatalog.TryGetProfile(def, out UnitPerceptionProfile p) && p.Classification == ContactClassification.Infantry);
         garrison.SetNavigationSystem(nav);
         flight?.SetGarrisonSystem(garrison);
@@ -130,12 +136,13 @@ public sealed class OpsRules : RuleSet
             ? new GuidedMissileSystem(geometry, countermeasureCatalog, combatCatalog)
             : null;
 
-        List<ISimulationSystem> list = new(12);
+        List<ISimulationSystem> list = new(13);
         if (flight is not null) list.Add(flight);
         list.Add(nav);
         list.Add(container);
         list.Add(buildingDestruction);
         list.Add(bridgeDestruction);
+        if (bridgeLayer is not null) list.Add(bridgeLayer);
         list.Add(garrison);
         if (smoke is not null) list.Add(smoke);
         list.Add(det);
@@ -225,6 +232,20 @@ public sealed record FlareData(
     float IrSpoofProbability = 0.65f,
     bool DefaultAutoFlares = true);
 
+public sealed record BridgeLayerData(
+    string Kind,
+    float MinSpanMeters = 10f,
+    float MaxSpanMeters = 140f,
+    float DeckWidthMeters = 6.5f,
+    float DeployDurationSeconds = 10f,
+    int DeployDurationTicks = 0,
+    float RetrieveDurationSeconds = 6f,
+    int RetrieveDurationTicks = 0,
+    int BridgeMaxHealth = 280,
+    int BridgeStructuralArmor = 8,
+    float MaxBankSlopeDegrees = 26f,
+    float DeployRangeMeters = 26f);
+
 public sealed record FlightData(
     float CruiseSpeed,
     float LowAltitudeSpeed,
@@ -309,6 +330,7 @@ public sealed record UnitDefinition(
     SmokeData? Smoke = null,
     FlightData? Flight = null,
     FlareData? Flares = null,
+    BridgeLayerData? BridgeLayer = null,
     float CargoWeightKg = 0f,
     int InternalCargoSlots = 0,
     bool CanInternalLoad = false,
@@ -995,6 +1017,65 @@ public sealed class OpsCountermeasureCatalog : IUnitCountermeasureCatalog
     }
 }
 
+public sealed class OpsBridgeLayerCatalog : IUnitBridgeLayerCatalog
+{
+    private readonly BridgeLayerProfile[] _profiles;
+    private readonly bool[] _hasProfile;
+
+    public OpsBridgeLayerCatalog(UnitCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        _profiles = new BridgeLayerProfile[catalog.Units.Length];
+        _hasProfile = new bool[catalog.Units.Length];
+
+        for (int i = 0; i < catalog.Units.Length; i++)
+        {
+            BridgeLayerData? bl = catalog.Units[i].BridgeLayer;
+            if (bl is null) continue;
+
+            BridgeLayerKind kind = ParseKind(bl.Kind);
+            int deployTicks = OpsSmokeCatalog.ResolveTicks(bl.DeployDurationTicks, bl.DeployDurationSeconds);
+            int retrieveTicks = OpsSmokeCatalog.ResolveTicks(bl.RetrieveDurationTicks, bl.RetrieveDurationSeconds);
+            BridgeLayerProfile profile = new(
+                kind,
+                bl.MinSpanMeters,
+                bl.MaxSpanMeters,
+                bl.DeckWidthMeters,
+                deployTicks,
+                retrieveTicks,
+                bl.BridgeMaxHealth,
+                bl.BridgeStructuralArmor,
+                bl.MaxBankSlopeDegrees,
+                bl.DeployRangeMeters);
+
+            if (profile.IsValid)
+            {
+                _profiles[i] = profile;
+                _hasProfile[i] = true;
+            }
+        }
+    }
+
+    public static BridgeLayerKind ParseKind(string? kind) =>
+        kind?.Trim().ToLowerInvariant() switch
+        {
+            "pontoon_ribbon" or "pontoon" => BridgeLayerKind.PontoonRibbon,
+            "scissor_span" or "scissor" => BridgeLayerKind.ScissorSpan,
+            _ => BridgeLayerKind.None
+        };
+
+    public bool TryGetBridgeLayerProfile(ushort definition, out BridgeLayerProfile profile)
+    {
+        if (definition < _profiles.Length && _hasProfile[definition])
+        {
+            profile = _profiles[definition];
+            return true;
+        }
+        profile = default;
+        return false;
+    }
+}
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true)]
 [JsonSerializable(typeof(UnitCatalog))]
@@ -1002,6 +1083,7 @@ public sealed class OpsCountermeasureCatalog : IUnitCountermeasureCatalog
 [JsonSerializable(typeof(SmokeData))]
 [JsonSerializable(typeof(FlightData))]
 [JsonSerializable(typeof(FlareData))]
+[JsonSerializable(typeof(BridgeLayerData))]
 [JsonSerializable(typeof(DetectionSettings))]
 [JsonSerializable(typeof(WeaponData))]
 [JsonSerializable(typeof(WeaponData[]))]
@@ -1341,6 +1423,28 @@ public static class PrototypeScenario
                     !float.IsFinite(fl.IrSpoofProbability) || fl.IrSpoofProbability < 0f || fl.IrSpoofProbability > 1f)
                 {
                     throw new InvalidOperationException($"Unit '{unit.Id}' has invalid flare countermeasure parameters.");
+                }
+            }
+            if (unit.BridgeLayer is not null)
+            {
+                BridgeLayerData bl = unit.BridgeLayer;
+                BridgeLayerKind kind = OpsBridgeLayerCatalog.ParseKind(bl.Kind);
+                int deployTicks = OpsSmokeCatalog.ResolveTicks(bl.DeployDurationTicks, bl.DeployDurationSeconds);
+                int retrieveTicks = OpsSmokeCatalog.ResolveTicks(bl.RetrieveDurationTicks, bl.RetrieveDurationSeconds);
+                BridgeLayerProfile prof = new(
+                    kind,
+                    bl.MinSpanMeters,
+                    bl.MaxSpanMeters,
+                    bl.DeckWidthMeters,
+                    deployTicks,
+                    retrieveTicks,
+                    bl.BridgeMaxHealth,
+                    bl.BridgeStructuralArmor,
+                    bl.MaxBankSlopeDegrees,
+                    bl.DeployRangeMeters);
+                if (!prof.IsValid)
+                {
+                    throw new InvalidOperationException($"Unit '{unit.Id}' has invalid bridge_layer parameters.");
                 }
             }
         }

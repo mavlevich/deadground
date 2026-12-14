@@ -57,6 +57,8 @@ public sealed class LocalSession : IGameSession
     public bool AttackGround(EntityId unit, Vector3 targetPoint, StructureId targetStructure = default) => _client.AttackGround(unit, targetPoint, targetStructure);
     public bool EnterBuilding(EntityId unit, StructureId targetStructure, GarrisonSlotKind slotKind = GarrisonSlotKind.Interior) => _client.EnterBuilding(unit, targetStructure, slotKind);
     public bool ExitBuilding(EntityId unit) => _client.ExitBuilding(unit);
+    public bool DeployBridge(EntityId unit, Vector2 bankPosition, Vector2 crossingDirection = default) => _client.DeployBridge(unit, bankPosition, crossingDirection);
+    public bool RetrieveBridge(EntityId unit) => _client.RetrieveBridge(unit);
 
     public bool TrySpawnSandboxUnit(
         int owner,

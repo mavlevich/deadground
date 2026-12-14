@@ -55,6 +55,23 @@ public sealed class SideBridgeTracker
         return true;
     }
 
+    public bool Remove(StructureId id)
+    {
+        if (!_indexById.TryGetValue(id, out int index))
+            return false;
+
+        int last = _count - 1;
+        _indexById.Remove(id);
+        if (index != last)
+        {
+            _knownBridges[index] = _knownBridges[last];
+            _indexById[_knownBridges[index].Id] = index;
+        }
+        _knownBridges[last] = default;
+        _count = last;
+        return true;
+    }
+
     public void Clear()
     {
         _count = 0;

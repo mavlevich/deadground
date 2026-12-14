@@ -587,5 +587,7 @@ internal static class TacticalMinimapRegressionTests
         public bool AttackGround(EntityId unit, System.Numerics.Vector3 targetPoint, StructureId targetStructure = default) => true;
         public bool EnterBuilding(EntityId unit, StructureId targetStructure, GarrisonSlotKind slotKind = GarrisonSlotKind.Interior) => true;
         public bool ExitBuilding(EntityId unit) => true;
+        public bool DeployBridge(EntityId unit, NumericsVector2 bankPosition, NumericsVector2 crossingDirection = default) => true;
+        public bool RetrieveBridge(EntityId unit) => true;
     }
 }

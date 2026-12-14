@@ -16,6 +16,8 @@ public sealed class NavigationGrid
     private readonly GroundedObstacle[] _obstacles;
     private readonly BridgeStructure[] _bridges;
     private readonly bool[] _bridgeDestroyed;
+    private int _bridgeCount;
+    private readonly BridgeListView _bridgesView;
     private readonly TerrainObstacle[] _terrainObstacles;
     private readonly float[] _clearance;
     private readonly HierarchicalNavGraph[] _vehicleGraphs;
@@ -48,7 +50,19 @@ public sealed class NavigationGrid
     public int TotalCells => Columns * Rows;
     public int GroundedObstacleCount => _obstacles.Length;
     public ReadOnlySpan<GroundedObstacle> GroundedObstacles => _obstacles;
-    public IReadOnlyList<BridgeStructure> Bridges => _bridges;
+    private sealed class BridgeListView(NavigationGrid owner) : IReadOnlyList<BridgeStructure>
+    {
+        public BridgeStructure this[int index] => owner._bridges[index];
+        public int Count => owner._bridgeCount;
+        public IEnumerator<BridgeStructure> GetEnumerator()
+        {
+            for (int i = 0; i < owner._bridgeCount; i++)
+                yield return owner._bridges[i];
+        }
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    public IReadOnlyList<BridgeStructure> Bridges => _bridgesView;
     public IReadOnlyList<TerrainObstacle> TerrainObstacles => _terrainObstacles;
     public DestinationEvaluator Evaluator => _evaluator;
     public HeightMap? HeightMap => _evaluator.HeightMap;
@@ -155,8 +169,15 @@ public sealed class NavigationGrid
 
         bool isFlatSupported = (long)Columns * Rows <= MaxSupportedCells;
 
-        _bridges = bridges.ToArray();
-        _bridgeDestroyed = new bool[_bridges.Length];
+        int bridgeCap = Math.Max(WorldState.MaxBridges, bridges.Length);
+        _bridges = new BridgeStructure[bridgeCap];
+        _bridgeDestroyed = new bool[bridgeCap];
+        _bridgeCount = bridges.Length;
+        for (int i = 0; i < bridges.Length; i++)
+        {
+            _bridges[i] = bridges[i];
+        }
+        _bridgesView = new BridgeListView(this);
         _terrainObstacles = terrainObstacles.ToArray();
 
         // Filter only grounded structures
@@ -281,7 +302,7 @@ public sealed class NavigationGrid
         _windowObstacleBuffer = new int[_obstacles.Length];
 
         _terrainIndex = new TerrainSpatialIndex(MapWidth, MapDepth, _terrainObstacles);
-        _evaluator = new DestinationEvaluator(MapWidth, MapDepth, _obstacles, _bridges, _terrainIndex, CellSize, heightMap);
+        _evaluator = new DestinationEvaluator(MapWidth, MapDepth, _obstacles, _bridges[.._bridgeCount], _terrainIndex, CellSize, heightMap);
 
         _vehicleGraphs = new HierarchicalNavGraph[4];
         _vehicleGraphs[(int)MovementClass.Foot] = new HierarchicalNavGraph(this, MovementClass.Foot, TraversabilityCapabilities.DefaultVehicle, sectorSize: sectorSize, cellSize: CellSize, buildLimits: buildLimits);
@@ -322,7 +343,7 @@ public sealed class NavigationGrid
 
     public bool IsBridgePassable(StructureId id)
     {
-        for (int i = 0; i < _bridges.Length; i++)
+        for (int i = 0; i < _bridgeCount; i++)
         {
             if (_bridges[i].Id == id)
                 return !_bridgeDestroyed[i];
@@ -333,7 +354,7 @@ public sealed class NavigationGrid
     public bool SetBridgeDestroyed(StructureId id, bool destroyed)
     {
         int found = -1;
-        for (int i = 0; i < _bridges.Length; i++)
+        for (int i = 0; i < _bridgeCount; i++)
         {
             if (_bridges[i].Id == id)
             {
@@ -345,29 +366,92 @@ public sealed class NavigationGrid
             return false;
 
         _bridgeDestroyed[found] = destroyed;
-        _evaluator.SetBridgeDestroyed(found, destroyed);
+        _evaluator.SetBridgeDestroyed(id, destroyed);
         InvalidateGeometry();
 
-        RebuildHierarchicalGraphsForBridgeChange(_bridges[found]);
+        RebuildHierarchicalGraphsForBridgeChange(_bridges[found], isAddition: !destroyed);
         return true;
     }
 
-    private void RebuildHierarchicalGraphsForBridgeChange(BridgeStructure changedBridge)
+    public bool AddDynamicBridge(BridgeStructure bridge)
+    {
+        ArgumentNullException.ThrowIfNull(bridge);
+        int found = -1;
+        for (int i = 0; i < _bridgeCount; i++)
+        {
+            if (_bridges[i].Id == bridge.Id)
+            {
+                found = i;
+                break;
+            }
+        }
+        if (found >= 0)
+        {
+            _bridges[found] = bridge;
+            _bridgeDestroyed[found] = false;
+        }
+        else
+        {
+            if (_bridgeCount >= _bridges.Length)
+                return false;
+            _bridges[_bridgeCount] = bridge;
+            _bridgeDestroyed[_bridgeCount] = false;
+            _bridgeCount++;
+        }
+
+        _evaluator.AddDynamicBridge(bridge);
+        InvalidateGeometry();
+        RebuildHierarchicalGraphsForBridgeChange(bridge, isAddition: true);
+        return true;
+    }
+
+    public bool RemoveDynamicBridge(StructureId id)
+    {
+        int found = -1;
+        for (int i = 0; i < _bridgeCount; i++)
+        {
+            if (_bridges[i].Id == id)
+            {
+                found = i;
+                break;
+            }
+        }
+        if (found < 0)
+            return false;
+
+        BridgeStructure removed = _bridges[found];
+        int last = _bridgeCount - 1;
+        if (found != last)
+        {
+            _bridges[found] = _bridges[last];
+            _bridgeDestroyed[found] = _bridgeDestroyed[last];
+        }
+        _bridges[last] = null!;
+        _bridgeDestroyed[last] = false;
+        _bridgeCount = last;
+
+        _evaluator.RemoveDynamicBridge(id);
+        InvalidateGeometry();
+        RebuildHierarchicalGraphsForBridgeChange(removed, isAddition: false);
+        return true;
+    }
+
+    private void RebuildHierarchicalGraphsForBridgeChange(BridgeStructure changedBridge, bool isAddition = false)
     {
         if (_vehicleGraphs is not null)
         {
             for (int i = 0; i < _vehicleGraphs.Length; i++)
-                _vehicleGraphs[i].RebuildAfterBridgeChange(changedBridge);
+                _vehicleGraphs[i].RebuildAfterBridgeChange(changedBridge, isAddition);
         }
         if (_amphibiousGraphs is not null)
         {
             for (int i = 0; i < _amphibiousGraphs.Length; i++)
-                _amphibiousGraphs[i].RebuildAfterBridgeChange(changedBridge);
+                _amphibiousGraphs[i].RebuildAfterBridgeChange(changedBridge, isAddition);
         }
         if (_footGraphs is not null)
         {
             for (int i = 0; i < _footGraphs.Length; i++)
-                _footGraphs[i].RebuildAfterBridgeChange(changedBridge);
+                _footGraphs[i].RebuildAfterBridgeChange(changedBridge, isAddition);
         }
     }
 
@@ -430,7 +514,7 @@ public sealed class NavigationGrid
     public bool IsCellPassable(int col, int row, float radius, TraversabilityCapabilities capabilities)
     {
         if (!IsInBounds(col, row)) return false;
-        if (IsFlatGrid && _bridges.Length == 0 && _terrainObstacles.Length == 0) return _clearance[row * Columns + col] >= radius;
+        if (IsFlatGrid && _bridgeCount == 0 && _terrainObstacles.Length == 0) return _clearance[row * Columns + col] >= radius;
         return IsPointClear(CellCenter(col, row), radius, capabilities);
     }
 
@@ -472,7 +556,7 @@ public sealed class NavigationGrid
 
     public bool HasBridgesInBox(float minX, float minZ, float maxX, float maxZ)
     {
-        for (int i = 0; i < _bridges.Length; i++)
+        for (int i = 0; i < _bridgeCount; i++)
         {
             if (_bridgeDestroyed[i]) continue;
             BridgeStructure b = _bridges[i];
@@ -529,7 +613,7 @@ public sealed class NavigationGrid
 
     public bool TryGetBridge(StructureId id, out BridgeStructure bridge)
     {
-        for (int i = 0; i < _bridges.Length; i++)
+        for (int i = 0; i < _bridgeCount; i++)
         {
             if (!_bridgeDestroyed[i] && _bridges[i].Id == id)
             {
@@ -851,7 +935,7 @@ public sealed class NavigationGrid
 
         // Bridge check
         bool bridgeCovered = false;
-        if ((capabilities & TraversabilityCapabilities.Bridge) != 0 && _bridges.Length > 0)
+        if ((capabilities & TraversabilityCapabilities.Bridge) != 0 && _bridgeCount > 0)
         {
             if (supportSurface > 0)
             {
@@ -913,7 +997,7 @@ public sealed class NavigationGrid
             }
             else
             {
-                for (int b = 0; b < _bridges.Length; b++)
+                for (int b = 0; b < _bridgeCount; b++)
                 {
                     if (_bridgeDestroyed[b]) continue;
                     BridgeStructure bridge = _bridges[b];

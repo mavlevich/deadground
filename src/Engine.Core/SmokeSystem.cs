@@ -233,7 +233,7 @@ public sealed class SmokeSystem : ISimulationSystem
                 continue;
             }
 
-            float baseY = _geometry.GetSurfaceHeight(cloud.Position, cloud.SupportSurface);
+            float baseY = world.GetSurfaceHeight(_geometry, cloud.Position, cloud.SupportSurface);
             _activeVolumes[outCount++] = new SmokeVolume(
                 cloud.Position.X,
                 cloud.Position.Y,

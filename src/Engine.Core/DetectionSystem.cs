@@ -198,7 +198,7 @@ public sealed class DetectionSystem : ISimulationSystem
             UnitState u = world.GetUnitAt(i);
             _unitPositions[i] = u.Position;
             _unitSupportSurfaces[i] = u.SupportSurface;
-            float groundY = _geometry.GetSurfaceHeight(u.Position, u.SupportSurface);
+            float groundY = world.GetSurfaceHeight(_geometry, u.Position, u.SupportSurface);
             float altitude = 0f;
             FlightPhase flightPhase = FlightPhase.Ground;
             if (world.TryGetFlightState(u.Id, out WorldState.UnitFlightState fs) && fs.HasCapability)
@@ -570,10 +570,6 @@ public sealed class DetectionSystem : ISimulationSystem
     private void UpdateKnownBridges(WorldState world, int unitCount)
     {
         int bridgeCount = world.BridgeCount;
-        if (bridgeCount == 0)
-            return;
-
-        IReadOnlyList<BridgeStructure> geomBridges = _geometry.Bridges;
         for (int s = 0; s < _bridgeTrackers.Length; s++)
         {
             SideBridgeTracker tracker = _bridgeTrackers[s];
@@ -583,18 +579,39 @@ public sealed class DetectionSystem : ISimulationSystem
             for (int i = 0; i < bridgeCount; i++)
             {
                 ref readonly BridgeRuntimeState brState = ref world.GetBridgeStateRef(i);
-                if (!brState.IsDamaged)
+                if (!brState.IsDynamic && !brState.IsDamaged)
                     continue;
-                if ((uint)brState.BridgeIndex >= (uint)geomBridges.Count)
+                BridgeStructure? geom = world.GetBridgeGeometryAt(i);
+                if (geom is null)
                     continue;
 
-                BridgeObservation currentObs = brState.ToObservation();
+                BridgeObservation currentObs = brState.ToObservation(geom);
                 if (tracker.TryGet(brState.Id, out BridgeObservation known) && known == currentObs)
                     continue;
 
-                if (IsBridgeVisibleToTeam(geomBridges[brState.BridgeIndex], unitCount, sideTeam))
+                bool isFriendlyDynamic = brState.IsDynamic &&
+                                         brState.OwnerSide > 0 &&
+                                         world.GetPlayerTeam(brState.OwnerSide) == sideTeam;
+                if (isFriendlyDynamic || IsBridgeVisibleToTeam(geom, unitCount, sideTeam))
                 {
                     tracker.TryUpsert(in currentObs);
+                }
+            }
+
+            // Reconcile dynamic bridges that were retrieved or aborted since last tick.
+            for (int k = tracker.Count - 1; k >= 0; k--)
+            {
+                BridgeObservation known = tracker.KnownBridges[k];
+                if (!known.IsDynamic)
+                    continue;
+                if (world.TryGetBridgeState(known.Id, out _))
+                    continue;
+
+                bool isFriendly = known.OwnerSide > 0 && world.GetPlayerTeam(known.OwnerSide) == sideTeam;
+                if (isFriendly || IsBridgeSpanVisibleToTeam(
+                        known.Start, known.End, known.Width, known.StartHeight, known.EndHeight, unitCount, sideTeam))
+                {
+                    tracker.Remove(known.Id);
                 }
             }
         }
@@ -607,18 +624,38 @@ public sealed class DetectionSystem : ISimulationSystem
             return false;
         if (!world.TryGetBridgeState(bridgeId, out BridgeRuntimeState brState))
             return false;
-        if ((uint)brState.BridgeIndex >= (uint)_geometry.Bridges.Count)
+        if (!world.TryGetBridgeGeometry(bridgeId, out BridgeStructure bridge))
             return false;
 
         int team = world.GetPlayerTeam(player);
+        if (brState.IsDynamic && brState.OwnerSide > 0 && world.GetPlayerTeam(brState.OwnerSide) == team)
+            return true;
+
         int unitCount = Math.Min(_lastUnitCount, _maxUnits);
-        return IsBridgeVisibleToTeam(_geometry.Bridges[brState.BridgeIndex], unitCount, team);
+        return IsBridgeVisibleToTeam(bridge, unitCount, team);
     }
 
-    private bool IsBridgeVisibleToTeam(BridgeStructure bridge, int unitCount, int observerTeam)
+    private bool IsBridgeVisibleToTeam(BridgeStructure bridge, int unitCount, int observerTeam) =>
+        IsBridgeSpanVisibleToTeam(bridge.Start, bridge.End, bridge.Width, bridge.StartHeight, bridge.EndHeight, unitCount, observerTeam);
+
+    private bool IsBridgeSpanVisibleToTeam(
+        Vector2 start,
+        Vector2 end,
+        float width,
+        float startHeight,
+        float endHeight,
+        int unitCount,
+        int observerTeam)
     {
-        Vector2 center = bridge.Center;
-        float approxRadius = bridge.Length * 0.5f + bridge.Width * 0.5f;
+        Vector2 delta = end - start;
+        float len = delta.Length();
+        if (len < 0.1f)
+            return false;
+        Vector2 dir = delta / len;
+        Vector2 perp = new(-dir.Y, dir.X);
+        Vector2 center = (start + end) * 0.5f;
+        float midHeight = (startHeight + endHeight) * 0.5f;
+        float approxRadius = len * 0.5f + width * 0.5f;
         for (int u = 0; u < unitCount; u++)
         {
             if (!_unitHasSensor[u] || _unitTeams[u] != observerTeam)
@@ -632,13 +669,17 @@ public sealed class DetectionSystem : ISimulationSystem
                 continue;
 
             // Check closest point on bridge span plus bridge center slightly above deck height
-            Vector2 nearest = BridgeDestructionSystem.ClosestPointOnBridge2D(bridge, obsPos);
-            Vector3 targetNearest = new(nearest.X, bridge.GetHeight(nearest) + 1.2f, nearest.Y);
+            Vector2 rel = obsPos - start;
+            float projU = Math.Clamp(Vector2.Dot(rel, dir), 0f, len);
+            float projV = Math.Clamp(Vector2.Dot(rel, perp), -width * 0.5f, width * 0.5f);
+            Vector2 nearest = start + dir * projU + perp * projV;
+            float nearestH = startHeight + (endHeight - startHeight) * (projU / len);
+            Vector3 targetNearest = new(nearest.X, nearestH + 1.2f, nearest.Y);
             LosQueriesCount++;
             if (_geometry.IsLineOfSightClear(_unitEyePos[u], targetNearest, _staticOnlyLosContext, out _))
                 return true;
 
-            Vector3 targetCenter = new(center.X, bridge.MidHeight + 1.2f, center.Y);
+            Vector3 targetCenter = new(center.X, midHeight + 1.2f, center.Y);
             LosQueriesCount++;
             if (_geometry.IsLineOfSightClear(_unitEyePos[u], targetCenter, _staticOnlyLosContext, out _))
                 return true;

@@ -18,6 +18,7 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
     private readonly GuidedMissileSystem? _guidedMissiles;
     private readonly BuildingDestructionSystem? _buildingDestruction;
     private readonly BridgeDestructionSystem? _bridgeDestruction;
+    private readonly BridgeLayerSystem? _bridgeLayer;
     private readonly GarrisonSystem? _garrison;
     private readonly IMissionSystem? _mission;
     private readonly DeterministicRandom[] _domainStreams = new DeterministicRandom[4];
@@ -44,6 +45,7 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
     public GuidedMissileSystem? GuidedMissiles => _guidedMissiles;
     public BuildingDestructionSystem? BuildingDestruction => _buildingDestruction;
     public BridgeDestructionSystem? BridgeDestruction => _bridgeDestruction;
+    public BridgeLayerSystem? BridgeLayer => _bridgeLayer;
     public GarrisonSystem? Garrison => _garrison;
     public IMissionSystem? Mission => _mission;
     public bool IsMissionFinished => _mission?.IsFinished == true;
@@ -65,7 +67,9 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
         DeployFlares = 10,
         AttackGround = 11,
         EnterBuilding = 12,
-        ExitBuilding = 13
+        ExitBuilding = 13,
+        DeployBridge = 14,
+        RetrieveBridge = 15
     }
 
     private readonly record struct QueuedCommand(
@@ -84,49 +88,57 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
         DeployFlaresCommand DeployFlares,
         AttackGroundCommand AttackGround,
         EnterBuildingCommand EnterBuilding,
-        ExitBuildingCommand ExitBuilding)
+        ExitBuildingCommand ExitBuilding,
+        DeployBridgeCommand DeployBridge,
+        RetrieveBridgeCommand RetrieveBridge)
     {
         public static QueuedCommand CreateMove(int player, MoveCommand move) =>
-            new(player, CommandKind.Move, move, default, default, default, default, default, default, default, default, default, default, default, default, default);
+            new(player, CommandKind.Move, move, default, default, default, default, default, default, default, default, default, default, default, default, default, default, default);
 
         public static QueuedCommand CreateAttack(int player, AttackCommand attack) =>
-            new(player, CommandKind.Attack, default, attack, default, default, default, default, default, default, default, default, default, default, default, default);
+            new(player, CommandKind.Attack, default, attack, default, default, default, default, default, default, default, default, default, default, default, default, default, default);
 
         public static QueuedCommand CreateSetFireStance(int player, SetFireStanceCommand stance) =>
-            new(player, CommandKind.SetFireStance, default, default, stance, default, default, default, default, default, default, default, default, default, default, default);
+            new(player, CommandKind.SetFireStance, default, default, stance, default, default, default, default, default, default, default, default, default, default, default, default, default);
 
         public static QueuedCommand CreateGroupMove(int player, GroupMoveCommand groupMove) =>
-            new(player, CommandKind.GroupMove, default, default, default, groupMove, default, default, default, default, default, default, default, default, default, default);
+            new(player, CommandKind.GroupMove, default, default, default, groupMove, default, default, default, default, default, default, default, default, default, default, default, default);
 
         public static QueuedCommand CreateBoardTransport(int player, BoardTransportCommand board) =>
-            new(player, CommandKind.BoardTransport, default, default, default, default, board, default, default, default, default, default, default, default, default, default);
+            new(player, CommandKind.BoardTransport, default, default, default, default, board, default, default, default, default, default, default, default, default, default, default, default);
 
         public static QueuedCommand CreateDisembark(int player, DisembarkCommand disembark) =>
-            new(player, CommandKind.Disembark, default, default, default, default, default, disembark, default, default, default, default, default, default, default, default);
+            new(player, CommandKind.Disembark, default, default, default, default, default, disembark, default, default, default, default, default, default, default, default, default, default);
 
         public static QueuedCommand CreateDeploySmoke(int player, DeploySmokeCommand deploySmoke) =>
-            new(player, CommandKind.DeploySmoke, default, default, default, default, default, default, deploySmoke, default, default, default, default, default, default, default);
+            new(player, CommandKind.DeploySmoke, default, default, default, default, default, default, deploySmoke, default, default, default, default, default, default, default, default, default);
 
         public static QueuedCommand CreateHelicopter(int player, HelicopterCommand helicopter) =>
-            new(player, CommandKind.Helicopter, default, default, default, default, default, default, default, helicopter, default, default, default, default, default, default);
+            new(player, CommandKind.Helicopter, default, default, default, default, default, default, default, helicopter, default, default, default, default, default, default, default, default);
 
         public static QueuedCommand CreateFireMission(int player, FireMissionCommand fireMission) =>
-            new(player, CommandKind.FireMission, default, default, default, default, default, default, default, default, fireMission, default, default, default, default, default);
+            new(player, CommandKind.FireMission, default, default, default, default, default, default, default, default, fireMission, default, default, default, default, default, default, default);
 
         public static QueuedCommand CreateStop(int player, StopCommand stop) =>
-            new(player, CommandKind.Stop, default, default, default, default, default, default, default, default, default, stop, default, default, default, default);
+            new(player, CommandKind.Stop, default, default, default, default, default, default, default, default, default, stop, default, default, default, default, default, default);
 
         public static QueuedCommand CreateDeployFlares(int player, DeployFlaresCommand deployFlares) =>
-            new(player, CommandKind.DeployFlares, default, default, default, default, default, default, default, default, default, default, deployFlares, default, default, default);
+            new(player, CommandKind.DeployFlares, default, default, default, default, default, default, default, default, default, default, deployFlares, default, default, default, default, default);
 
         public static QueuedCommand CreateAttackGround(int player, AttackGroundCommand attackGround) =>
-            new(player, CommandKind.AttackGround, default, default, default, default, default, default, default, default, default, default, default, attackGround, default, default);
+            new(player, CommandKind.AttackGround, default, default, default, default, default, default, default, default, default, default, default, attackGround, default, default, default, default);
 
         public static QueuedCommand CreateEnterBuilding(int player, EnterBuildingCommand enterBuilding) =>
-            new(player, CommandKind.EnterBuilding, default, default, default, default, default, default, default, default, default, default, default, default, enterBuilding, default);
+            new(player, CommandKind.EnterBuilding, default, default, default, default, default, default, default, default, default, default, default, default, enterBuilding, default, default, default);
 
         public static QueuedCommand CreateExitBuilding(int player, ExitBuildingCommand exitBuilding) =>
-            new(player, CommandKind.ExitBuilding, default, default, default, default, default, default, default, default, default, default, default, default, default, exitBuilding);
+            new(player, CommandKind.ExitBuilding, default, default, default, default, default, default, default, default, default, default, default, default, default, exitBuilding, default, default);
+
+        public static QueuedCommand CreateDeployBridge(int player, DeployBridgeCommand deployBridge) =>
+            new(player, CommandKind.DeployBridge, default, default, default, default, default, default, default, default, default, default, default, default, default, default, deployBridge, default);
+
+        public static QueuedCommand CreateRetrieveBridge(int player, RetrieveBridgeCommand retrieveBridge) =>
+            new(player, CommandKind.RetrieveBridge, default, default, default, default, default, default, default, default, default, default, default, default, default, default, default, retrieveBridge);
     }
 
     public ulong MatchSeed { get; }
@@ -161,6 +173,7 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
         _guidedMissiles = (_rules as RuleSet)?.FindSystem<GuidedMissileSystem>();
         _buildingDestruction = (_rules as RuleSet)?.FindSystem<BuildingDestructionSystem>();
         _bridgeDestruction = (_rules as RuleSet)?.FindSystem<BridgeDestructionSystem>();
+        _bridgeLayer = (_rules as RuleSet)?.FindSystem<BridgeLayerSystem>();
         _garrison = (_rules as RuleSet)?.FindSystem<GarrisonSystem>();
         _mission = (_rules as RuleSet)?.FindSystem<IMissionSystem>();
         _smoke?.EnsureUnitsInitialized(_world);
@@ -562,6 +575,44 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
         return true;
     }
 
+    public bool TryEnqueue(int player, DeployBridgeCommand command)
+    {
+        if (IsMissionFinished) return false;
+        if (player < 1 || player > _lastAccepted.Length || command.Sequence == 0 ||
+            command.Sequence <= _lastAccepted[player - 1] || _commandCount == _commands.Length)
+            return false;
+
+        if (_bridgeLayer is null || !_bridgeLayer.CanEnqueueDeployBridge(player, command, _world, out _))
+            return false;
+
+        _world.ClearBoardingOrder(command.UnitId);
+        _world.ClearPendingDisembark(command.UnitId);
+        _world.ClearFireMission(command.UnitId);
+        _world.ClearPendingEnterOrder(command.UnitId);
+        _commands[_commandCount++] = QueuedCommand.CreateDeployBridge(player, command);
+        _lastAccepted[player - 1] = command.Sequence;
+        return true;
+    }
+
+    public bool TryEnqueue(int player, RetrieveBridgeCommand command)
+    {
+        if (IsMissionFinished) return false;
+        if (player < 1 || player > _lastAccepted.Length || command.Sequence == 0 ||
+            command.Sequence <= _lastAccepted[player - 1] || _commandCount == _commands.Length)
+            return false;
+
+        if (_bridgeLayer is null || !_bridgeLayer.CanEnqueueRetrieveBridge(player, command, _world))
+            return false;
+
+        _world.ClearBoardingOrder(command.UnitId);
+        _world.ClearPendingDisembark(command.UnitId);
+        _world.ClearFireMission(command.UnitId);
+        _world.ClearPendingEnterOrder(command.UnitId);
+        _commands[_commandCount++] = QueuedCommand.CreateRetrieveBridge(player, command);
+        _lastAccepted[player - 1] = command.Sequence;
+        return true;
+    }
+
     public bool TryEnqueue(int player, GroupMoveCommand command)
     {
         if (IsMissionFinished) return false;
@@ -656,7 +707,10 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
             {
                 _world.ClearBoardingOrder(queued.Attack.Unit);
                 _world.ClearPendingDisembark(queued.Attack.Unit);
-                _combat?.TryExecuteAttackOrder(queued.Player, queued.Attack, _world);
+                if (_combat?.TryExecuteAttackOrder(queued.Player, queued.Attack, _world) == true)
+                {
+                    _bridgeLayer?.CancelOrder(queued.Attack.Unit, _world);
+                }
             }
             else if (queued.Kind == CommandKind.SetFireStance)
             {
@@ -672,6 +726,7 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
                 {
                     _world.ClearPendingDisembark(gUnits[u]);
                     _world.ClearFireMission(gUnits[u]);
+                    _bridgeLayer?.CancelOrder(gUnits[u], _world);
                     if (_flight is not null && _world.IsAircraft(gUnits[u]))
                     {
                         aircraftCount++;
@@ -733,6 +788,7 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
 
                 _world.SetBoardingOrder(soldier.Id, targetTransport.Id, requiredSlots);
                 _world.ClearAttackOrder(soldier.Id);
+                _bridgeLayer?.CancelOrder(soldier.Id, _world);
 
                 Vector2 diff = soldier.Position - targetTransport.Position;
                 Vector2 dir = diff.LengthSquared() > 0.01f ? Vector2.Normalize(diff) : Vector2.UnitX;
@@ -827,6 +883,7 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
                 if (queued.Helicopter.Kind == HelicopterOrderKind.SlingPickup && queued.Helicopter.TargetUnit != default)
                 {
                     _navigation?.ClearUnit(queued.Helicopter.TargetUnit);
+                    _bridgeLayer?.CancelOrder(queued.Helicopter.TargetUnit, _world);
                 }
                 _flight?.OrderHelicopter(_world, queued.Helicopter, Tick);
             }
@@ -834,6 +891,7 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
             {
                 _world.ClearBoardingOrder(queued.FireMission.Unit);
                 _world.ClearPendingDisembark(queued.FireMission.Unit);
+                _bridgeLayer?.CancelOrder(queued.FireMission.Unit, _world);
                 _artillery?.TryOrderFireMission(queued.Player, queued.FireMission, _world);
             }
             else if (queued.Kind == CommandKind.Stop)
@@ -847,6 +905,7 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
                     _world.ClearBoardingOrder(unitId);
                     _world.ClearPendingDisembark(unitId);
                     _world.ClearPendingEnterOrder(unitId);
+                    _bridgeLayer?.CancelOrder(unitId, _world);
                     if (_flight is not null && _world.IsAircraft(unitId))
                     {
                         _flight.HoldPosition(_world, unitId);
@@ -868,7 +927,10 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
                 _world.ClearPendingDisembark(queued.AttackGround.Unit);
                 _world.ClearFireMission(queued.AttackGround.Unit);
                 _world.ClearPendingEnterOrder(queued.AttackGround.Unit);
-                _combat?.TryOrderAttackGround(queued.Player, queued.AttackGround, _world);
+                if (_combat?.TryOrderAttackGround(queued.Player, queued.AttackGround, _world) == true)
+                {
+                    _bridgeLayer?.CancelOrder(queued.AttackGround.Unit, _world);
+                }
             }
             else if (queued.Kind == CommandKind.EnterBuilding)
             {
@@ -876,6 +938,7 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
                 _world.ClearPendingDisembark(queued.EnterBuilding.Unit);
                 _world.ClearFireMission(queued.EnterBuilding.Unit);
                 _world.ClearAttackOrder(queued.EnterBuilding.Unit);
+                _bridgeLayer?.CancelOrder(queued.EnterBuilding.Unit, _world);
                 _garrison?.TryExecuteEnterOrder(queued.Player, queued.EnterBuilding, _world, _navigation);
             }
             else if (queued.Kind == CommandKind.ExitBuilding)
@@ -883,13 +946,22 @@ public sealed class Simulation : IDisposable, IRandomStreamProvider
                 _world.ClearAttackOrder(queued.ExitBuilding.Unit);
                 _garrison?.TryExecuteExitOrder(queued.Player, queued.ExitBuilding, _world, _navigation);
             }
+            else if (queued.Kind == CommandKind.DeployBridge)
+            {
+                _bridgeLayer?.TryExecuteDeployBridge(queued.Player, queued.DeployBridge, _world, Tick);
+            }
+            else if (queued.Kind == CommandKind.RetrieveBridge)
+            {
+                _bridgeLayer?.TryExecuteRetrieveBridge(queued.Player, queued.RetrieveBridge, _world, Tick);
+            }
             else
             {
-                // A valid accepted movement order cancels an active attack, fire mission, or boarding order on this unit
+                // A valid accepted movement order cancels an active attack, fire mission, boarding, or bridging order on this unit
                 _world.ClearBoardingOrder(queued.Move.Unit);
                 _world.ClearPendingDisembark(queued.Move.Unit);
                 _world.ClearFireMission(queued.Move.Unit);
                 _world.ClearPendingEnterOrder(queued.Move.Unit);
+                _bridgeLayer?.CancelOrder(queued.Move.Unit, _world);
                 if (_flight is not null && _world.IsAircraft(queued.Move.Unit))
                 {
                     if (_flight.OrderMove(_world, queued.Move.Unit, queued.Move.Target, queued.Move.FinalFacing, landOnArrival: false, Tick))
