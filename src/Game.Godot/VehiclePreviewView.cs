@@ -61,6 +61,7 @@ public partial class VehiclePreviewView : Node3D
     private bool _comparisonVisible;
 
     private string? _captureOutputDir;
+    private string _previewUnitId = "t62";
     private int _captureIndex;
     private double _captureTimer;
     private readonly int[] _capturePresets = [4, 1, 0, 2, 3, 5, 6, 7];
@@ -82,8 +83,13 @@ public partial class VehiclePreviewView : Node3D
         string[] allArgs = OS.GetCmdlineArgs();
         ParseCaptureArgs(userArgs, allArgs);
 
+        string manifestPath = _previewUnitId switch
+        {
+            "pmp_kraz255" => "res://Assets/Vehicles/PmpKraz255/manifest.json",
+            _ => "res://Assets/Vehicles/T62/manifest.json"
+        };
         using (System.Text.Json.JsonDocument manifest = System.Text.Json.JsonDocument.Parse(
-            Godot.FileAccess.GetFileAsString("res://Assets/Vehicles/T62/manifest.json")))
+            Godot.FileAccess.GetFileAsString(manifestPath)))
         {
             foreach (System.Text.Json.JsonElement lod in manifest.RootElement.GetProperty("lods").EnumerateArray())
                 _triangleCounts[lod.GetProperty("lod").GetInt32()] = lod.GetProperty("triangles").GetInt32();
@@ -129,6 +135,10 @@ public partial class VehiclePreviewView : Node3D
             if (args[i] == "--vehicle-preview-capture" && i + 1 < args.Length)
             {
                 _captureOutputDir = args[i + 1];
+            }
+            if (args[i] == "--vehicle-preview-unit" && i + 1 < args.Length)
+            {
+                _previewUnitId = args[i + 1].Trim().ToLowerInvariant();
             }
         }
     }
@@ -392,24 +402,33 @@ public partial class VehiclePreviewView : Node3D
             _t62ModelInstance = null;
         }
 
-        string scenePath = lod switch
+        string scenePath = (_previewUnitId, lod) switch
         {
-            1 => "res://Assets/Vehicles/T62/t62_lod1.glb",
-            2 => "res://Assets/Vehicles/T62/t62_lod2.glb",
+            ("pmp_kraz255", 1) => "res://Assets/Vehicles/PmpKraz255/pmp_kraz255_lod1.glb",
+            ("pmp_kraz255", 2) => "res://Assets/Vehicles/PmpKraz255/pmp_kraz255_lod2.glb",
+            ("pmp_kraz255", _) => "res://Assets/Vehicles/PmpKraz255/pmp_kraz255.glb",
+            (_, 1) => "res://Assets/Vehicles/T62/t62_lod1.glb",
+            (_, 2) => "res://Assets/Vehicles/T62/t62_lod2.glb",
             _ => "res://Assets/Vehicles/T62/t62.glb"
         };
 
         PackedScene? scene = GD.Load<PackedScene>(scenePath);
         if (scene is null)
         {
-            GD.PushError($"Failed to load T-62 model from {scenePath}");
+            GD.PushError($"Failed to load preview vehicle model from {scenePath}");
             return;
         }
 
+        string displayTitle = _previewUnitId switch
+        {
+            "pmp_kraz255" => "KrAZ-255B PMP",
+            _ => "T-62"
+        };
         _t62ModelInstance = scene.Instantiate<Node3D>();
-        _t62ModelInstance.Name = $"T62_LOD{lod}";
+        _t62ModelInstance.Name = $"{(_previewUnitId == "pmp_kraz255" ? "PmpKraz255" : "T62")}_LOD{lod}";
         _t62ModelInstance.Scale = Vector3.One; // True scale 1.0
         _t62Root.AddChild(_t62ModelInstance);
+        _t62Label.Position = _previewUnitId == "pmp_kraz255" ? new Vector3(0, 4.1f, 0) : new Vector3(0, 3.2f, 0);
 
         // Find functional hierarchy nodes
         _turretYaw = _t62ModelInstance.FindChild("TurretYaw", true, false) as Node3D;
@@ -429,7 +448,7 @@ public partial class VehiclePreviewView : Node3D
         string lodName = $"{role} / LOD{lod} ({_triangleCounts[lod]:N0} tris)";
 
         string autoTag = _selectedLod == -1 ? " [Auto]" : string.Empty;
-        _t62Label.Text = $"T-62 / LOD{lod}{autoTag}";
+        _t62Label.Text = $"{displayTitle} / LOD{lod}{autoTag}";
 
         if (_lodLabel is not null)
         {
@@ -591,7 +610,8 @@ public partial class VehiclePreviewView : Node3D
         if (img is not null)
         {
             string presetName = _presets[_presetIndex].Name.ToLowerInvariant().Replace(" ", "_").Replace("(", "").Replace(")", "").Replace("/", "_");
-            string filename = $"t62_preview_{_captureIndex}_{presetName}.png";
+            string prefix = _previewUnitId == "t62" ? "t62" : _previewUnitId;
+            string filename = $"{prefix}_preview_{_captureIndex}_{presetName}.png";
             string fullPath = $"{_captureOutputDir}/{filename}";
             Error err = img.SavePng(fullPath);
             if (err == Error.Ok)
@@ -678,7 +698,9 @@ public partial class VehiclePreviewView : Node3D
 
         Label title = new()
         {
-            Text = "DEAD GROUND   /   T-62 VEHICLE ASSET PREVIEW",
+            Text = _previewUnitId == "pmp_kraz255"
+                ? "DEAD GROUND   /   KRAZ-255B PMP VEHICLE ASSET PREVIEW"
+                : "DEAD GROUND   /   T-62 VEHICLE ASSET PREVIEW",
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
         title.AddThemeFontSizeOverride("font_size", 18);

@@ -84,77 +84,103 @@ public sealed class PontoonBridgingTests
     private static UnitCatalog LoadCatalogWithBridgingUnits()
     {
         UnitCatalog baseCatalog = ColdWarContent.LoadCatalog();
-        UnitDefinition pmp = new(
-            Id: "pmp_kraz255",
-            Speed: 9.2f,
-            SensorRange: 1000f,
-            EyeHeight: 2.4f,
-            TargetPoints: [1.1f, 2.7f],
-            Radius: 1.55f,
-            MaxHealth: 45,
-            Classification: "vehicle",
-            Name: "PMP Pontoon (KrAZ-255B)",
-            Faction: "soviet",
-            SpeedRoad: 19.4f,
-            SpeedOffroad: 9.2f,
-            ReverseSpeed: 3.2f,
-            TurnRate: 30f,
-            CanPivot: false,
-            MinTurnRadius: 11.5f,
-            Acceleration: 2.2f,
-            Deceleration: 4.2f,
-            CollisionRadius: 4.3f,
-            Height: 3.15f,
-            BridgeLayer: new BridgeLayerData(
-                Kind: "pontoon_ribbon",
-                MinSpanMeters: 12f,
-                MaxSpanMeters: 145f,
-                DeckWidthMeters: 6.5f,
-                DeployDurationSeconds: 10f,
-                RetrieveDurationSeconds: 6f,
-                BridgeMaxHealth: 280,
-                BridgeStructuralArmor: 8,
-                MaxBankSlopeDegrees: 26f,
-                DeployRangeMeters: 26f));
+        bool hasPmp = false;
+        bool hasM812 = false;
+        for (int i = 0; i < baseCatalog.Units.Length; i++)
+        {
+            if (baseCatalog.Units[i].Id == "pmp_kraz255") hasPmp = true;
+            if (baseCatalog.Units[i].Id == "m812_ribbon") hasM812 = true;
+        }
+        if (hasPmp && hasM812)
+            return baseCatalog;
 
-        UnitDefinition m812 = new(
-            Id: "m812_ribbon",
-            Speed: 9.2f,
-            SensorRange: 1000f,
-            EyeHeight: 2.4f,
-            TargetPoints: [1.1f, 2.7f],
-            Radius: 1.55f,
-            MaxHealth: 45,
-            Classification: "vehicle",
-            Name: "M812 Ribbon Bridge",
-            Faction: "us",
-            SpeedRoad: 19.4f,
-            SpeedOffroad: 9.2f,
-            ReverseSpeed: 3.2f,
-            TurnRate: 30f,
-            CanPivot: false,
-            MinTurnRadius: 11.5f,
-            Acceleration: 2.2f,
-            Deceleration: 4.2f,
-            CollisionRadius: 4.3f,
-            Height: 3.15f,
-            BridgeLayer: new BridgeLayerData(
-                Kind: "pontoon_ribbon",
-                MinSpanMeters: 12f,
-                MaxSpanMeters: 145f,
-                DeckWidthMeters: 6.7f,
-                DeployDurationSeconds: 10f,
-                RetrieveDurationSeconds: 6f,
-                BridgeMaxHealth: 280,
-                BridgeStructuralArmor: 8,
-                MaxBankSlopeDegrees: 26f,
-                DeployRangeMeters: 26f));
+        List<UnitDefinition> merged = new(baseCatalog.Units);
+        if (!hasPmp)
+        {
+            merged.Add(new UnitDefinition(
+                Id: "pmp_kraz255",
+                Speed: 9.2f,
+                SensorRange: 1000f,
+                EyeHeight: 2.4f,
+                TargetPoints: [1.1f, 2.7f],
+                Radius: 1.55f,
+                MaxHealth: 45,
+                Classification: "vehicle",
+                Name: "PMP Pontoon (KrAZ-255B)",
+                Faction: "soviet",
+                SpeedRoad: 19.4f,
+                SpeedOffroad: 9.2f,
+                ReverseSpeed: 3.2f,
+                TurnRate: 30f,
+                CanPivot: false,
+                MinTurnRadius: 11.5f,
+                Acceleration: 2.2f,
+                Deceleration: 4.2f,
+                CollisionRadius: 4.3f,
+                Height: 3.42f,
+                BridgeLayer: new BridgeLayerData(
+                    Kind: "pontoon_ribbon",
+                    MinSpanMeters: 12f,
+                    MaxSpanMeters: 145f,
+                    DeckWidthMeters: 6.5f,
+                    DeployDurationSeconds: 10f,
+                    RetrieveDurationSeconds: 6f,
+                    BridgeMaxHealth: 280,
+                    BridgeStructuralArmor: 8,
+                    MaxBankSlopeDegrees: 26f,
+                    DeployRangeMeters: 26f)));
+        }
 
-        UnitDefinition[] merged = new UnitDefinition[baseCatalog.Units.Length + 2];
-        baseCatalog.Units.CopyTo(merged, 0);
-        merged[^2] = pmp;
-        merged[^1] = m812;
-        return baseCatalog with { Units = merged };
+        if (!hasM812)
+        {
+            merged.Add(new UnitDefinition(
+                Id: "m812_ribbon",
+                Speed: 9.2f,
+                SensorRange: 1000f,
+                EyeHeight: 2.4f,
+                TargetPoints: [1.1f, 2.7f],
+                Radius: 1.55f,
+                MaxHealth: 45,
+                Classification: "vehicle",
+                Name: "M812 Ribbon Bridge",
+                Faction: "us",
+                SpeedRoad: 19.4f,
+                SpeedOffroad: 9.2f,
+                ReverseSpeed: 3.2f,
+                TurnRate: 30f,
+                CanPivot: false,
+                MinTurnRadius: 11.5f,
+                Acceleration: 2.2f,
+                Deceleration: 4.2f,
+                CollisionRadius: 4.3f,
+                Height: 3.42f,
+                BridgeLayer: new BridgeLayerData(
+                    Kind: "pontoon_ribbon",
+                    MinSpanMeters: 12f,
+                    MaxSpanMeters: 145f,
+                    DeckWidthMeters: 6.7f,
+                    DeployDurationSeconds: 10f,
+                    RetrieveDurationSeconds: 6f,
+                    BridgeMaxHealth: 280,
+                    BridgeStructuralArmor: 8,
+                    MaxBankSlopeDegrees: 26f,
+                    DeployRangeMeters: 26f)));
+        }
+
+        return baseCatalog with { Units = merged.ToArray() };
+    }
+
+    [Fact]
+    public void ColdWarCatalog_IncludesSovietPmpKraz255BridgeLayer()
+    {
+        UnitCatalog catalog = ColdWarContent.LoadCatalog();
+        OpsBridgeLayerCatalog blCatalog = new(catalog);
+        ushort pmpIdx = catalog.RequireDefinitionIndex("pmp_kraz255");
+        UnitDefinition pmpDef = catalog.RequireDefinition("pmp_kraz255");
+        Assert.Equal("soviet", pmpDef.Faction);
+        Assert.True(blCatalog.TryGetBridgeLayerProfile(pmpIdx, out BridgeLayerProfile profile));
+        Assert.Equal(BridgeLayerKind.PontoonRibbon, profile.Kind);
+        Assert.Equal(145f, profile.MaxSpanMeters);
     }
 
     [Fact]

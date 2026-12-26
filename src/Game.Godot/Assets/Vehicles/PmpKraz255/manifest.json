@@ -1,0 +1,110 @@
+{
+  "asset": "Soviet PMP Pontoon Bridge Park river bay carrier on KrAZ-255B 6x6 chassis",
+  "configuration": "KrAZ-255B 6x6 heavy truck with wide 1300x530-533 balloon tires, long squared crocodile hood, flat angular front fenders with fender-top headlight pods, behind-cab hydraulic winch and spare wheel rack, tilting rear roller launch cradle, and folded 4-pontoon PMP river bay",
+  "units": "meters",
+  "up": "+Y",
+  "forward": "-Z",
+  "right": "+X",
+  "ground_y": 0.0,
+  "node_scale": "1 on every node; no node rotation in the rest pose",
+  "color_authoring": "sRGB hex converted to linear glTF factors",
+  "vertex_colors": "rgb: tint x baked ambient occlusion x panel variation, a: dirt mask",
+  "reference_anchors": {
+    "overall_length_meters": 9.29,
+    "chassis_width_meters": 2.75,
+    "travel_width_meters": 2.92,
+    "travel_height_meters": 3.42,
+    "cab_height_meters": 2.94,
+    "ground_clearance_meters": 0.36,
+    "wheelbase_front_to_mid_meters": 4.6,
+    "rear_axle_spacing_meters": 1.4,
+    "wheel_track_meters": 2.16,
+    "wheel_radius_meters": 0.65,
+    "tire_width_meters": 0.53
+  },
+  "measured": {
+    "bounds_min": [
+      -1.444,
+      0.0,
+      -4.695
+    ],
+    "bounds_max": [
+      1.444,
+      3.452,
+      4.59
+    ],
+    "overall_length_meters": 9.285,
+    "overall_width_meters": 2.888,
+    "travel_height_meters": 3.452,
+    "lowest_point_meters": 0.0,
+    "cab_roof_meters": 2.94
+  },
+  "rig": {
+    "LaunchCradle": {
+      "role": "rear tilt-rail pontoon launching cradle",
+      "parent": "Hull",
+      "local_position": [
+        0.0,
+        1.32,
+        3.65
+      ],
+      "axis": "+X"
+    },
+    "PontoonCargo": {
+      "role": "folded 4-pontoon PMP river bay (toggle visibility when bridge is deployed)",
+      "parent": "LaunchCradle",
+      "local_position": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "wheels": {
+      "left_parent": "LeftTrack",
+      "right_parent": "RightTrack",
+      "axle_z": [
+        -3.15,
+        1.45,
+        2.85
+      ],
+      "motion_mesh_pattern": "*_Motion_*"
+    }
+  },
+  "lods": [
+    {
+      "file": "pmp_kraz255.glb",
+      "triangles": 11120,
+      "vertices": 13396,
+      "mesh_parts": 28,
+      "materials": 11,
+      "bytes": 756700,
+      "lod": 0,
+      "role": "close",
+      "triangle_budget": 14500
+    },
+    {
+      "file": "pmp_kraz255_lod1.glb",
+      "triangles": 2900,
+      "vertices": 3913,
+      "mesh_parts": 24,
+      "materials": 11,
+      "bytes": 227316,
+      "lod": 1,
+      "role": "rts",
+      "triangle_budget": 4200
+    },
+    {
+      "file": "pmp_kraz255_lod2.glb",
+      "triangles": 740,
+      "vertices": 1187,
+      "mesh_parts": 13,
+      "materials": 9,
+      "bytes": 72840,
+      "lod": 2,
+      "role": "distant",
+      "triangle_budget": 900
+    }
+  ],
+  "track_gauge_meters": 2.16,
+  "track_wrap_meters": 1000.5972601683491
+}
