@@ -46,8 +46,24 @@ internal sealed partial class OrderDestinationView : Node3D
     private float _cachedZoneElevOffset = float.NaN;
     private bool _cachedZoneValid;
 
+    private readonly Node3D _bridgeGhostRoot;
+    private readonly MeshInstance3D _bridgeGhostDeck;
+    private readonly MeshInstance3D _bridgeGhostRailLeft;
+    private readonly MeshInstance3D _bridgeGhostRailRight;
+    private readonly MeshInstance3D _bridgeGhostCapNear;
+    private readonly MeshInstance3D _bridgeGhostCapFar;
+    private readonly MeshInstance3D _bridgeApproachRing;
+    private readonly ShaderMaterial _matBridgeDeckValid;
+    private readonly ShaderMaterial _matBridgeDeckBlocked;
+    private readonly StandardMaterial3D _matBridgeRailValid;
+    private readonly StandardMaterial3D _matBridgeRailBlocked;
+    private bool _cachedBridgeGhostValid;
+    private static readonly StringName GhostSpanLengthParam = "span_length";
+
     internal bool IsZoneCircleVisible => _zoneCircle.Visible;
     internal bool IsZoneCircleValid => _cachedZoneValid;
+    internal bool IsBridgeGhostVisible => _bridgeGhostRoot.Visible;
+    internal bool IsBridgeGhostValid => _cachedBridgeGhostValid;
 
     private OrderMarkerVisualState _state = OrderMarkerVisualState.Hidden;
     private double _timeInState;
@@ -228,6 +244,88 @@ internal sealed partial class OrderDestinationView : Node3D
             Visible = false
         };
         AddChild(_zoneCircle);
+
+        _matBridgeDeckValid = CreateBridgeGhostBlueprintMaterial(new Color(0.28f, 0.80f, 0.56f, 1.0f), valid: true);
+        _matBridgeDeckBlocked = CreateBridgeGhostBlueprintMaterial(new Color(0.90f, 0.28f, 0.24f, 1.0f), valid: false);
+        _matBridgeRailValid = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.32f, 0.84f, 0.60f, 0.72f),
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            DisableFog = true
+        };
+        _matBridgeRailBlocked = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.92f, 0.30f, 0.25f, 0.76f),
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            DisableFog = true
+        };
+
+        _bridgeGhostRoot = new Node3D { Name = "BridgePlacementGhostRoot", Visible = false };
+        AddChild(_bridgeGhostRoot);
+
+        PlaneMesh deckQuad = new() { Size = Vector2.One };
+        BoxMesh unitBox = new() { Size = Vector3.One };
+        _bridgeGhostDeck = new MeshInstance3D
+        {
+            Name = "BridgeGhostDeck",
+            Mesh = deckQuad,
+            MaterialOverride = _matBridgeDeckValid,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _bridgeGhostRoot.AddChild(_bridgeGhostDeck);
+
+        _bridgeGhostRailLeft = new MeshInstance3D
+        {
+            Name = "BridgeGhostRailLeft",
+            Mesh = unitBox,
+            MaterialOverride = _matBridgeRailValid,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _bridgeGhostRoot.AddChild(_bridgeGhostRailLeft);
+
+        _bridgeGhostRailRight = new MeshInstance3D
+        {
+            Name = "BridgeGhostRailRight",
+            Mesh = unitBox,
+            MaterialOverride = _matBridgeRailValid,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _bridgeGhostRoot.AddChild(_bridgeGhostRailRight);
+
+        _bridgeGhostCapNear = new MeshInstance3D
+        {
+            Name = "BridgeGhostCapNear",
+            Mesh = unitBox,
+            MaterialOverride = _matBridgeRailValid,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _bridgeGhostRoot.AddChild(_bridgeGhostCapNear);
+
+        _bridgeGhostCapFar = new MeshInstance3D
+        {
+            Name = "BridgeGhostCapFar",
+            Mesh = unitBox,
+            MaterialOverride = _matBridgeRailValid,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _bridgeGhostRoot.AddChild(_bridgeGhostCapFar);
+
+        _bridgeApproachRing = new MeshInstance3D
+        {
+            Name = "BridgeApproachRing",
+            Mesh = new TorusMesh { InnerRadius = 2.15f, OuterRadius = 2.40f, Rings = 28, RingSegments = 8 },
+            Scale = new Vector3(1f, 0.12f, 1f),
+            MaterialOverride = _matBridgeRailValid,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            Visible = false
+        };
+        AddChild(_bridgeApproachRing);
 
         TorusMesh ringMesh = new()
         {
@@ -793,12 +891,133 @@ internal sealed partial class OrderDestinationView : Node3D
         }
     }
 
+    public void ShowBridgePlacementGhost(
+        Vector3 startWorld,
+        Vector3 endWorld,
+        float width,
+        bool valid,
+        Vector3? approachWorld = null)
+    {
+        Vector3 span = endWorld - startWorld;
+        float length = MathF.Max(span.Length(), 4.0f);
+        float w = Math.Clamp(width > 0.5f ? width : 6.5f, 3.5f, 10.5f);
+        Vector3 mid = (startWorld + endWorld) * 0.5f + new Vector3(0f, 0.35f, 0f);
+        Vector3 flatDir = new Vector3(span.X, 0f, span.Z);
+        if (flatDir.LengthSquared() < 1e-4f)
+            flatDir = Vector3.Forward;
+        else
+            flatDir = flatDir.Normalized();
+
+        Vector3 right = Vector3.Up.Cross(flatDir).Normalized();
+        float pitch = MathF.Atan2(-(endWorld.Y - startWorld.Y), MathF.Max(1f, new Vector2(span.X, span.Z).Length()));
+        Basis basis = new Basis(right, Vector3.Up, flatDir) * new Basis(Vector3.Right, pitch);
+
+        _bridgeGhostRoot.Position = mid;
+        _bridgeGhostRoot.Basis = basis;
+        _bridgeGhostDeck.Position = new Vector3(0f, 0.05f, 0f);
+        _bridgeGhostDeck.Scale = new Vector3(w, 1f, length);
+        _bridgeGhostDeck.SetInstanceShaderParameter(GhostSpanLengthParam, length);
+        _bridgeGhostRailLeft.Position = new Vector3(-w * 0.5f, 0.08f, 0f);
+        _bridgeGhostRailLeft.Scale = new Vector3(0.14f, 0.08f, length);
+        _bridgeGhostRailRight.Position = new Vector3(w * 0.5f, 0.08f, 0f);
+        _bridgeGhostRailRight.Scale = new Vector3(0.14f, 0.08f, length);
+        _bridgeGhostCapNear.Position = new Vector3(0f, 0.08f, -length * 0.5f);
+        _bridgeGhostCapNear.Scale = new Vector3(w + 0.24f, 0.09f, 0.22f);
+        _bridgeGhostCapFar.Position = new Vector3(0f, 0.08f, length * 0.5f);
+        _bridgeGhostCapFar.Scale = new Vector3(w + 0.24f, 0.09f, 0.22f);
+
+        if (!_bridgeGhostRoot.Visible || _cachedBridgeGhostValid != valid)
+        {
+            _cachedBridgeGhostValid = valid;
+            ShaderMaterial deckMat = valid ? _matBridgeDeckValid : _matBridgeDeckBlocked;
+            StandardMaterial3D railMat = valid ? _matBridgeRailValid : _matBridgeRailBlocked;
+            _bridgeGhostDeck.MaterialOverride = deckMat;
+            _bridgeGhostRailLeft.MaterialOverride = railMat;
+            _bridgeGhostRailRight.MaterialOverride = railMat;
+            _bridgeGhostCapNear.MaterialOverride = railMat;
+            _bridgeGhostCapFar.MaterialOverride = railMat;
+            _bridgeApproachRing.MaterialOverride = railMat;
+        }
+
+        if (!_bridgeGhostRoot.Visible)
+        {
+            _bridgeGhostRoot.Visible = true;
+        }
+
+        if (approachWorld.HasValue)
+        {
+            _bridgeApproachRing.Position = approachWorld.Value + new Vector3(0f, 0.22f, 0f);
+            if (!_bridgeApproachRing.Visible)
+                _bridgeApproachRing.Visible = true;
+        }
+        else if (_bridgeApproachRing.Visible)
+        {
+            _bridgeApproachRing.Visible = false;
+        }
+    }
+
+    public void HideBridgePlacementGhost()
+    {
+        if (_bridgeGhostRoot.Visible)
+            _bridgeGhostRoot.Visible = false;
+        if (_bridgeApproachRing.Visible)
+            _bridgeApproachRing.Visible = false;
+    }
+
+    private static ShaderMaterial CreateBridgeGhostBlueprintMaterial(Color tint, bool valid)
+    {
+        Shader shader = new()
+        {
+            Code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, fog_disabled;
+
+uniform vec3 tint_color : source_color = vec3(0.28, 0.80, 0.56);
+uniform float is_valid = 1.0;
+instance uniform float span_length = 80.0;
+
+void fragment() {
+    // UV.x across bridge width [0..1], UV.y along bridge span [0..1]
+    float u = UV.x;
+    float z_m = UV.y * max(span_length, 4.0);
+
+    // Subtle bay divider lines every 6.75m (authentic pontoon bay length)
+    float bay_frac = fract(z_m / 6.75);
+    float bay_line = smoothstep(0.035, 0.0, bay_frac) + smoothstep(0.965, 1.0, bay_frac);
+
+    // Thin longitudinal trackway guides at 26% and 74% across width
+    float track_l = smoothstep(0.035, 0.0, abs(u - 0.26));
+    float track_r = smoothstep(0.035, 0.0, abs(u - 0.74));
+
+    // Directional engineering chevrons moving gently from near bank to far bank
+    float chev_coord = fract((z_m - TIME * 4.5 * is_valid) / 9.0 + abs(u - 0.5) * 0.72);
+    float chev = smoothstep(0.08, 0.0, abs(chev_coord - 0.5)) * smoothstep(0.46, 0.34, abs(u - 0.5));
+
+    // Diagonal hatch when blocked
+    float hatch = (1.0 - is_valid) * smoothstep(0.10, 0.0, abs(fract((z_m * 0.25 + u * 2.5)) - 0.5));
+
+    float edge_band = smoothstep(0.14, 0.0, u) + smoothstep(0.86, 1.0, u);
+    float base_fill = 0.09 + 0.07 * edge_band;
+    float lines = clamp(bay_line * 0.28 + (track_l + track_r) * 0.16 + chev * 0.34 + hatch * 0.30, 0.0, 0.65);
+
+    ALBEDO = tint_color * (0.85 + 0.35 * lines);
+    ALPHA = clamp(base_fill + lines * 0.65, 0.0, 0.68);
+}
+"""
+        };
+        ShaderMaterial mat = new() { Shader = shader };
+        mat.SetShaderParameter("tint_color", new Vector3(tint.R, tint.G, tint.B));
+        mat.SetShaderParameter("is_valid", valid ? 1.0f : 0.0f);
+        return mat;
+    }
+
     public void Clear()
     {
         ClearSubmittedMarker();
         HideGhost();
         HideFacingArrow();
         HideZoneCircle();
+        HideBridgePlacementGhost();
         ClearGroupSlots();
         ClearGroupPreviewSlots();
     }

@@ -354,6 +354,12 @@ internal partial class CombatEffects : Node3D
     private AudioStreamWav? _groundImpactAudio;
     private AudioStreamWav? _explosionAudio;
     private AudioStreamWav? _waterSplashAudio;
+    private AudioStreamWav? _pontoonHydraulicAudio;
+    private AudioStreamWav? _pontoonBaySplashLatchAudio;
+    private AudioStreamWav? _pontoonBreakupAudio;
+    internal AudioStreamWav? PontoonHydraulicAudio => _pontoonHydraulicAudio;
+    internal AudioStreamWav? PontoonBaySplashLatchAudio => _pontoonBaySplashLatchAudio;
+    internal AudioStreamWav? PontoonBreakupAudio => _pontoonBreakupAudio;
 
     internal AudioStreamWav? TookFireAudio => _tookFireAudio;
     internal AudioStreamWav? GroundImpactAudio => _groundImpactAudio;
@@ -1452,6 +1458,9 @@ void fragment() {
         _groundImpactAudio = CannonSound.CreateGroundImpactStream(1337);
         _explosionAudio = SynthesizeExplosionSound();
         _waterSplashAudio = SynthesizeWaterSplashSound();
+        _pontoonHydraulicAudio = SynthesizePontoonHydraulicSound();
+        _pontoonBaySplashLatchAudio = SynthesizePontoonBaySplashLatchSound();
+        _pontoonBreakupAudio = SynthesizePontoonBreakupSound();
 
         for (int i = 0; i < MaxAudioPlayers; i++)
         {
@@ -1570,6 +1579,208 @@ void fragment() {
             MixRate = sampleRate,
             Stereo = false,
             Data = data
+        };
+    }
+
+    // Procedural hydraulic launch bed & roller release sound for military pontoon bridge carriers.
+    private static AudioStreamWav SynthesizePontoonHydraulicSound()
+    {
+        const int sampleRate = 44100;
+        const float duration = 1.65f;
+        int count = (int)(sampleRate * duration);
+        byte[] data = new byte[count * 2];
+        Random rand = new(6101);
+
+        float invSr = 1f / sampleRate;
+        float pumpPhase = 0f;
+        float subPhase = 0f;
+        float lp1 = 0f;
+        float lp2 = 0f;
+        float hpLp = 0f;
+
+        for (int i = 0; i < count; i++)
+        {
+            float t = i * invSr;
+            float white = (float)rand.NextDouble() * 2f - 1f;
+
+            // 1. Steady hydraulic PTO pump whine sweeping smoothly up as pressure builds, then easing down
+            float pumpEnv = MathF.Sin(MathF.Min(1f, t / 0.14f) * (MathF.PI * 0.5f))
+                          * MathF.Sin(MathF.Min(1f, MathF.Max(0f, duration - t) / 0.25f) * (MathF.PI * 0.5f));
+            float pumpFreq = 132f + 26f * MathF.Sin(MathF.Min(1f, t / 0.9f) * MathF.PI);
+            pumpPhase += 2f * MathF.PI * pumpFreq * invSr;
+            subPhase += 2f * MathF.PI * (pumpFreq * 0.5f) * invSr;
+            float pump = (MathF.Sin(pumpPhase) * 0.45f + MathF.Sin(pumpPhase * 2f) * 0.18f + MathF.Sin(subPhase) * 0.25f) * pumpEnv * 0.28f;
+
+            // 2. Band-passed pressurized hydraulic fluid hiss + roller rumble
+            lp1 += (white - lp1) * 0.18f;
+            lp2 += (lp1 - lp2) * 0.12f;
+            hpLp += (lp2 - hpLp) * 0.035f;
+            float oilHiss = (lp2 - hpLp) * pumpEnv * 0.55f;
+
+            // 3. Heavy steel latch release clunk at t=0.18s and cradle stop thump at t=0.92s
+            float clunk = 0f;
+            if (t >= 0.16f && t < 0.40f)
+            {
+                float dt = t - 0.16f;
+                float env = MathF.Exp(-dt * 28f);
+                clunk += (MathF.Sin(2f * MathF.PI * 195f * dt) * 0.50f + MathF.Sin(2f * MathF.PI * 520f * dt) * 0.30f + MathF.Sin(2f * MathF.PI * 1140f * dt) * 0.18f) * env * 0.52f;
+            }
+            if (t >= 0.90f && t < 1.18f)
+            {
+                float dt = t - 0.90f;
+                float env = MathF.Exp(-dt * 22f);
+                clunk += (MathF.Sin(2f * MathF.PI * 140f * dt) * 0.55f + MathF.Sin(2f * MathF.PI * 390f * dt) * 0.28f) * env * 0.44f;
+            }
+
+            float sample = Math.Clamp(pump + oilHiss + clunk, -0.95f, 0.95f);
+            short pcm = (short)(sample * 32767f);
+            data[i * 2] = (byte)(pcm & 0xFF);
+            data[i * 2 + 1] = (byte)((pcm >> 8) & 0xFF);
+        }
+
+        return new AudioStreamWav
+        {
+            Data = data,
+            Format = AudioStreamWav.FormatEnum.Format16Bits,
+            MixRate = sampleRate,
+            Stereo = false
+        };
+    }
+
+    // Procedural hollow steel pontoon bay splashdown followed by heavy steel coupling-lock clank.
+    private static AudioStreamWav SynthesizePontoonBaySplashLatchSound()
+    {
+        const int sampleRate = 44100;
+        const float duration = 1.25f;
+        int count = (int)(sampleRate * duration);
+        byte[] data = new byte[count * 2];
+        Random rand = new(6202);
+
+        float invSr = 1f / sampleRate;
+        float hullPhase = 0f;
+        float lp1 = 0f;
+        float lp2 = 0f;
+        float hpLp = 0f;
+
+        for (int i = 0; i < count; i++)
+        {
+            float t = i * invSr;
+            float white = (float)rand.NextDouble() * 2f - 1f;
+
+            // 1. Hollow steel-barge water slap & buoyant thump (soft attack, damped low resonance)
+            float thumpAttack = MathF.Sin(MathF.Min(1f, t / 0.032f) * (MathF.PI * 0.5f));
+            float thumpEnv = thumpAttack * MathF.Exp(-t * 7.2f);
+            float hullFreq = 68f + 34f * MathF.Exp(-t * 9.0f);
+            hullPhase += 2f * MathF.PI * hullFreq * invSr;
+            float hullThump = MathF.Sin(hullPhase) * thumpEnv * 0.46f;
+
+            // 2. Warm band-limited river splash spray around unfolding pontoon wings
+            lp1 += (white - lp1) * 0.16f;
+            lp2 += (lp1 - lp2) * 0.12f;
+            hpLp += (lp2 - hpLp) * 0.022f;
+            float wash = (lp2 - hpLp) * MathF.Sin(MathF.Min(1f, t / 0.055f) * (MathF.PI * 0.5f)) * MathF.Exp(-t * 2.8f) * 1.95f;
+
+            // 3. Heavy double steel coupling-pin lock CLANK-LATCH at t=0.46s and t=0.56s
+            float latch = 0f;
+            if (t >= 0.46f && t < 0.78f)
+            {
+                float dt = t - 0.46f;
+                float env = MathF.Exp(-dt * 24f);
+                latch += (MathF.Sin(2f * MathF.PI * 410f * dt) * 0.42f +
+                          MathF.Sin(2f * MathF.PI * 890f * dt) * 0.34f +
+                          MathF.Sin(2f * MathF.PI * 1640f * dt) * 0.20f) * env * 0.58f;
+            }
+            if (t >= 0.56f && t < 0.90f)
+            {
+                float dt = t - 0.56f;
+                float env = MathF.Exp(-dt * 26f);
+                latch += (MathF.Sin(2f * MathF.PI * 530f * dt) * 0.38f +
+                          MathF.Sin(2f * MathF.PI * 1120f * dt) * 0.32f +
+                          MathF.Sin(2f * MathF.PI * 2180f * dt) * 0.18f) * env * 0.52f;
+            }
+
+            float sample = Math.Clamp(hullThump + wash + latch, -0.95f, 0.95f);
+            short pcm = (short)(sample * 32767f);
+            data[i * 2] = (byte)(pcm & 0xFF);
+            data[i * 2 + 1] = (byte)((pcm >> 8) & 0xFF);
+        }
+
+        return new AudioStreamWav
+        {
+            Data = data,
+            Format = AudioStreamWav.FormatEnum.Format16Bits,
+            MixRate = sampleRate,
+            Stereo = false
+        };
+    }
+
+    // Procedural steel-coupling shear groan and compartment flooding surge when a pontoon bridge breaks apart.
+    private static AudioStreamWav SynthesizePontoonBreakupSound()
+    {
+        const int sampleRate = 44100;
+        const float duration = 2.05f;
+        int count = (int)(sampleRate * duration);
+        byte[] data = new byte[count * 2];
+        Random rand = new(6303);
+
+        float invSr = 1f / sampleRate;
+        float groanPhase1 = 0f;
+        float groanPhase2 = 0f;
+        float lp1 = 0f;
+        float lp2 = 0f;
+        float hpLp = 0f;
+
+        for (int i = 0; i < count; i++)
+        {
+            float t = i * invSr;
+            float white = (float)rand.NextDouble() * 2f - 1f;
+
+            // 1. Sharp metallic hinge shear snaps at t=0.02s and t=0.28s
+            float shear = 0f;
+            if (t >= 0.01f && t < 0.32f)
+            {
+                float dt = t - 0.01f;
+                float env = MathF.Exp(-dt * 18f);
+                shear += (MathF.Sin(2f * MathF.PI * 310f * dt) * 0.45f +
+                          MathF.Sin(2f * MathF.PI * 740f * dt) * 0.35f +
+                          MathF.Sin(2f * MathF.PI * 1490f * dt) * 0.25f) * env * 0.65f;
+            }
+            if (t >= 0.28f && t < 0.62f)
+            {
+                float dt = t - 0.28f;
+                float env = MathF.Exp(-dt * 16f);
+                shear += (MathF.Sin(2f * MathF.PI * 260f * dt) * 0.48f +
+                          MathF.Sin(2f * MathF.PI * 635f * dt) * 0.30f) * env * 0.50f;
+            }
+
+            // 2. Twisting steel hull stress groan (downward pitch bend)
+            float groanEnv = MathF.Sin(MathF.Min(1f, t / 0.12f) * (MathF.PI * 0.5f)) * MathF.Exp(-t * 2.1f);
+            float f1 = 165f - 62f * MathF.Min(1f, t / 1.1f);
+            float f2 = 248f - 88f * MathF.Min(1f, t / 1.1f);
+            groanPhase1 += 2f * MathF.PI * f1 * invSr;
+            groanPhase2 += 2f * MathF.PI * f2 * invSr;
+            float groan = (MathF.Sin(groanPhase1) * 0.55f + MathF.Sin(groanPhase2) * 0.35f) * groanEnv * 0.34f;
+
+            // 3. Heavy flooding river wash & sinking bubble surge
+            lp1 += (white - lp1) * 0.13f;
+            lp2 += (lp1 - lp2) * 0.10f;
+            hpLp += (lp2 - hpLp) * 0.016f;
+            float surgeEnv = MathF.Sin(MathF.Min(1f, MathF.Max(0f, t - 0.08f) / 0.24f) * (MathF.PI * 0.5f))
+                           * MathF.Exp(-MathF.Max(0f, t - 0.08f) * 1.15f);
+            float surge = (lp2 - hpLp) * surgeEnv * 2.35f;
+
+            float sample = Math.Clamp(shear + groan + surge, -0.95f, 0.95f);
+            short pcm = (short)(sample * 32767f);
+            data[i * 2] = (byte)(pcm & 0xFF);
+            data[i * 2 + 1] = (byte)((pcm >> 8) & 0xFF);
+        }
+
+        return new AudioStreamWav
+        {
+            Data = data,
+            Format = AudioStreamWav.FormatEnum.Format16Bits,
+            MixRate = sampleRate,
+            Stereo = false
         };
     }
 
@@ -2507,9 +2718,17 @@ void fragment() {
                     }
                     else
                     {
-                        SpawnArtilleryFireball(collapseCenter, ageSeconds, scaleMultiplier: 1.5f);
-                        SpawnArtilleryBurstParticles(collapseCenter, ageSeconds, scale: 1.3f);
-                        SpawnShockwave(collapseCenter, ageSeconds, scaleMultiplier: 1.4f);
+                        // Dynamic pontoon bridge destruction: blast fireballs, shrapnel sparks,
+                        // shockwave, and river water geysers around the impact center.
+                        SpawnArtilleryFireball(collapseCenter, ageSeconds, scaleMultiplier: 1.55f);
+                        SpawnBridgeDemolitionBurst(collapseCenter, ageSeconds, scale: 1.35f);
+                        SpawnShockwave(collapseCenter, ageSeconds, scaleMultiplier: 1.45f);
+                        SpawnFlashLight(collapseCenter + new Vector3(0f, 2.4f, 0f), energy: 20.0f, range: 44f, lifetime: 0.35f, castShadow: true);
+                        if (_geometry is { HasWaterSurface: true })
+                        {
+                            float waterY = _geometry.WaterSurfaceLevel;
+                            SpawnWaterImpact(collapseCenter, waterY, scale: 1.75f, ageSeconds);
+                        }
                     }
 
                     if (ageSeconds < 0.25f)
@@ -3452,6 +3671,50 @@ void fragment() {
             OnBlastImpulse?.Invoke(posB, 0.22f);
             PlaySound(_waterSplashAudio, posB, SoundPriority.Explosion, maxDistance: 1100f, unitSize: 68f);
         }
+    }
+
+    internal void PlayPontoonHydraulicLaunch(Vector3 worldPos)
+    {
+        PlaySound(_pontoonHydraulicAudio, worldPos, SoundPriority.MachineGunBurst, maxDistance: 520f, unitSize: 36f);
+    }
+
+    internal void SpawnPontoonWaterSplash(Vector3 worldPos, float scale = 0.85f, bool playAudio = true)
+    {
+        float waterY = _geometry is { HasWaterSurface: true } ? _geometry.WaterSurfaceLevel : worldPos.Y;
+        SpawnWaterImpact(worldPos, waterY, scale, ageSeconds: 0f);
+        if (playAudio)
+        {
+            PlaySound(_pontoonBaySplashLatchAudio ?? _waterSplashAudio, new Vector3(worldPos.X, waterY, worldPos.Z), SoundPriority.MachineGunBurst, maxDistance: 680f, unitSize: 44f);
+        }
+    }
+
+    internal void SpawnPontoonDestructionBurst(Vector3 start, Vector3 end, float waterY)
+    {
+        Vector3 span = end - start;
+        float len = span.Length();
+        if (len < 1f) return;
+        Vector3 dir = span / len;
+        Vector3 mid = (start + end) * 0.5f;
+
+        SpawnArtilleryFireball(mid + new Vector3(0f, 0.4f, 0f), 0f, scaleMultiplier: 1.45f);
+        SpawnBridgeDemolitionBurst(mid + new Vector3(0f, 0.3f, 0f), 0f, scale: 1.30f);
+        SpawnShockwave(mid + new Vector3(0f, 0.25f, 0f), 0f, scaleMultiplier: 1.50f);
+        SpawnFlashLight(mid + new Vector3(0f, 2.8f, 0f), energy: 22.0f, range: 48f, lifetime: 0.38f, castShadow: true);
+
+        int splashSamples = Math.Clamp((int)MathF.Round(len / 18f), 3, 6);
+        for (int i = 0; i < splashSamples; i++)
+        {
+            float t = (i + 0.5f) / splashSamples;
+            Vector3 p = start.Lerp(end, t);
+            SpawnWaterImpact(p, waterY, scale: i == splashSamples / 2 ? 1.85f : 1.35f, ageSeconds: 0f);
+            if (i % 2 == 1)
+            {
+                SpawnArtilleryFireball(p + dir * 1.5f + new Vector3(0f, 0.35f, 0f), 0f, scaleMultiplier: 0.95f);
+            }
+        }
+
+        PlaySound(_pontoonBreakupAudio ?? _waterSplashAudio, mid, SoundPriority.Explosion, maxDistance: 1200f, unitSize: 75f);
+        OnBlastImpulse?.Invoke(mid, 0.85f);
     }
 
     private void SpawnWaterImpact(Vector3 position, float waterY, float scale, float ageSeconds)

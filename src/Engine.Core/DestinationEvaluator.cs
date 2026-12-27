@@ -73,6 +73,7 @@ public sealed class DestinationEvaluator
     private readonly NavigationGrid.GroundedObstacle[] _obstacles;
     private readonly BridgeStructure[] _bridges;
     private readonly bool[] _bridgeDestroyed;
+    private readonly int _staticBridgeCount;
     private int _bridgeCount;
     private readonly HeightMap? _heightMap;
 
@@ -171,6 +172,7 @@ public sealed class DestinationEvaluator
         int bridgeCap = Math.Max(WorldState.MaxBridges, initialBridges.Length);
         _bridges = new BridgeStructure[bridgeCap];
         _bridgeDestroyed = new bool[bridgeCap];
+        _staticBridgeCount = initialBridges.Length;
         _bridgeCount = initialBridges.Length;
         for (int i = 0; i < initialBridges.Length; i++)
         {
@@ -300,6 +302,42 @@ public sealed class DestinationEvaluator
                 return !_bridgeDestroyed[i];
         }
         return false;
+    }
+
+    public bool TryRaycastDynamicBridge(
+        Vector3 rayOrigin,
+        Vector3 rayDir,
+        float maxDist,
+        out BridgeStructure hitBridge,
+        out Vector3 hitPoint)
+    {
+        hitBridge = null!;
+        hitPoint = default;
+        if (_bridgeCount <= _staticBridgeCount || MathF.Abs(rayDir.Y) < 1e-4f)
+            return false;
+
+        float bestT = maxDist;
+        bool found = false;
+        for (int i = _staticBridgeCount; i < _bridgeCount; i++)
+        {
+            if (_bridgeDestroyed[i])
+                continue;
+            BridgeStructure bridge = _bridges[i];
+            float deckY = bridge.MidHeight;
+            float t = (deckY - rayOrigin.Y) / rayDir.Y;
+            if (t < 0f || t >= bestT)
+                continue;
+            Vector3 p = rayOrigin + rayDir * t;
+            Vector2 p2 = new(p.X, p.Z);
+            if (!bridge.Contains(p2, 0.35f))
+                continue;
+            float exactY = bridge.GetHeight(p2);
+            bestT = t;
+            hitBridge = bridge;
+            hitPoint = new Vector3(p.X, exactY, p.Z);
+            found = true;
+        }
+        return found;
     }
 
     public void SetBridgeDestroyed(int bridgeIndex, bool destroyed)

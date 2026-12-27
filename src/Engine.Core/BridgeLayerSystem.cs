@@ -536,7 +536,11 @@ public sealed class BridgeLayerSystem : ISimulationSystem
         }
 
         Vector2 dir = bridge.Direction;
-        float facingYaw = MathF.Atan2(-dir.X, -dir.Y);
+        // Pontoon ribbon trucks back their rear launch cradle up to the water's edge;
+        // armored scissor bridge layers launch over their nose.
+        float facingYaw = profile.Kind == BridgeLayerKind.PontoonRibbon
+            ? MathF.Atan2(dir.X, dir.Y)
+            : MathF.Atan2(-dir.X, -dir.Y);
         StopUnit(unit, world, tick, facingYaw);
 
         bl.BridgeId = bridgeId;
@@ -563,7 +567,9 @@ public sealed class BridgeLayerSystem : ISimulationSystem
 
         Vector2 toBridge = bridge.Center - unit.Position;
         float? facingYaw = toBridge.LengthSquared() > 0.01f
-            ? MathF.Atan2(-toBridge.X, -toBridge.Y)
+            ? (profile.Kind == BridgeLayerKind.PontoonRibbon
+                ? MathF.Atan2(toBridge.X, toBridge.Y)
+                : MathF.Atan2(-toBridge.X, -toBridge.Y))
             : null;
         StopUnit(unit, world, tick, facingYaw);
 

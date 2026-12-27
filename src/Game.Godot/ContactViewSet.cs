@@ -61,9 +61,7 @@ internal sealed class ContactViewSet(
             replica.SampleContactYaws(contact.Id, renderTick, out float turretYaw, out float hullHeading);
             float altitude = replica.SampleContactAltitude(contact.Id, renderTick);
             float gunPitchRad = replica.SampleContactGunPitch(contact.Id, renderTick);
-            float groundY = geometry is not null
-                ? geometry.GetSurfaceHeight(position, contact.SupportSurface)
-                : map.GetHeight(position.X, position.Y);
+            float groundY = ClientBridgeSurface.GetSurfaceHeight(geometry, map, replica, position, contact.SupportSurface);
             view.Update(contact, position, groundY, Selected.Contains(contact.Id), turretYaw, hullHeading, altitude, gunPitchRad, deltaSeconds);
         }
 

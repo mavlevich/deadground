@@ -66,6 +66,15 @@ public partial class Main : Node3D
     private SmokeView? _smokeView;
     private BuildingDestructionView? _buildingDestructionView;
     private BuildingGarrisonView? _buildingGarrisonView;
+    private PontoonBridgeView? _pontoonBridgeView;
+    private string? _pontoonDemoCaptureDir;
+    private int _pontoonDemoStage = -1;
+    private double _pontoonDemoTimer;
+    private EntityId _demoPontoonCarrierId;
+    private EntityId _demoPontoonTankId;
+    private EntityId _demoPontoonArtyId1;
+    private EntityId _demoPontoonArtyId2;
+    private StructureId _demoPontoonBridgeId;
     private Control? _garrisonBadgeRoot;
     private StructureId _hoveredGarrisonStructure;
     private uint _pendingAttackGroundMinSeq;
@@ -364,6 +373,7 @@ public partial class Main : Node3D
         bool demoBuildingCollapse = false;
         bool demoAmphibiousCrossing = false;
         bool demoBridgeDestruction = false;
+        bool demoPontoonBridging = false;
         bool disableFogCli = false;
         Vector3? overrideCameraFocus = null;
         int port = 7777;
@@ -467,6 +477,16 @@ public partial class Main : Node3D
                 else if (args[i] == "--demo-bridge-destruction")
                 {
                     demoBridgeDestruction = true;
+                }
+                else if (args[i] == "--demo-pontoon-bridging")
+                {
+                    demoPontoonBridging = true;
+                }
+                else if (args[i] == "--pontoon-demo-capture" && i + 1 < args.Length)
+                {
+                    _pontoonDemoCaptureDir = args[i + 1];
+                    demoPontoonBridging = true;
+                    i++;
                 }
                 else if (args[i] == "--camera-size" && i + 1 < args.Length && float.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out float cSize))
                 {
@@ -781,7 +801,51 @@ public partial class Main : Node3D
                     _ => PrototypeScenario.Create(_map)
                 };
                 // Test switch: the enemy holds fire, so own units can be tried out without losing them.
-                if (enemyHoldFire || demoAmphibiousCrossing || demoBridgeDestruction) TestOptions.HoldFireForOthers(localSimulation, 1);
+                if (enemyHoldFire || demoAmphibiousCrossing || demoBridgeDestruction || demoPontoonBridging) TestOptions.HoldFireForOthers(localSimulation, 1);
+                if (demoPontoonBridging && _scenario == "ustye-ground" && scenarioGeometry is not null)
+                {
+                    for (int i = 0; i < localSimulation.World.Count; i++)
+                    {
+                        UnitState existing = localSimulation.World.GetUnitAt(i);
+                        if (existing.Owner == 1)
+                        {
+                            localSimulation.World.SetFireStance(existing.Id, FireStance.HoldFire);
+                        }
+                    }
+
+                    UnitCatalog cw = ColdWarContent.LoadCatalog();
+                    ushort pmpIdx = cw.RequireDefinitionIndex("pmp_kraz255");
+                    UnitDefinition pmpDef = cw.RequireDefinition("pmp_kraz255");
+                    ushort t62Idx = cw.RequireDefinitionIndex("t62");
+                    UnitDefinition t62Def = cw.RequireDefinition("t62");
+                    ushort bm21Idx = cw.RequireDefinitionIndex("bm21");
+                    UnitDefinition bm21Def = cw.RequireDefinition("bm21");
+
+                    static EntityId SpawnDemoUnit(WorldState w, UnitCatalog cat, int owner, ushort defIdx, UnitDefinition def, NumericsVector2 pos, NumericsVector2 lookAt)
+                    {
+                        NumericsVector2 d = lookAt - pos;
+                        float yaw = MathF.Atan2(-d.X, -d.Y);
+                        EntityId id = w.CreateUnit(owner, defIdx, pos, def.SpeedRoad, def.MaxHealth, cat.GetAmmoCapacity(def), yaw);
+                        w.SetFireStance(id, FireStance.HoldFire);
+                        return id;
+                    }
+
+                    NumericsVector2 riverMid = new(2640f, 2548f);
+                    // Place KrAZ-255B PMP on the wide open treeless riverbank at Z=2548 so its rear
+                    // launch rollers sit right at the water's edge with completely unobstructed sightlines.
+                    _demoPontoonCarrierId = SpawnDemoUnit(localSimulation.World, cw, 1, pmpIdx, pmpDef, new NumericsVector2(2578f, 2548f), riverMid);
+                    _demoPontoonTankId = SpawnDemoUnit(localSimulation.World, cw, 1, t62Idx, t62Def, new NumericsVector2(2548f, 2548f), riverMid);
+                    _demoPontoonArtyId1 = SpawnDemoUnit(localSimulation.World, cw, 1, bm21Idx, bm21Def, new NumericsVector2(2040f, 2540f), riverMid);
+                    _demoPontoonArtyId2 = SpawnDemoUnit(localSimulation.World, cw, 1, bm21Idx, bm21Def, new NumericsVector2(2040f, 2556f), riverMid);
+                    localSimulation.Step();
+
+                    if (_pontoonDemoCaptureDir is not null)
+                    {
+                        System.IO.Directory.CreateDirectory(_pontoonDemoCaptureDir);
+                        _pontoonDemoStage = 0;
+                        _pontoonDemoTimer = 0.75;
+                    }
+                }
                 if (demoBridgeDestruction && _scenario == "ustye-ground" && scenarioGeometry is not null)
                 {
                     uint cmdSeq = 1;
@@ -1096,6 +1160,8 @@ public partial class Main : Node3D
             _smokeView.ApplyEnvironment(_environmentView.ActiveProfile);
         }
         AddChild(_smokeView);
+        _pontoonBridgeView?.Dispose();
+        _pontoonBridgeView = new PontoonBridgeView(_environmentRoot, _scenarioGeometry, _combatEffects);
 
         if (!_isMenuMode)
         {
@@ -1506,6 +1572,8 @@ public partial class Main : Node3D
         _buildingDestructionView = null;
         _buildingGarrisonView?.Dispose();
         _buildingGarrisonView = null;
+        _pontoonBridgeView?.Dispose();
+        _pontoonBridgeView = null;
         _unitViews?.SetBuildingGarrisonView(null);
         _hoveredGarrisonStructure = default;
         _pendingAttackGroundMinSeq = 0;
@@ -1599,6 +1667,7 @@ public partial class Main : Node3D
             ProcessScreenshot(delta);
             ProcessForestDemoCapture(delta);
             ProcessTransportDemoCapture(delta);
+            ProcessPontoonDemoCapture(delta);
             _viewCapture?.Process(delta);
             return;
         }
@@ -1656,6 +1725,7 @@ public partial class Main : Node3D
             _ustyeMapView.SyncBridgeStates(_session.Replica.Bridges);
             _ustyeMapView.UpdateBridgeCollapse(delta);
         }
+        _pontoonBridgeView?.Sync(_session.Replica.Bridges, (float)delta);
         if (_destinationEvaluator is not null && _scenarioGeometry is not null)
         {
             ReadOnlySpan<BridgeObservation> knownBridges = _session.Replica.Bridges;
@@ -2060,6 +2130,7 @@ public partial class Main : Node3D
             }
             else if (_contextActionPanel?.TargetingMode == ContextTargetingMode.EnterBuilding)
             {
+                _destination.HideBridgePlacementGhost();
                 if (_buildingGarrisonView is not null &&
                     _hoveredGarrisonStructure != default &&
                     _buildingGarrisonView.TryGetBuildingInfo(_hoveredGarrisonStructure, out System.Numerics.Vector2 entPos, out int cap, out _))
@@ -2089,9 +2160,43 @@ public partial class Main : Node3D
                 }
                 _orderCursorOverlay?.UpdatePosition(mousePos, viewportSize);
             }
+            else if (_contextActionPanel?.TargetingMode == ContextTargetingMode.DeployBridge)
+            {
+                _destination.HideZoneCircle();
+                if (TryEvaluateSelectedBridgePlacement(mousePos, out _, out BridgeLayerProfile blProfile, out BridgePlacementEvaluation eval, out NumericsVector2 cursor2D))
+                {
+                    if (eval.IsValid)
+                    {
+                        float spanMeters = NumericsVector2.Distance(eval.Start, eval.End);
+                        Vector3 start3 = new(eval.Start.X, eval.StartHeight, eval.Start.Y);
+                        Vector3 end3 = new(eval.End.X, eval.EndHeight, eval.End.Y);
+                        float appY = _map.GetHeight(eval.ApproachPoint.X, eval.ApproachPoint.Y);
+                        Vector3 approach3 = new(eval.ApproachPoint.X, appY, eval.ApproachPoint.Y);
+                        _destination.ShowBridgePlacementGhost(start3, end3, eval.Width, valid: true, approachWorld: approach3);
+                        _orderCursorOverlay?.SetCustomTooltip(true, DestinationValidity.Valid, $"Lay Pontoon Bridge ({spanMeters:0}m span) [LMB | Esc]");
+                    }
+                    else
+                    {
+                        float ghostY = _scenarioGeometry is { HasWaterSurface: true }
+                            ? _scenarioGeometry.WaterSurfaceLevel + BridgeLayerSystem.PontoonDeckFreeboardMeters
+                            : _map.GetHeight(cursor2D.X, cursor2D.Y) + 0.35f;
+                        Vector3 cStart = new(cursor2D.X - 10f, ghostY, cursor2D.Y);
+                        Vector3 cEnd = new(cursor2D.X + 10f, ghostY, cursor2D.Y);
+                        _destination.ShowBridgePlacementGhost(cStart, cEnd, blProfile.DeckWidthMeters, valid: false);
+                        _orderCursorOverlay?.SetCustomTooltip(true, DestinationValidity.Blocked, $"{FormatBridgeBlockReason(eval.Reason, blProfile)} [Esc]");
+                    }
+                }
+                else
+                {
+                    _destination.HideBridgePlacementGhost();
+                    _orderCursorOverlay?.SetCustomTooltip(true, DestinationValidity.Blocked, "Click a riverbank to deploy pontoon bridge [Esc]");
+                }
+                _orderCursorOverlay?.UpdatePosition(mousePos, viewportSize);
+            }
             else
             {
                 _destination.HideZoneCircle();
+                _destination.HideBridgePlacementGhost();
                 bool hasEnemyContact = TryGetTargetContactUnderMouse(mousePos, out _);
                 if (!hasEnemyContact &&
                     HasSelectedBoardableUnits() &&
@@ -2138,6 +2243,7 @@ public partial class Main : Node3D
         else
         {
             _destination.HideZoneCircle();
+            _destination.HideBridgePlacementGhost();
             _orderCursorOverlay?.HideTooltip();
         }
 
@@ -2300,6 +2406,7 @@ public partial class Main : Node3D
         ProcessScreenshot(delta);
         ProcessForestDemoCapture(delta);
         ProcessTransportDemoCapture(delta);
+        ProcessPontoonDemoCapture(delta);
         _viewCapture?.Process(delta);
 
         if (_screenshotOnFinishPath is not null && _missionPanel?.IsMissionFinished == true)
@@ -3272,6 +3379,23 @@ public partial class Main : Node3D
                 return;
             }
 
+            if ((key.Keycode == Key.B || key.PhysicalKeycode == Key.B) && _unitViews.Selected.Count > 0 && _contextActionPanel?.BridgeButton.Visible == true && !_contextActionPanel.BridgeButton.Disabled)
+            {
+                if (TryGetSelectedBridgeLayer(out _, out OwnUnitObservation blObs, out _) &&
+                    blObs.BridgeLayerPhase is BridgeLayerPhase.Deployed or BridgeLayerPhase.MovingToRetrieve)
+                {
+                    OnRetrieveBridgeRequested();
+                }
+                else
+                {
+                    _contextActionPanel.SetTargetingMode(_contextActionPanel.TargetingMode == ContextTargetingMode.DeployBridge
+                        ? ContextTargetingMode.None
+                        : ContextTargetingMode.DeployBridge);
+                }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+
             if ((key.Keycode == Key.B || key.PhysicalKeycode == Key.B) && _unitViews.Selected.Count > 0 && _contextActionPanel?.FireMissionButton.Visible == true && !_contextActionPanel.FireMissionButton.Disabled)
             {
                 bool hasActiveBarrage = false;
@@ -3724,6 +3848,25 @@ public partial class Main : Node3D
                             }
                         }
                     }
+                    if (targetStructureId == default)
+                    {
+                        NumericsVector2 click2D = new(hitPoint3D.X, hitPoint3D.Z);
+                        ReadOnlySpan<BridgeObservation> dynBridges = _session.Replica.Bridges;
+                        for (int b = 0; b < dynBridges.Length; b++)
+                        {
+                            ref readonly BridgeObservation dynBr = ref dynBridges[b];
+                            if (!dynBr.IsDynamic || dynBr.State == BridgeDamageState.Destroyed)
+                                continue;
+                            if (IsPointNearBridgeSpan(click2D, dynBr.Start, dynBr.End, dynBr.Width * 0.5f + 1.8f))
+                            {
+                                targetStructureId = dynBr.Id;
+                                float deckY = ClientBridgeSurface.SampleDynamicDeckHeight(in dynBr, click2D);
+                                targetPoint = new System.Numerics.Vector3(hitPoint3D.X, deckY + 0.15f, hitPoint3D.Z);
+                                isBridgeTarget = true;
+                                break;
+                            }
+                        }
+                    }
                     int ordered = 0;
                     uint minSeq = 0;
                     uint maxSeq = 0;
@@ -3788,6 +3931,39 @@ public partial class Main : Node3D
                     string msg = "No valid attack ground target under cursor";
                     _orderNotification?.ShowNotification(msg);
                     _status.Text = msg;
+                }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+
+            if (_contextActionPanel?.TargetingMode == ContextTargetingMode.DeployBridge)
+            {
+                if (TryEvaluateSelectedBridgePlacement(mouse.Position, out EntityId layerUnitId, out BridgeLayerProfile blProfile, out BridgePlacementEvaluation eval, out _) &&
+                    eval.IsValid)
+                {
+                    NumericsVector2 dir = eval.End - eval.Start;
+                    if (_session.DeployBridge(layerUnitId, eval.Start, dir))
+                    {
+                        float spanMeters = dir.Length();
+                        string msg = $"Ordering pontoon bridge deployment ({spanMeters:0}m span)";
+                        _orderNotification?.ShowNotification(msg);
+                        _status.Text = msg;
+                        _contextActionPanel.CancelTargeting();
+                        _destination.HideBridgePlacementGhost();
+                        _orderCursorOverlay?.HideTooltip();
+                    }
+                    else
+                    {
+                        _orderNotification?.ShowNotification("Failed to submit bridge deployment order");
+                    }
+                }
+                else
+                {
+                    string reason = TryEvaluateSelectedBridgePlacement(mouse.Position, out _, out BridgeLayerProfile p, out BridgePlacementEvaluation blockedEval, out _)
+                        ? FormatBridgeBlockReason(blockedEval.Reason, p)
+                        : "Select a riverbank near water to lay pontoon bridge";
+                    _orderNotification?.ShowNotification(reason);
+                    _status.Text = reason;
                 }
                 GetViewport().SetInputAsHandled();
                 return;
@@ -4191,6 +4367,7 @@ public partial class Main : Node3D
     private void OnContextTargetingChanged(ContextTargetingMode mode)
     {
         if (mode != ContextTargetingMode.None) CancelHudTargeting();
+        if (mode != ContextTargetingMode.DeployBridge) _destination?.HideBridgePlacementGhost();
     }
 
     internal void ExecuteHudTarget(Vector2 position)
@@ -5047,6 +5224,317 @@ public partial class Main : Node3D
         }
     }
 
+    internal void OnRetrieveBridgeRequested()
+    {
+        int retrieved = 0;
+        foreach (EntityId id in _unitViews.Selected)
+        {
+            if (_session.Replica.TryGetOwnUnit(id, out OwnUnitObservation obs) &&
+                obs.BridgeLayerPhase is BridgeLayerPhase.Deployed or BridgeLayerPhase.MovingToRetrieve)
+            {
+                if (_session.RetrieveBridge(id))
+                    retrieved++;
+            }
+        }
+        if (retrieved > 0)
+        {
+            string msg = retrieved == 1 ? "Retrieving pontoon bridge..." : $"Retrieving pontoon bridges ({retrieved} vehicles)...";
+            _orderNotification?.ShowNotification(msg);
+            _status.Text = msg;
+        }
+    }
+
+    private bool TryGetSelectedBridgeLayer(out EntityId unitId, out OwnUnitObservation obs, out BridgeLayerProfile profile)
+    {
+        unitId = default;
+        obs = default;
+        profile = default;
+        foreach (EntityId id in _unitViews.Selected)
+        {
+            if (!_session.Replica.TryGetOwnUnit(id, out OwnUnitObservation candidate))
+                continue;
+            if (candidate.ContainerId != default || candidate.SlungById != default)
+                continue;
+            if (candidate.Definition >= _catalog.Units.Length)
+                continue;
+            BridgeLayerData? bl = _catalog.Units[candidate.Definition].BridgeLayer;
+            if (bl is null)
+                continue;
+            unitId = id;
+            obs = candidate;
+            profile = new BridgeLayerProfile(
+                Kind: string.Equals(bl.Kind, "scissor_span", StringComparison.OrdinalIgnoreCase)
+                    ? BridgeLayerKind.ScissorSpan
+                    : BridgeLayerKind.PontoonRibbon,
+                MinSpanMeters: bl.MinSpanMeters,
+                MaxSpanMeters: bl.MaxSpanMeters,
+                DeckWidthMeters: bl.DeckWidthMeters,
+                MaxBankSlopeDegrees: bl.MaxBankSlopeDegrees,
+                DeployDurationTicks: Math.Max(1, (int)MathF.Round(bl.DeployDurationSeconds * Simulation.TickRate)),
+                RetrieveDurationTicks: Math.Max(1, (int)MathF.Round(bl.RetrieveDurationSeconds * Simulation.TickRate)),
+                BridgeMaxHealth: bl.BridgeMaxHealth,
+                BridgeStructuralArmor: bl.BridgeStructuralArmor,
+                DeployRangeMeters: bl.DeployRangeMeters);
+            return true;
+        }
+        return false;
+    }
+
+    private bool TryEvaluateSelectedBridgePlacement(
+        Vector2 screenPos,
+        out EntityId unitId,
+        out BridgeLayerProfile profile,
+        out BridgePlacementEvaluation evaluation,
+        out NumericsVector2 groundPos)
+    {
+        evaluation = default;
+        groundPos = default;
+        if (!TryGetSelectedBridgeLayer(out unitId, out OwnUnitObservation obs, out profile) || _scenarioGeometry is null)
+            return false;
+        if (obs.BridgeLayerPhase is not (BridgeLayerPhase.Packed or BridgeLayerPhase.MovingToDeploy))
+            return false;
+        if (!TryGetGroundPositionUnderMouse(screenPos, out groundPos))
+            return false;
+
+        evaluation = BridgeLayerSystem.EvaluatePlacement(_scenarioGeometry, null, null, in profile, groundPos);
+        if (evaluation.IsValid)
+        {
+            ReadOnlySpan<BridgeObservation> existingBridges = _session.Replica.Bridges;
+            for (int i = 0; i < existingBridges.Length; i++)
+            {
+                ref readonly BridgeObservation br = ref existingBridges[i];
+                if (!br.IsDynamic || br.State == BridgeDamageState.Destroyed)
+                    continue;
+                if (SegmentsOverlapWithinMargin(evaluation.Start, evaluation.End, br.Start, br.End,
+                    (evaluation.Width + br.Width) * 0.5f + BridgeLayerSystem.BridgeOverlapMarginMeters))
+                {
+                    evaluation = new BridgePlacementEvaluation(
+                        IsValid: false,
+                        Reason: BridgePlacementBlockReason.OverlapsExistingBridge,
+                        Start: evaluation.Start,
+                        End: evaluation.End,
+                        StartHeight: evaluation.StartHeight,
+                        EndHeight: evaluation.EndHeight,
+                        Width: evaluation.Width,
+                        ApproachPoint: evaluation.ApproachPoint,
+                        ReplacedDestroyedBridgeId: evaluation.ReplacedDestroyedBridgeId);
+                    break;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static bool IsPointNearBridgeSpan(NumericsVector2 point, NumericsVector2 start, NumericsVector2 end, float halfWidth)
+    {
+        NumericsVector2 ab = end - start;
+        float lenSq = ab.LengthSquared();
+        if (lenSq < 1e-4f) return false;
+        float t = Math.Clamp(NumericsVector2.Dot(point - start, ab) / lenSq, 0f, 1f);
+        NumericsVector2 closest = start + ab * t;
+        return NumericsVector2.DistanceSquared(point, closest) <= halfWidth * halfWidth;
+    }
+
+    private static bool SegmentsOverlapWithinMargin(
+        NumericsVector2 a0, NumericsVector2 a1,
+        NumericsVector2 b0, NumericsVector2 b1,
+        float margin)
+    {
+        NumericsVector2 midA = (a0 + a1) * 0.5f;
+        NumericsVector2 midB = (b0 + b1) * 0.5f;
+        return IsPointNearBridgeSpan(midA, b0, b1, margin) ||
+               IsPointNearBridgeSpan(a0, b0, b1, margin) ||
+               IsPointNearBridgeSpan(a1, b0, b1, margin) ||
+               IsPointNearBridgeSpan(midB, a0, a1, margin);
+    }
+
+    private static string FormatBridgeBlockReason(BridgePlacementBlockReason reason, in BridgeLayerProfile profile) => reason switch
+    {
+        BridgePlacementBlockReason.NotNearWater => "Click near a riverbank to span across water",
+        BridgePlacementBlockReason.SpanTooShort => $"Crossing too narrow (min {profile.MinSpanMeters:0}m)",
+        BridgePlacementBlockReason.SpanTooLong => $"River too wide (max {profile.MaxSpanMeters:0}m)",
+        BridgePlacementBlockReason.BankSteepOrBlocked => "Riverbank slope too steep or obstructed",
+        BridgePlacementBlockReason.OverlapsExistingBridge => "Overlaps an existing bridge span",
+        BridgePlacementBlockReason.NoBridgeKit => "Bridge kit already deployed or expended",
+        BridgePlacementBlockReason.CapacityReached => "Maximum active bridges reached",
+        _ => "Invalid bridge deployment site"
+    };
+
+    private void ProcessPontoonDemoCapture(double delta)
+    {
+        if (_pontoonDemoCaptureDir is null || _pontoonDemoStage < 0 || _scenarioGeometry is null)
+            return;
+
+        _orderCursorOverlay?.HideTooltip();
+        _pontoonDemoTimer -= delta;
+
+        void FrameDemoCamera(Vector3 focus, float size)
+        {
+            _cameraRig.Model.CurrentSize = size;
+            _cameraRig.Model.SetZoom(size);
+            _cameraRig.CenterOn(focus);
+        }
+
+        if (_pontoonDemoStage == 0)
+        {
+            FrameDemoCamera(new Vector3(2636f, 2.5f, 2548f), 118f);
+            _unitViews.Selected.Clear();
+            _unitViews.Selected.Add(_demoPontoonCarrierId);
+            UpdateSelectionPresentation();
+            _contextActionPanel.UpdateContext(_unitViews.Selected, _session.Replica);
+
+            if (TryGetSelectedBridgeLayer(out _, out _, out BridgeLayerProfile profile))
+            {
+                BridgePlacementEvaluation eval = BridgeLayerSystem.EvaluatePlacement(
+                    _scenarioGeometry, null, null, in profile, new NumericsVector2(2582f, 2548f), new NumericsVector2(1f, 0f));
+                if (!eval.IsValid)
+                {
+                    eval = BridgeLayerSystem.EvaluatePlacement(
+                        _scenarioGeometry, null, null, in profile, new NumericsVector2(2582f, 2548f));
+                }
+                if (eval.IsValid)
+                {
+                    Vector3 s3 = new(eval.Start.X, eval.StartHeight, eval.Start.Y);
+                    Vector3 e3 = new(eval.End.X, eval.EndHeight, eval.End.Y);
+                    Vector3 a3 = new(eval.ApproachPoint.X, _map.GetHeight(eval.ApproachPoint.X, eval.ApproachPoint.Y), eval.ApproachPoint.Y);
+                    _destination.ShowBridgePlacementGhost(s3, e3, eval.Width, valid: true, approachWorld: a3);
+                }
+
+                if (_pontoonDemoTimer <= 0)
+                {
+                    Image? img = GetViewport().GetTexture().GetImage();
+                    if (img is not null)
+                    {
+                        string p1 = System.IO.Path.Combine(_pontoonDemoCaptureDir, "pontoon_1_ghost_hud.png");
+                        img.SavePng(p1);
+                        GD.Print($"PONTOON_DEMO_SCREENSHOT 1: {p1}");
+                    }
+                    _destination.HideBridgePlacementGhost();
+                    _contextActionPanel.CancelTargeting();
+                    if (eval.IsValid)
+                    {
+                        _session.DeployBridge(_demoPontoonCarrierId, eval.Start, eval.End - eval.Start);
+                    }
+                    _pontoonDemoStage = 1;
+                    _pontoonDemoTimer = 0.2;
+                }
+            }
+        }
+        else if (_pontoonDemoStage == 1)
+        {
+            // Wait until the pontoon bridge is mid-deployment (~40-55%) so carrier cradle tilt + unfolding bays + splashes are visible
+            ReadOnlySpan<BridgeObservation> bridges = _session.Replica.Bridges;
+            for (int i = 0; i < bridges.Length; i++)
+            {
+                ref readonly BridgeObservation br = ref bridges[i];
+                if (!br.IsDynamic) continue;
+                _demoPontoonBridgeId = br.Id;
+                if (br.State == BridgeDamageState.Deploying && br.DeployProgressPercent >= 32)
+                {
+                    FrameDemoCamera(new Vector3(2614f, 2.5f, 2548f), 74f);
+                    if (_pontoonDemoTimer <= 0)
+                    {
+                        Image? img = GetViewport().GetTexture().GetImage();
+                        if (img is not null)
+                        {
+                            string p2 = System.IO.Path.Combine(_pontoonDemoCaptureDir, "pontoon_2_deploying.png");
+                            img.SavePng(p2);
+                            GD.Print($"PONTOON_DEMO_SCREENSHOT 2: {p2}");
+                        }
+                        _pontoonDemoStage = 2;
+                        _pontoonDemoTimer = 0.5;
+                    }
+                    break;
+                }
+            }
+        }
+        else if (_pontoonDemoStage == 2)
+        {
+            // Wait until pontoon bridge is fully deployed, clear the carrier off the bridgehead, and order T-62 across
+            if (_session.Replica.TryGetBridge(_demoPontoonBridgeId, out BridgeObservation br) &&
+                br.State is BridgeDamageState.Intact or BridgeDamageState.Damaged)
+            {
+                _session.Move(_demoPontoonCarrierId, new NumericsVector2(2568f, 2528f));
+                _session.Move(_demoPontoonTankId, new NumericsVector2(2760f, 2548f));
+                _unitViews.Selected.Clear();
+                _unitViews.Selected.Add(_demoPontoonTankId);
+                UpdateSelectionPresentation();
+                _pontoonDemoStage = 3;
+                _pontoonDemoTimer = 0.4;
+            }
+        }
+        else if (_pontoonDemoStage == 3)
+        {
+            // Capture the T-62 crossing mid-river ON TOP of the floating pontoon bridge (closer combat camera!)
+            if (_session.Replica.TryGetOwnUnit(_demoPontoonTankId, out OwnUnitObservation tank) &&
+                tank.Position.X >= 2622f)
+            {
+                FrameDemoCamera(new Vector3(2638f, 2.5f, 2548f), 66f);
+                if (_pontoonDemoTimer <= 0)
+                {
+                    Image? img = GetViewport().GetTexture().GetImage();
+                    if (img is not null)
+                    {
+                        string p3 = System.IO.Path.Combine(_pontoonDemoCaptureDir, "pontoon_3_crossing.png");
+                        img.SavePng(p3);
+                        GD.Print($"PONTOON_DEMO_SCREENSHOT 3: {p3}");
+                    }
+
+                    // Now call a real BM-21 Grad rocket barrage directly onto the pontoon bridge midpoint!
+                    if (_session.Replica.TryGetBridge(_demoPontoonBridgeId, out BridgeObservation br))
+                    {
+                        NumericsVector2 mid = (br.Start + br.End) * 0.5f;
+                        _session.FireMission(_demoPontoonArtyId1, mid);
+                        _session.FireMission(_demoPontoonArtyId2, mid + new NumericsVector2(10f, 0f));
+                    }
+                    _pontoonDemoStage = 4;
+                    _pontoonDemoTimer = 0.30;
+                }
+            }
+        }
+        else if (_pontoonDemoStage == 4)
+        {
+            // Capture active artillery strike / destruction burst when the pontoon bridge is hit & collapses
+            FrameDemoCamera(new Vector3(2642f, 2.5f, 2548f), 104f);
+            if (_session.Replica.TryGetBridge(_demoPontoonBridgeId, out BridgeObservation br) &&
+                br.State == BridgeDamageState.Destroyed)
+            {
+                if (_pontoonDemoTimer <= 0)
+                {
+                    Image? img = GetViewport().GetTexture().GetImage();
+                    if (img is not null)
+                    {
+                        string p4 = System.IO.Path.Combine(_pontoonDemoCaptureDir, "pontoon_4_artillery_strike.png");
+                        img.SavePng(p4);
+                        GD.Print($"PONTOON_DEMO_SCREENSHOT 4: {p4}");
+                    }
+                    _unitViews.Selected.Clear();
+                    _unitViews.Selected.Add(_demoPontoonCarrierId);
+                    UpdateSelectionPresentation();
+                    _pontoonDemoStage = 5;
+                    _pontoonDemoTimer = 2.4;
+                }
+            }
+        }
+        else if (_pontoonDemoStage == 5)
+        {
+            // Capture final settled half-submerged pontoon wreckage and carrier HUD showing BRIDGE LOST
+            if (_pontoonDemoTimer <= 0)
+            {
+                Image? img = GetViewport().GetTexture().GetImage();
+                if (img is not null)
+                {
+                    string p5 = System.IO.Path.Combine(_pontoonDemoCaptureDir, "pontoon_5_destroyed_ruins.png");
+                    img.SavePng(p5);
+                    GD.Print($"PONTOON_DEMO_SCREENSHOT 5: {p5}");
+                }
+                GD.Print("PONTOON_DEMO_CAPTURE_OK");
+                _pontoonDemoStage = -1;
+                GetTree().Quit(0);
+            }
+        }
+    }
+
     internal void OnDeployFlaresRequested()
     {
         int deployed = 0;
@@ -5725,6 +6213,7 @@ public partial class Main : Node3D
         _contextActionPanel.ToggleAutoFlaresRequested += OnToggleAutoFlaresRequested;
         _contextActionPanel.ExitBuildingRequested += OnExitBuildingRequested;
         _contextActionPanel.ToggleGarrisonRoofRequested += OnToggleGarrisonRoofRequested;
+        _contextActionPanel.RetrieveBridgeRequested += OnRetrieveBridgeRequested;
         canvas.AddChild(_contextActionPanel);
 
         _commandPanel = new UnitCommandPanel(_catalog);
@@ -6035,6 +6524,8 @@ public partial class Main : Node3D
             _smokeView.ApplyEnvironment(_environmentView.ActiveProfile);
         }
         AddChild(_smokeView);
+        _pontoonBridgeView?.Dispose();
+        _pontoonBridgeView = new PontoonBridgeView(_environmentRoot, _scenarioGeometry, _combatEffects);
 
         _destinationEvaluator = new DestinationEvaluator(_scenarioGeometry);
         _previewController = new OrderPreviewController(
@@ -6315,6 +6806,8 @@ public partial class Main : Node3D
             _smokeView.ApplyEnvironment(_environmentView.ActiveProfile);
         }
         AddChild(_smokeView);
+        _pontoonBridgeView?.Dispose();
+        _pontoonBridgeView = new PontoonBridgeView(_environmentRoot, _scenarioGeometry, _combatEffects);
 
         _destinationEvaluator = new DestinationEvaluator(_scenarioGeometry);
         _previewController = new OrderPreviewController(

@@ -62,6 +62,10 @@ internal sealed class UnitView
         internal Node3D? RearDoorRight;
         internal Vector3 RearDoorLeftBindRotation;
         internal Vector3 RearDoorRightBindRotation;
+        internal Node3D? LaunchCradle;
+        internal Vector3 LaunchCradleBindRotation;
+        internal Node3D? PontoonCargo;
+        internal Vector3 PontoonCargoBindPosition;
         internal GeometryInstance3D[] AllMeshes = [];
     }
 
@@ -99,6 +103,7 @@ internal sealed class UnitView
     private MeshInstance3D? _waterWakeRipple;
     private float _waterDepth;
     private float _waterSurfaceY;
+    private bool _onBridge;
     private float _waterBobPhase;
     private bool _wasInWater;
     private float _hullWetness;
@@ -143,6 +148,11 @@ internal sealed class UnitView
     private float _rotorSpinSpeed;
     private float _rotorAngle;
     private float _rampAngleRad;
+    private BridgeLayerPhase _bridgeLayerPhase = BridgeLayerPhase.Packed;
+    private byte _bridgeLayerProgressPercent;
+    private float _cradleTiltRad;
+    private float _cargoSlideMeters;
+    private bool _cargoVisible = true;
     private MeshInstance3D? _altitudeTether;
     private MeshInstance3D? _groundFootprintRing;
     private Node3D? _fastRopeRoot;
@@ -181,6 +191,10 @@ internal sealed class UnitView
     internal bool AreRotorBlursVisible =>
         ActiveRig.FrontRotorBlur?.Visible == true || ActiveRig.MainRotorBlur?.Visible == true;
     internal float RearRampAngleDeg => Mathf.RadToDeg(_rampAngleRad);
+    internal bool HasBridgeLayerRig => ActiveRig.LaunchCradle is not null || ActiveRig.PontoonCargo is not null;
+    internal float LaunchCradleTiltDeg => Mathf.RadToDeg(_cradleTiltRad);
+    internal float PontoonCargoSlideMeters => _cargoSlideMeters;
+    internal bool IsPontoonCargoVisible => ActiveRig.PontoonCargo?.Visible ?? _cargoVisible;
     internal bool IsAltitudeTetherVisible => _altitudeTether?.Visible == true;
     internal bool IsGroundFootprintVisible => _groundFootprintRing?.Visible == true;
     internal bool AreFastRopesVisible => _fastRopeRoot?.Visible == true;
@@ -711,6 +725,8 @@ internal sealed class UnitView
             RearRamp = lod.FindChild("RearRamp", recursive: true, owned: false) as Node3D,
             RearDoorLeft = lod.FindChild("RearDoorLeft", recursive: true, owned: false) as Node3D,
             RearDoorRight = lod.FindChild("RearDoorRight", recursive: true, owned: false) as Node3D,
+            LaunchCradle = lod.FindChild("LaunchCradle", recursive: true, owned: false) as Node3D,
+            PontoonCargo = lod.FindChild("PontoonCargo", recursive: true, owned: false) as Node3D,
         };
         rig.LaunchTubes = FindLaunchTubes(rig.GunPitch ?? lod);
         rig.RailMissiles = FindRailMissiles(rig.GunPitch ?? lod);
@@ -720,6 +736,8 @@ internal sealed class UnitView
         rig.RearRampBindRotation = rig.RearRamp?.Rotation ?? Vector3.Zero;
         rig.RearDoorLeftBindRotation = rig.RearDoorLeft?.Rotation ?? Vector3.Zero;
         rig.RearDoorRightBindRotation = rig.RearDoorRight?.Rotation ?? Vector3.Zero;
+        rig.LaunchCradleBindRotation = rig.LaunchCradle?.Rotation ?? Vector3.Zero;
+        rig.PontoonCargoBindPosition = rig.PontoonCargo?.Position ?? Vector3.Zero;
         rig.LeftMotion = FindMotionMeshes(lod.FindChild("LeftTrack", recursive: true, owned: false));
         rig.RightMotion = FindMotionMeshes(lod.FindChild("RightTrack", recursive: true, owned: false));
         // Transparent rotor blur discs must not cast solid shadows and should stay visually subtle without bright yellow rings.
@@ -983,6 +1001,8 @@ internal sealed class UnitView
             rig.BarrelRecoil.Position = rig.BarrelBindPosition + new Vector3(0, 0, _recoilAmount);
         if (IsHelicopter)
             ApplyHelicopterRigState(rig);
+        if (rig.LaunchCradle is not null || rig.PontoonCargo is not null)
+            ApplyBridgeLayerRigState(rig);
         _rigs[lod] = rig;
         CreateDustIfReady(rig);
         return rig;
@@ -1043,6 +1063,8 @@ internal sealed class UnitView
         PushTrackTravel();
         if (IsHelicopter)
             ApplyHelicopterRigState(nextRig);
+        if (nextRig.LaunchCradle is not null || nextRig.PontoonCargo is not null)
+            ApplyBridgeLayerRigState(nextRig);
         if (_isGarrisonedVisual)
             ApplyGarrisonXRayToRig(nextRig, _garrisonXRayMode);
         VehicleLod.TransferAnimationState(prevPlayer, nextRig.AnimPlayer, _currentAnimName, prevPlayer?.SpeedScale ?? 1.0f);
@@ -1694,10 +1716,96 @@ internal sealed class UnitView
         return result;
     }
 
-    internal void UpdateWaterState(float waterDepth, float waterSurfaceY)
+    internal void UpdateWaterState(float waterDepth, float waterSurfaceY, bool onBridge = false)
     {
         _waterDepth = waterDepth;
         _waterSurfaceY = waterSurfaceY;
+        _onBridge = onBridge;
+    }
+
+    internal void UpdateBridgeLayerState(BridgeLayerPhase phase, byte progressPercent)
+    {
+        if (_bridgeLayerPhase == phase && _bridgeLayerProgressPercent == progressPercent)
+            return;
+        _bridgeLayerPhase = phase;
+        _bridgeLayerProgressPercent = progressPercent;
+        ComputeBridgeLayerTargets(phase, progressPercent, out float targetTiltRad, out float targetSlideMeters, out bool targetCargoVisible);
+        _cradleTiltRad = targetTiltRad;
+        _cargoSlideMeters = targetSlideMeters;
+        _cargoVisible = targetCargoVisible;
+        ApplyBridgeLayerRigState(ActiveRig);
+    }
+
+    private static void ComputeBridgeLayerTargets(
+        BridgeLayerPhase phase,
+        byte progressPercent,
+        out float tiltRad,
+        out float slideMeters,
+        out bool cargoVisible)
+    {
+        float p = Math.Clamp(progressPercent / 100f, 0f, 1f);
+        switch (phase)
+        {
+            case BridgeLayerPhase.Deploying:
+                {
+                    // 0..0.16: tilt launch cradle back (+26 deg around +X so front rises, rear dips toward shore)
+                    // 0.10..0.38: folded pontoon bay rolls smoothly off rear guide rollers (+5.2 m along +Z)
+                    // >=0.38: pontoon launched into river (hide cargo), lower cradle back to level (0.38..0.64)
+                    float tiltUp = Math.Clamp(p / 0.16f, 0f, 1f);
+                    float tiltDown = Math.Clamp((p - 0.38f) / 0.26f, 0f, 1f);
+                    float tiltFactor = SmoothStep01(tiltUp) * (1f - SmoothStep01(tiltDown));
+                    tiltRad = Mathf.DegToRad(26f) * tiltFactor;
+                    float slideT = SmoothStep01(Math.Clamp((p - 0.10f) / 0.28f, 0f, 1f));
+                    slideMeters = slideT * 5.2f;
+                    cargoVisible = p < 0.38f;
+                    break;
+                }
+            case BridgeLayerPhase.Retrieving:
+                {
+                    // Reverse sequence: tilt cradle, winch folded bay back up onto rollers, level out
+                    float tiltUp = Math.Clamp(p / 0.22f, 0f, 1f);
+                    float tiltDown = Math.Clamp((p - 0.80f) / 0.20f, 0f, 1f);
+                    float tiltFactor = SmoothStep01(tiltUp) * (1f - SmoothStep01(tiltDown));
+                    tiltRad = Mathf.DegToRad(22f) * tiltFactor;
+                    cargoVisible = p >= 0.56f;
+                    float slideT = 1f - SmoothStep01(Math.Clamp((p - 0.56f) / 0.28f, 0f, 1f));
+                    slideMeters = cargoVisible ? slideT * 3.8f : 0f;
+                    break;
+                }
+            case BridgeLayerPhase.Deployed:
+            case BridgeLayerPhase.MovingToRetrieve:
+            case BridgeLayerPhase.Expended:
+                tiltRad = 0f;
+                slideMeters = 0f;
+                cargoVisible = false;
+                break;
+            default:
+                tiltRad = 0f;
+                slideMeters = 0f;
+                cargoVisible = true;
+                break;
+        }
+    }
+
+    private static float SmoothStep01(float t)
+    {
+        t = Math.Clamp(t, 0f, 1f);
+        return t * t * (3f - 2f * t);
+    }
+
+    private void ApplyBridgeLayerRigState(Rig rig)
+    {
+        if (rig.LaunchCradle is not null)
+        {
+            rig.LaunchCradle.Rotation = rig.LaunchCradleBindRotation + new Vector3(_cradleTiltRad, 0f, 0f);
+        }
+        if (rig.PontoonCargo is not null)
+        {
+            if (rig.PontoonCargo.Visible != _cargoVisible)
+                rig.PontoonCargo.Visible = _cargoVisible;
+            if (_cargoVisible)
+                rig.PontoonCargo.Position = rig.PontoonCargoBindPosition + new Vector3(0f, 0f, _cargoSlideMeters);
+        }
     }
 
     private static MeshInstance3D CreateWaterWakeRippleQuad()
@@ -1963,7 +2071,7 @@ void fragment() {
         }
         bool inWater = _waterDepth > 0.08f && !IsInfantry && !IsHelicopter && !_isSlung;
         float ratio = Mathf.Clamp(_dustSpeed / FullDustSpeed, 0f, 1f);
-        bool show = ratio > 0.05f && _activeLod < 2 && !IsInfantry && !inWater;
+        bool show = ratio > 0.05f && _activeLod < 2 && !IsInfantry && !inWater && !_onBridge;
         foreach (GpuParticles3D? dust in _dust)
         {
             if (dust is null) continue;

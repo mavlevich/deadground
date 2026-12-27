@@ -212,15 +212,12 @@ internal sealed class UnitViewSet(Node3D parent, HeightMap map, Func<ushort, int
                 view.ClearGarrisonPresentation();
             }
             System.Numerics.Vector2 position = replica.SamplePosition(unit.Id, renderTick);
-            float groundY = geometry is not null
-                ? geometry.GetSurfaceHeight(position, unit.SupportSurface)
-                : map.GetHeight(position.X, position.Y);
+            float groundY = ClientBridgeSurface.GetSurfaceHeight(geometry, map, replica, position, unit.SupportSurface);
             view.UpdatePosition(new Vector3(position.X, groundY, position.Y));
-            float waterDepth = geometry is not null
-                ? geometry.GetWaterDepth(position, unit.SupportSurface)
-                : 0f;
+            float waterDepth = ClientBridgeSurface.GetWaterDepth(geometry, replica, position, unit.SupportSurface);
             float waterY = geometry is { HasWaterSurface: true } ? geometry.WaterSurfaceLevel : groundY;
-            view.UpdateWaterState(waterDepth, waterY);
+            view.UpdateWaterState(waterDepth, waterY, onBridge: unit.SupportSurface > 0);
+            view.UpdateBridgeLayerState(unit.BridgeLayerPhase, unit.BridgeLayerProgressPercent);
             replica.SampleYaws(unit.Id, renderTick, out float turretYaw, out float hullHeading);
             view.SetHullHeading(hullHeading);
             view.SetTurretYaw(turretYaw);
