@@ -92,4 +92,23 @@ func _weathered(source: StandardMaterial3D, shader: Shader) -> ShaderMaterial:
         # MERDC Winter Verdant over forest green, as on US tanks in Europe from 1975.
         material.set_shader_parameter("base_color", Color("3d4632"))
         material.set_shader_parameter("camo_strength", 1.0)
+    elif material_name == "M812_Paint":
+        # Cold War US Army MERDC Winter Verdant 4-color camouflage on M809 5-ton truck.
+        material.set_shader_parameter("base_color", Color("3f4834"))
+        material.set_shader_parameter("camo_strength", 0.90)
+        material.set_shader_parameter("camo_scale", 0.44)
+    elif material_name == "M812_Pontoon":
+        # Weathered NATO olive/MERDC breakup on folded aluminum Ribbon Bridge bays.
+        material.set_shader_parameter("base_color", Color("3d4433"))
+        material.set_shader_parameter("camo_strength", 0.55)
+        material.set_shader_parameter("camo_scale", 0.34)
+        material.set_shader_parameter("streak_strength", 0.24)
+        material.set_shader_parameter("edge_wear_strength", 0.28)
+    elif material_name == "M812_AluminumDeck":
+        # Brushed aluminum roadway trim and top wear runners catch sky specular cleanly.
+        material.set_shader_parameter("metallic_value", 0.48)
+        material.set_shader_parameter("roughness_value", 0.46)
+        material.set_shader_parameter("specular_value", 0.56)
+        material.set_shader_parameter("dirt_strength", 0.40)
+        material.set_shader_parameter("edge_wear_strength", 0.0)
     return material

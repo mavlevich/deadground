@@ -29,47 +29,56 @@ internal static class PontoonBridgeClientRegressionTests
         scene.AddChild(parent);
         try
         {
-            UnitView view = new("pmp_kraz255", faction: "soviet", classification: "support");
-            parent.AddChild(view.Root);
+            (string UnitId, string Faction)[] carriers =
+            [
+                ("pmp_kraz255", "soviet"),
+                ("m812_ribbon", "us"),
+            ];
 
-            Require(view.HasVehicleModel, "pmp_kraz255 must resolve to an authored 3D model.");
-            Require(view.HasBridgeLayerRig, "pmp_kraz255 must expose LaunchCradle and PontoonCargo rig nodes.");
-            Require(view.IsPontoonCargoVisible, "Packed carrier must show PontoonCargo.");
-            Require(MathF.Abs(view.LaunchCradleTiltDeg) < 0.1f, "Packed carrier LaunchCradle must be level.");
+            foreach ((string unitId, string faction) in carriers)
+            {
+                UnitView view = new(unitId, faction: faction, classification: "support");
+                parent.AddChild(view.Root);
 
-            // Deploying at 24%: cradle tilted up, folded pontoon sliding backward on rollers
-            view.UpdateBridgeLayerState(BridgeLayerPhase.Deploying, 24);
-            Require(view.LaunchCradleTiltDeg > 18f, $"Expected tilted LaunchCradle (>18 deg), got {view.LaunchCradleTiltDeg:F1}.");
-            Require(view.PontoonCargoSlideMeters > 0.3f, $"Expected sliding PontoonCargo, got {view.PontoonCargoSlideMeters:F2}m.");
-            Require(view.IsPontoonCargoVisible, "PontoonCargo must still be visible while sliding off rollers at 24%.");
+                Require(view.HasVehicleModel, $"{unitId} must resolve to an authored 3D model.");
+                Require(view.HasBridgeLayerRig, $"{unitId} must expose LaunchCradle and PontoonCargo rig nodes.");
+                Require(view.IsPontoonCargoVisible, $"{unitId} packed carrier must show PontoonCargo.");
+                Require(MathF.Abs(view.LaunchCradleTiltDeg) < 0.1f, $"{unitId} packed carrier LaunchCradle must be level.");
 
-            // Deploying at 55%: pontoon launched into river, cargo hidden on truck, cradle returning toward level
-            view.UpdateBridgeLayerState(BridgeLayerPhase.Deploying, 55);
-            Require(!view.IsPontoonCargoVisible, "PontoonCargo must hide after launching into river (>=42%).");
+                // Deploying at 24%: cradle tilted up, folded pontoon sliding backward on rollers
+                view.UpdateBridgeLayerState(BridgeLayerPhase.Deploying, 24);
+                Require(view.LaunchCradleTiltDeg > 18f, $"{unitId} expected tilted LaunchCradle (>18 deg), got {view.LaunchCradleTiltDeg:F1}.");
+                Require(view.PontoonCargoSlideMeters > 0.3f, $"{unitId} expected sliding PontoonCargo, got {view.PontoonCargoSlideMeters:F2}m.");
+                Require(view.IsPontoonCargoVisible, $"{unitId} PontoonCargo must still be visible while sliding off rollers at 24%.");
 
-            // Deployed: empty level launch cradle across all 3 LODs
-            view.UpdateBridgeLayerState(BridgeLayerPhase.Deployed, 100);
-            Require(MathF.Abs(view.LaunchCradleTiltDeg) < 0.1f, "Deployed carrier cradle must return level.");
-            Require(!view.IsPontoonCargoVisible, "Deployed carrier must hide PontoonCargo on LOD0.");
+                // Deploying at 55%: pontoon launched into river, cargo hidden on truck, cradle returning toward level
+                view.UpdateBridgeLayerState(BridgeLayerPhase.Deploying, 55);
+                Require(!view.IsPontoonCargoVisible, $"{unitId} PontoonCargo must hide after launching into river (>=42%).");
 
-            int budget = 10;
-            view.UpdateLod(UnitView.Lod1CameraSize + 5f, ref budget);
-            Require(view.ActiveLod == 1, "Expected switch to LOD1.");
-            Require(!view.IsPontoonCargoVisible, "Deployed carrier must hide PontoonCargo on LOD1.");
+                // Deployed: empty level launch cradle across all 3 LODs
+                view.UpdateBridgeLayerState(BridgeLayerPhase.Deployed, 100);
+                Require(MathF.Abs(view.LaunchCradleTiltDeg) < 0.1f, $"{unitId} deployed carrier cradle must return level.");
+                Require(!view.IsPontoonCargoVisible, $"{unitId} deployed carrier must hide PontoonCargo on LOD0.");
 
-            view.UpdateLod(UnitView.Lod2CameraSize + 5f, ref budget);
-            Require(view.ActiveLod == 2, "Expected switch to LOD2.");
-            Require(!view.IsPontoonCargoVisible, "Deployed carrier must hide PontoonCargo on LOD2.");
+                int budget = 10;
+                view.UpdateLod(UnitView.Lod1CameraSize + 5f, ref budget);
+                Require(view.ActiveLod == 1, $"{unitId} expected switch to LOD1.");
+                Require(!view.IsPontoonCargoVisible, $"{unitId} deployed carrier must hide PontoonCargo on LOD1.");
 
-            // Retrieving at 70%: tilted cradle with pontoon winching back onto bed
-            view.UpdateBridgeLayerState(BridgeLayerPhase.Retrieving, 70);
-            Require(view.LaunchCradleTiltDeg > 14f, "Retrieving carrier cradle must tilt up.");
-            Require(view.IsPontoonCargoVisible, "Retrieving carrier must show PontoonCargo winching back onto bed.");
+                view.UpdateLod(UnitView.Lod2CameraSize + 5f, ref budget);
+                Require(view.ActiveLod == 2, $"{unitId} expected switch to LOD2.");
+                Require(!view.IsPontoonCargoVisible, $"{unitId} deployed carrier must hide PontoonCargo on LOD2.");
 
-            // Back to Packed
-            view.UpdateBridgeLayerState(BridgeLayerPhase.Packed, 0);
-            Require(MathF.Abs(view.LaunchCradleTiltDeg) < 0.1f, "Repacked carrier cradle must be level.");
-            Require(view.IsPontoonCargoVisible, "Repacked carrier must show stowed PontoonCargo.");
+                // Retrieving at 70%: tilted cradle with pontoon winching back onto bed
+                view.UpdateBridgeLayerState(BridgeLayerPhase.Retrieving, 70);
+                Require(view.LaunchCradleTiltDeg > 14f, $"{unitId} retrieving carrier cradle must tilt up.");
+                Require(view.IsPontoonCargoVisible, $"{unitId} retrieving carrier must show PontoonCargo winching back onto bed.");
+
+                // Back to Packed
+                view.UpdateBridgeLayerState(BridgeLayerPhase.Packed, 0);
+                Require(MathF.Abs(view.LaunchCradleTiltDeg) < 0.1f, $"{unitId} repacked carrier cradle must be level.");
+                Require(view.IsPontoonCargoVisible, $"{unitId} repacked carrier must show stowed PontoonCargo.");
+            }
         }
         finally
         {
