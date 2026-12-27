@@ -36,6 +36,7 @@ internal static class HistoricalUnitsRegressionTests
             ("btr70", "BTR70/btr70.glb"),
             ("brdm2", "BRDM2/brdm2.glb"),
             ("pmp_kraz255", "PmpKraz255/pmp_kraz255.glb"),
+            ("m812_ribbon", "M812Ribbon/m812_ribbon.glb"),
         ];
         foreach ((string id, string scene) in built)
         {

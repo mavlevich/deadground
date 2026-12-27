@@ -86,6 +86,7 @@ public partial class VehiclePreviewView : Node3D
         string manifestPath = _previewUnitId switch
         {
             "pmp_kraz255" => "res://Assets/Vehicles/PmpKraz255/manifest.json",
+            "m812_ribbon" => "res://Assets/Vehicles/M812Ribbon/manifest.json",
             _ => "res://Assets/Vehicles/T62/manifest.json"
         };
         using (System.Text.Json.JsonDocument manifest = System.Text.Json.JsonDocument.Parse(
@@ -407,6 +408,9 @@ public partial class VehiclePreviewView : Node3D
             ("pmp_kraz255", 1) => "res://Assets/Vehicles/PmpKraz255/pmp_kraz255_lod1.glb",
             ("pmp_kraz255", 2) => "res://Assets/Vehicles/PmpKraz255/pmp_kraz255_lod2.glb",
             ("pmp_kraz255", _) => "res://Assets/Vehicles/PmpKraz255/pmp_kraz255.glb",
+            ("m812_ribbon", 1) => "res://Assets/Vehicles/M812Ribbon/m812_ribbon_lod1.glb",
+            ("m812_ribbon", 2) => "res://Assets/Vehicles/M812Ribbon/m812_ribbon_lod2.glb",
+            ("m812_ribbon", _) => "res://Assets/Vehicles/M812Ribbon/m812_ribbon.glb",
             (_, 1) => "res://Assets/Vehicles/T62/t62_lod1.glb",
             (_, 2) => "res://Assets/Vehicles/T62/t62_lod2.glb",
             _ => "res://Assets/Vehicles/T62/t62.glb"
@@ -422,13 +426,22 @@ public partial class VehiclePreviewView : Node3D
         string displayTitle = _previewUnitId switch
         {
             "pmp_kraz255" => "KrAZ-255B PMP",
+            "m812_ribbon" => "M812 Ribbon Bridge",
             _ => "T-62"
         };
+        string nodePrefix = _previewUnitId switch
+        {
+            "pmp_kraz255" => "PmpKraz255",
+            "m812_ribbon" => "M812Ribbon",
+            _ => "T62"
+        };
         _t62ModelInstance = scene.Instantiate<Node3D>();
-        _t62ModelInstance.Name = $"{(_previewUnitId == "pmp_kraz255" ? "PmpKraz255" : "T62")}_LOD{lod}";
+        _t62ModelInstance.Name = $"{nodePrefix}_LOD{lod}";
         _t62ModelInstance.Scale = Vector3.One; // True scale 1.0
         _t62Root.AddChild(_t62ModelInstance);
-        _t62Label.Position = _previewUnitId == "pmp_kraz255" ? new Vector3(0, 4.1f, 0) : new Vector3(0, 3.2f, 0);
+        _t62Label.Position = _previewUnitId is "pmp_kraz255" or "m812_ribbon"
+            ? new Vector3(0, 4.1f, 0)
+            : new Vector3(0, 3.2f, 0);
 
         // Find functional hierarchy nodes
         _turretYaw = _t62ModelInstance.FindChild("TurretYaw", true, false) as Node3D;
@@ -698,9 +711,12 @@ public partial class VehiclePreviewView : Node3D
 
         Label title = new()
         {
-            Text = _previewUnitId == "pmp_kraz255"
-                ? "DEAD GROUND   /   KRAZ-255B PMP VEHICLE ASSET PREVIEW"
-                : "DEAD GROUND   /   T-62 VEHICLE ASSET PREVIEW",
+            Text = _previewUnitId switch
+            {
+                "pmp_kraz255" => "DEAD GROUND   /   KRAZ-255B PMP VEHICLE ASSET PREVIEW",
+                "m812_ribbon" => "DEAD GROUND   /   M812 RIBBON BRIDGE VEHICLE ASSET PREVIEW",
+                _ => "DEAD GROUND   /   T-62 VEHICLE ASSET PREVIEW"
+            },
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
         title.AddThemeFontSizeOverride("font_size", 18);

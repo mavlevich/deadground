@@ -129,6 +129,7 @@ internal sealed class WreckView
             (unitId is not null && (unitId.Contains("m60", StringComparison.OrdinalIgnoreCase) ||
                                     unitId.Contains("m113", StringComparison.OrdinalIgnoreCase) ||
                                     unitId.Contains("m151", StringComparison.OrdinalIgnoreCase) ||
+                                    unitId.Contains("m812", StringComparison.OrdinalIgnoreCase) ||
                                     unitId.Contains("ch47", StringComparison.OrdinalIgnoreCase))))
         {
             return new Vector3(0.052f, 0.064f, 0.036f);

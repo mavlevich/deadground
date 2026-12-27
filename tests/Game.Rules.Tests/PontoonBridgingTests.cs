@@ -184,6 +184,20 @@ public sealed class PontoonBridgingTests
     }
 
     [Fact]
+    public void ColdWarCatalog_IncludesUsM812RibbonBridgeLayer()
+    {
+        UnitCatalog catalog = ColdWarContent.LoadCatalog();
+        OpsBridgeLayerCatalog blCatalog = new(catalog);
+        ushort m812Idx = catalog.RequireDefinitionIndex("m812_ribbon");
+        UnitDefinition m812Def = catalog.RequireDefinition("m812_ribbon");
+        Assert.Equal("us", m812Def.Faction);
+        Assert.True(blCatalog.TryGetBridgeLayerProfile(m812Idx, out BridgeLayerProfile profile));
+        Assert.Equal(BridgeLayerKind.PontoonRibbon, profile.Kind);
+        Assert.Equal(145f, profile.MaxSpanMeters);
+        Assert.Equal(6.75f, profile.DeckWidthMeters);
+    }
+
+    [Fact]
     public void CatalogLoads_JsonBridgeLayerProfiles_ForPontoonRibbonAndScissorSpan()
     {
         const string json = """

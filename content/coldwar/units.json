@@ -1082,6 +1082,47 @@
         "max_bank_slope_degrees": 26.0,
         "deploy_range_meters": 18.0
       }
+    },
+    {
+      "id": "m812_ribbon",
+      "name": "M812 Ribbon Bridge",
+      "faction": "us",
+      "classification": "vehicle",
+      "speed_road": 20.0,
+      "speed_offroad": 9.4,
+      "reverse_speed": 3.2,
+      "water_speed": 0.0,
+      "sensor_range": 1000.0,
+      "visual_signature": 1.05,
+      "eye_height": 2.4,
+      "target_points": [1.1, 2.7],
+      "radius": 1.5,
+      "collision_radius": 4.3,
+      "height": 3.38,
+      "max_health": 45,
+      "turn_rate": 30.0,
+      "can_pivot": false,
+      "min_turn_radius": 11.5,
+      "acceleration": 2.3,
+      "deceleration": 4.2,
+      "armor_front": 0.0,
+      "armor_side": 0.0,
+      "armor_rear": 0.0,
+      "cargo_weight_kg": 18900.0,
+      "can_internal_load": false,
+      "can_sling_load": false,
+      "bridge_layer": {
+        "kind": "pontoon_ribbon",
+        "min_span_meters": 12.0,
+        "max_span_meters": 145.0,
+        "deck_width_meters": 6.75,
+        "deploy_duration_seconds": 10.0,
+        "retrieve_duration_seconds": 6.0,
+        "bridge_max_health": 280,
+        "bridge_structural_armor": 8,
+        "max_bank_slope_degrees": 26.0,
+        "deploy_range_meters": 18.0
+      }
     }
   ],
   "buildings": [
