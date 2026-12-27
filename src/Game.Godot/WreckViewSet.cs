@@ -151,9 +151,7 @@ internal sealed class WreckViewSet(
                 }
             }
 
-            float groundY = geometry is not null
-                ? geometry.GetSurfaceHeight(wreck.Position, wreck.SupportSurface)
-                : map.GetHeight(wreck.Position.X, wreck.Position.Y);
+            float groundY = ClientBridgeSurface.GetSurfaceHeight(geometry, map, replica, wreck.Position, wreck.SupportSurface);
 
             view.Update(wreck, groundY);
         }

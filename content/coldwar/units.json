@@ -1080,7 +1080,7 @@
         "bridge_max_health": 280,
         "bridge_structural_armor": 8,
         "max_bank_slope_degrees": 26.0,
-        "deploy_range_meters": 26.0
+        "deploy_range_meters": 18.0
       }
     }
   ],

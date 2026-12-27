@@ -177,12 +177,25 @@ internal sealed class OrderPreviewController
             : camera.Far;
 
         System.Numerics.Vector3 start = new(origin.X, origin.Y, origin.Z);
-        System.Numerics.Vector3 end = start + new System.Numerics.Vector3(dir.X, dir.Y, dir.Z) * rayFar;
+        System.Numerics.Vector3 rayDir = new(dir.X, dir.Y, dir.Z);
+        System.Numerics.Vector3 end = start + rayDir * rayFar;
+
+        bool hitDynBridge = _evaluator.TryRaycastDynamicBridge(start, rayDir, rayFar, out BridgeStructure dynBridge, out System.Numerics.Vector3 dynHit);
+        float dynDistSq = hitDynBridge ? System.Numerics.Vector3.DistanceSquared(start, dynHit) : float.MaxValue;
 
         LineOfSightResult los = _geometry.CheckLineOfSight(start, end, _losContext);
 
         if (!los.IsClear)
         {
+            if (hitDynBridge && dynDistSq < System.Numerics.Vector3.DistanceSquared(start, los.HitPoint))
+            {
+                hitPoint3D = new Vector3(dynHit.X, dynHit.Y, dynHit.Z);
+                supportSurface = (uint)dynBridge.Id.Value;
+                surfaceHeight = dynHit.Y;
+                hitStructureId = default;
+                return true;
+            }
+
             hitPoint3D = new Vector3(los.HitPoint.X, los.HitPoint.Y, los.HitPoint.Z);
 
             if (los.ObstructionKind == ObstructionKind.Structure &&
@@ -201,8 +214,17 @@ internal sealed class OrderPreviewController
             return true;
         }
 
+        if (hitDynBridge)
+        {
+            hitPoint3D = new Vector3(dynHit.X, dynHit.Y, dynHit.Z);
+            supportSurface = (uint)dynBridge.Id.Value;
+            surfaceHeight = dynHit.Y;
+            hitStructureId = default;
+            return true;
+        }
+
         // Fallback to terrain heightmap raycast if line of sight didn't hit a structure
-        if (_map.TryRaycast(start, new System.Numerics.Vector3(dir.X, dir.Y, dir.Z), rayFar, out System.Numerics.Vector3 terrainHit))
+        if (_map.TryRaycast(start, rayDir, rayFar, out System.Numerics.Vector3 terrainHit))
         {
             hitPoint3D = new Vector3(terrainHit.X, terrainHit.Y, terrainHit.Z);
             supportSurface = 0;

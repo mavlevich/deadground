@@ -16,7 +16,8 @@ public enum ContextTargetingMode
     SlingDrop = 6,
     FireMission = 7,
     AttackGround = 8,
-    EnterBuilding = 9
+    EnterBuilding = 9,
+    DeployBridge = 10
 }
 
 /// <summary>
@@ -41,6 +42,7 @@ internal sealed partial class ContextActionPanel : PanelContainer
     private readonly Button _garrisonRoofButton;
     private readonly Button _flareButton;
     private readonly Button _autoFlareButton;
+    private readonly Button _bridgeButton;
     private readonly Label _passengerLabel;
     private readonly Label _statusLabel;
     private UnitCatalog _catalog;
@@ -63,6 +65,7 @@ internal sealed partial class ContextActionPanel : PanelContainer
     internal Button GarrisonRoofButton => _garrisonRoofButton;
     internal Button FlareButton => _flareButton;
     internal Button AutoFlareButton => _autoFlareButton;
+    internal Button BridgeButton => _bridgeButton;
     internal Label PassengerLabel => _passengerLabel;
     internal Label StatusLabel => _statusLabel;
 
@@ -76,6 +79,7 @@ internal sealed partial class ContextActionPanel : PanelContainer
     public event Action? ToggleAutoFlaresRequested;
     public event Action? ExitBuildingRequested;
     public event Action? ToggleGarrisonRoofRequested;
+    public event Action? RetrieveBridgeRequested;
 
     // Cached state for zero-allocation steady-state updates
     private int _cachedSelectionCount = -1;
@@ -114,6 +118,9 @@ internal sealed partial class ContextActionPanel : PanelContainer
     private int _cachedGarrisonableInfantryCount = -1;
     private int _cachedGarrisonedCount = -1;
     private int _cachedGarrisonedRoofCount = -1;
+    private int _cachedBridgeLayerCount = -1;
+    private BridgeLayerPhase _cachedBridgePhase = (BridgeLayerPhase)255;
+    private int _cachedBridgeProgress = -1;
     private bool _cachedAllBoardable;
 
     public ContextActionPanel(UnitCatalog catalog)
@@ -321,6 +328,19 @@ internal sealed partial class ContextActionPanel : PanelContainer
         _autoFlareButton.Pressed += () => ToggleAutoFlaresRequested?.Invoke();
         hbox.AddChild(_autoFlareButton);
 
+        _bridgeButton = new Button
+        {
+            Text = "LAY BRIDGE [B]",
+            ThemeTypeVariation = "CompactButton",
+            ToggleMode = true,
+            MouseFilter = MouseFilterEnum.Stop,
+            FocusMode = FocusModeEnum.None,
+            CustomMinimumSize = new Vector2(114, 22),
+            TooltipText = "B: deploy a floating pontoon bridge across a river bank, or retrieve a deployed bridge."
+        };
+        _bridgeButton.Pressed += OnBridgeButtonPressed;
+        hbox.AddChild(_bridgeButton);
+
         _passengerLabel = new Label
         {
             MouseFilter = MouseFilterEnum.Ignore,
@@ -358,6 +378,7 @@ internal sealed partial class ContextActionPanel : PanelContainer
         _enterBuildingButton.Visible = false;
         _exitBuildingButton.Visible = false;
         _garrisonRoofButton.Visible = false;
+        _bridgeButton.Visible = false;
         _passengerLabel.Visible = false;
         _statusLabel.Visible = false;
     }
@@ -389,6 +410,10 @@ internal sealed partial class ContextActionPanel : PanelContainer
         _enterBuildingButton.Visible = false;
         _exitBuildingButton.Visible = false;
         _garrisonRoofButton.Visible = false;
+        _bridgeButton.Visible = false;
+        _cachedBridgeLayerCount = -1;
+        _cachedBridgePhase = (BridgeLayerPhase)255;
+        _cachedBridgeProgress = -1;
         _passengerLabel.Visible = false;
         _statusLabel.Visible = false;
     }
@@ -455,6 +480,19 @@ internal sealed partial class ContextActionPanel : PanelContainer
             : ContextTargetingMode.EnterBuilding);
     }
 
+    private void OnBridgeButtonPressed()
+    {
+        if (_cachedBridgePhase is BridgeLayerPhase.Deployed or BridgeLayerPhase.MovingToRetrieve)
+        {
+            _bridgeButton.SetPressedNoSignal(false);
+            RetrieveBridgeRequested?.Invoke();
+            return;
+        }
+        SetTargetingMode(TargetingMode == ContextTargetingMode.DeployBridge
+            ? ContextTargetingMode.None
+            : ContextTargetingMode.DeployBridge);
+    }
+
     private WeaponData? FindWeaponData(string? weaponId)
     {
         if (weaponId is null || _catalog.Weapons is null) return null;
@@ -473,6 +511,7 @@ internal sealed partial class ContextActionPanel : PanelContainer
         _boardButton.SetPressedNoSignal(mode == ContextTargetingMode.BoardTransport);
         _disembarkButton.SetPressedNoSignal(mode == ContextTargetingMode.Disembark);
         _enterBuildingButton.SetPressedNoSignal(mode == ContextTargetingMode.EnterBuilding);
+        _bridgeButton.SetPressedNoSignal(mode == ContextTargetingMode.DeployBridge);
         TargetingModeChanged?.Invoke(mode);
     }
 
@@ -530,6 +569,9 @@ internal sealed partial class ContextActionPanel : PanelContainer
                 _cachedGarrisonableInfantryCount = -1;
                 _cachedGarrisonedCount = -1;
                 _cachedGarrisonedRoofCount = -1;
+                _cachedBridgeLayerCount = -1;
+                _cachedBridgePhase = (BridgeLayerPhase)255;
+                _cachedBridgeProgress = -1;
                 _cachedAllBoardable = false;
                 Visible = false;
             }
@@ -571,6 +613,9 @@ internal sealed partial class ContextActionPanel : PanelContainer
         int garrisonableInfantryCount = 0;
         int garrisonedCount = 0;
         int garrisonedRoofCount = 0;
+        int bridgeLayerCount = 0;
+        BridgeLayerPhase bridgePhase = BridgeLayerPhase.Packed;
+        int bridgeProgress = 0;
 
         foreach (EntityId id in selectedUnits)
         {
@@ -717,6 +762,16 @@ internal sealed partial class ContextActionPanel : PanelContainer
                 attackGroundCapableCount++;
                 attackGroundAmmoTotal += obs.Ammunition;
             }
+
+            if (def?.BridgeLayer is not null && obs.ContainerId == default && obs.SlungById == default)
+            {
+                bridgeLayerCount++;
+                if (bridgeLayerCount == 1)
+                {
+                    bridgePhase = obs.BridgeLayerPhase;
+                    bridgeProgress = obs.BridgeLayerProgressPercent;
+                }
+            }
         }
 
         int passengerCount = hasTransport && count == 1 ? singleTransport.PassengerCount : -1;
@@ -769,6 +824,9 @@ internal sealed partial class ContextActionPanel : PanelContainer
             _cachedGarrisonableInfantryCount == garrisonableInfantryCount &&
             _cachedGarrisonedCount == garrisonedCount &&
             _cachedGarrisonedRoofCount == garrisonedRoofCount &&
+            _cachedBridgeLayerCount == bridgeLayerCount &&
+            _cachedBridgePhase == bridgePhase &&
+            _cachedBridgeProgress == bridgeProgress &&
             _cachedAllBoardable == allBoardable)
         {
             return;
@@ -810,7 +868,52 @@ internal sealed partial class ContextActionPanel : PanelContainer
         _cachedGarrisonableInfantryCount = garrisonableInfantryCount;
         _cachedGarrisonedCount = garrisonedCount;
         _cachedGarrisonedRoofCount = garrisonedRoofCount;
+        _cachedBridgeLayerCount = bridgeLayerCount;
+        _cachedBridgePhase = bridgePhase;
+        _cachedBridgeProgress = bridgeProgress;
         _cachedAllBoardable = allBoardable;
+
+        bool hasBridgeLayerUi = bridgeLayerCount > 0;
+        _bridgeButton.Visible = hasBridgeLayerUi;
+        if (hasBridgeLayerUi)
+        {
+            if (TargetingMode == ContextTargetingMode.DeployBridge)
+            {
+                _bridgeButton.Disabled = false;
+                _bridgeButton.SetPressedNoSignal(true);
+                _bridgeButton.Text = "CANCEL [Esc]";
+            }
+            else if (bridgePhase == BridgeLayerPhase.Deploying)
+            {
+                _bridgeButton.Disabled = true;
+                _bridgeButton.SetPressedNoSignal(false);
+                _bridgeButton.Text = $"DEPLOYING {bridgeProgress}%";
+            }
+            else if (bridgePhase == BridgeLayerPhase.Retrieving)
+            {
+                _bridgeButton.Disabled = true;
+                _bridgeButton.SetPressedNoSignal(false);
+                _bridgeButton.Text = $"RETRIEVING {bridgeProgress}%";
+            }
+            else if (bridgePhase is BridgeLayerPhase.Deployed or BridgeLayerPhase.MovingToRetrieve)
+            {
+                _bridgeButton.Disabled = false;
+                _bridgeButton.SetPressedNoSignal(false);
+                _bridgeButton.Text = "RETRIEVE [B]";
+            }
+            else if (bridgePhase == BridgeLayerPhase.Expended)
+            {
+                _bridgeButton.Disabled = true;
+                _bridgeButton.SetPressedNoSignal(false);
+                _bridgeButton.Text = "BRIDGE LOST";
+            }
+            else
+            {
+                _bridgeButton.Disabled = false;
+                _bridgeButton.SetPressedNoSignal(false);
+                _bridgeButton.Text = "LAY BRIDGE [B]";
+            }
+        }
 
         bool hasEnterBuildingUi = garrisonableInfantryCount > 0 || garrisonedCount > 0;
         bool hasGarrisonedUi = garrisonedCount > 0;
@@ -1146,6 +1249,32 @@ internal sealed partial class ContextActionPanel : PanelContainer
                         : smokeChargesTotal > 0
                             ? $"Smoke recharging ({smokeMinCooldownSec}s)"
                             : "Smoke charges depleted";
+        }
+        else if (hasBridgeLayerUi)
+        {
+            if (TargetingMode != ContextTargetingMode.None &&
+                TargetingMode != ContextTargetingMode.DeployBridge)
+            {
+                CancelTargeting();
+            }
+            Visible = true;
+            _boardButton.Visible = false;
+            _disembarkHereButton.Visible = false;
+            _disembarkButton.Visible = false;
+            _passengerLabel.Visible = false;
+            _statusLabel.Visible = true;
+            _statusLabel.Text = TargetingMode == ContextTargetingMode.DeployBridge
+                ? "Click a riverbank to lay pontoon bridge (Esc to cancel)"
+                : bridgePhase switch
+                {
+                    BridgeLayerPhase.MovingToDeploy => "Moving to riverbank launch point...",
+                    BridgeLayerPhase.Deploying => $"Deploying pontoon bridge ({bridgeProgress}%) - move to abort",
+                    BridgeLayerPhase.Deployed => "Pontoon bridge deployed - press B to retrieve",
+                    BridgeLayerPhase.MovingToRetrieve => "Moving to bridge end for retrieval...",
+                    BridgeLayerPhase.Retrieving => $"Retrieving pontoon bridge ({bridgeProgress}%)",
+                    BridgeLayerPhase.Expended => "Pontoon bridge destroyed - kit expended",
+                    _ => "Bridge kit packed - press B to lay across river"
+                };
         }
         else if (hasAttackGroundUi)
         {
