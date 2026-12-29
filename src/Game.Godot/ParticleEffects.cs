@@ -41,6 +41,7 @@ internal static class ParticleEffects
     private static QuadMesh? _litDebrisDrawPass;
     private static QuadMesh? _ejectaJetDrawPass;
     private static QuadMesh? _additiveFireDrawPass;
+    private static QuadMesh? _wreckFlameDrawPass;
     private static QuadMesh? _additiveSparkDrawPass;
     private static QuadMesh? _waterWakeDrawPass;
     private static QuadMesh? _waterSplashDrawPass;
@@ -54,6 +55,8 @@ internal static class ParticleEffects
     private static ParticleProcessMaterial? _barrelSmokeProcess;
     private static ParticleProcessMaterial? _wreckFireProcess;
     private static ParticleProcessMaterial? _wreckCookOffFireProcess;
+    private static ParticleProcessMaterial? _wreckEmbersProcess;
+    private static ParticleProcessMaterial? _wreckCookOffEmbersProcess;
     private static ParticleProcessMaterial? _wreckSmokeProcess;
     private static ParticleProcessMaterial? _wreckCookOffSmokeProcess;
     private static ParticleProcessMaterial? _wreckLightSmokeProcess;
@@ -83,6 +86,7 @@ internal static class ParticleEffects
     private static GradientTexture1D? _wreckFireColor;
     private static GradientTexture1D? _wreckCookOffFireColor;
     private static GradientTexture1D? _wreckSmokeColor;
+    private static GradientTexture1D? _wreckCookOffSmokeColor;
     private static GradientTexture1D? _wreckLightSmokeColor;
 
     internal static Texture2D SoftDot => _softDot ??= CreateSoftDot();
@@ -98,6 +102,7 @@ internal static class ParticleEffects
     internal static QuadMesh LitDebrisDrawPass => _litDebrisDrawPass ??= CreateLitDebrisDrawPass();
     internal static QuadMesh EjectaJetDrawPass => _ejectaJetDrawPass ??= CreateEjectaJetDrawPass();
     internal static QuadMesh AdditiveFireDrawPass => _additiveFireDrawPass ??= CreateAdditiveFireDrawPass();
+    internal static QuadMesh WreckFlameDrawPass => _wreckFlameDrawPass ??= CreateWreckFlameDrawPass();
     internal static QuadMesh AdditiveSparkDrawPass => _additiveSparkDrawPass ??= CreateAdditiveSparkDrawPass();
 
     // 4-variant scorched earth crater decal shader with deterministic per-position tile selection.
@@ -192,7 +197,7 @@ void fragment() {
         mat.SetShaderParameter("shadow_color", _activeShadowColor);
     }
 
-    // Shared sun-lit volumetric billboard material with soft depth-fade for standalone pooled smoke quads.
+    // Shared sun-lit volumetric billboard material for standalone pooled smoke quads (zero depth-buffer reads).
     internal static ShaderMaterial CreateLitSmokeQuadMaterial(Color baseTint, float maxAlpha = 0.80f)
     {
         Shader shader = new()
@@ -201,7 +206,6 @@ void fragment() {
 shader_type spatial;
 render_mode unshaded, depth_draw_never, cull_disabled;
 uniform sampler2D puff_atlas : filter_linear_mipmap;
-uniform sampler2D depth_tex : hint_depth_texture, filter_linear_mipmap;
 uniform vec3 sun_dir = vec3(0.46, 0.74, 0.49);
 uniform vec3 sun_color = vec3(1.06, 1.00, 0.91);
 uniform vec3 shadow_color = vec3(0.28, 0.32, 0.39);
@@ -242,13 +246,11 @@ void fragment() {
     vec3 lit = mix(shadow_color, sun_color, smoothstep(0.16, 0.88, ndl));
     lit *= mix(0.80, 1.05, ndl * (1.0 - tex.b * 0.28));
 
-    // Soft-particle ground blend (works in both orthographic and perspective projections)
-    float scene_depth = texture(depth_tex, SCREEN_UV).r;
-    vec4 upos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, scene_depth, 1.0);
-    float soft_fade = clamp((-upos.z / upos.w - (-VERTEX.z)) / 1.8, 0.0, 1.0);
+    vec2 p = UV * 2.0 - 1.0;
+    float radial_soft = 1.0 - smoothstep(0.62, 0.98, length(p));
 
     ALBEDO = tint.rgb * lit;
-    ALPHA = clamp(tex.a * tint.a * soft_fade, 0.0, 0.90);
+    ALPHA = clamp(tex.a * tint.a * radial_soft, 0.0, 0.90);
 }
 """
         };
@@ -524,91 +526,138 @@ void fragment() {
         WaterSplashDrawPass,
         visibilityHalfExtent: 90f);
 
-    // Cohesive lingering diesel/compartment flame rising from engine deck or turret hatches.
+    // Vertically licking diesel/compartment flame tongues rising from engine deck and turret hatches.
     internal static GpuParticles3D CreateWreckFire() => CreateEmitter(
         "WreckFire",
         oneShot: false,
-        amount: 18,
-        lifetime: 0.50f,
+        amount: 24,
+        lifetime: 0.72f,
         explosiveness: 0.0f,
         _wreckFireProcess ??= new ParticleProcessMaterial
         {
-            Direction = new Vector3(0.10f, 1f, 0.05f),
-            Spread = 16f,
-            InitialVelocityMin = 1.4f,
-            InitialVelocityMax = 2.6f,
-            DampingMin = 1.4f,
-            DampingMax = 2.4f,
-            Gravity = new Vector3(0.22f, 0.30f, 0.10f),
-            AngleMin = -180f,
-            AngleMax = 180f,
-            AngularVelocityMin = -48f,
-            AngularVelocityMax = 48f,
-            ScaleMin = 0.90f,
-            ScaleMax = 1.56f,
+            Direction = new Vector3(0.14f, 1f, 0.06f),
+            Spread = 14f,
+            InitialVelocityMin = 1.6f,
+            InitialVelocityMax = 3.1f,
+            DampingMin = 0.85f,
+            DampingMax = 1.65f,
+            Gravity = new Vector3(0.32f, 0.65f, 0.14f),
+            ScaleMin = 0.95f,
+            ScaleMax = 1.65f,
             ScaleCurve = _wreckFlameTaperSize ??= CreateFlameTaperCurve(),
             ColorRamp = _wreckFireColor ??= CreateFireRamp(),
             EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Box,
-            EmissionBoxExtents = new Vector3(0.38f, 0.08f, 0.52f),
+            EmissionBoxExtents = new Vector3(0.42f, 0.08f, 0.56f),
         },
-        AdditiveFireDrawPass);
+        WreckFlameDrawPass);
 
-    // Tight, roaring ammo cook-off torch jetting continuously out of a breached turret ring (zero detached bubbles).
+    // Roaring vertical ammo cook-off torch jetting out of a breached turret ring.
     internal static GpuParticles3D CreateWreckCookOffFire() => CreateEmitter(
         "WreckCookOffFire",
         oneShot: false,
-        amount: 26,
-        lifetime: 0.58f,
+        amount: 34,
+        lifetime: 0.82f,
         explosiveness: 0.0f,
         _wreckCookOffFireProcess ??= new ParticleProcessMaterial
         {
-            Direction = new Vector3(0.12f, 1f, 0.06f),
-            Spread = 12f,
-            InitialVelocityMin = 2.4f,
-            InitialVelocityMax = 4.2f,
-            DampingMin = 1.6f,
-            DampingMax = 2.6f,
-            Gravity = new Vector3(0.30f, 0.42f, 0.14f),
-            AngleMin = -180f,
-            AngleMax = 180f,
-            AngularVelocityMin = -62f,
-            AngularVelocityMax = 62f,
-            ScaleMin = 1.15f,
-            ScaleMax = 2.02f,
+            Direction = new Vector3(0.15f, 1f, 0.07f),
+            Spread = 11f,
+            InitialVelocityMin = 2.6f,
+            InitialVelocityMax = 4.8f,
+            DampingMin = 0.95f,
+            DampingMax = 1.80f,
+            Gravity = new Vector3(0.38f, 0.95f, 0.16f),
+            ScaleMin = 1.25f,
+            ScaleMax = 2.25f,
             ScaleCurve = _wreckFlameTaperSize ??= CreateFlameTaperCurve(),
             ColorRamp = _wreckCookOffFireColor ??= CreateExplosionFireRamp(),
             EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Box,
-            EmissionBoxExtents = new Vector3(0.42f, 0.09f, 0.42f),
+            EmissionBoxExtents = new Vector3(0.46f, 0.09f, 0.46f),
         },
-        AdditiveFireDrawPass);
+        WreckFlameDrawPass);
 
-    // Lighter dark-grey diesel smoke rising from an immobilized, knocked-out engine deck.
+    // Rising incandescent ember sparks drifting up into the black smoke column of a burning wreck.
+    internal static GpuParticles3D CreateWreckEmbers(bool cookOff) => CreateEmitter(
+        cookOff ? "WreckCookOffEmbers" : "WreckEmbers",
+        oneShot: false,
+        amount: cookOff ? 24 : 14,
+        lifetime: cookOff ? 2.1f : 1.7f,
+        explosiveness: 0.0f,
+        cookOff
+            ? (_wreckCookOffEmbersProcess ??= new ParticleProcessMaterial
+            {
+                ParticleFlagAlignY = true,
+                Direction = new Vector3(0.18f, 1f, 0.08f),
+                Spread = 28f,
+                InitialVelocityMin = 2.8f,
+                InitialVelocityMax = 6.2f,
+                DampingMin = 0.45f,
+                DampingMax = 1.10f,
+                Gravity = new Vector3(0.85f, 0.95f, 0.34f),
+                TurbulenceEnabled = true,
+                TurbulenceNoiseStrength = 2.2f,
+                TurbulenceNoiseScale = 3.2f,
+                TurbulenceInfluenceMin = 0.10f,
+                TurbulenceInfluenceMax = 0.28f,
+                ScaleMin = 0.18f,
+                ScaleMax = 0.36f,
+                ScaleCurve = Shrink(0.18f),
+                ColorRamp = CreateSparksRamp(),
+                EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Box,
+                EmissionBoxExtents = new Vector3(0.50f, 0.12f, 0.50f),
+            })
+            : (_wreckEmbersProcess ??= new ParticleProcessMaterial
+            {
+                ParticleFlagAlignY = true,
+                Direction = new Vector3(0.16f, 1f, 0.07f),
+                Spread = 32f,
+                InitialVelocityMin = 2.0f,
+                InitialVelocityMax = 4.8f,
+                DampingMin = 0.50f,
+                DampingMax = 1.15f,
+                Gravity = new Vector3(0.76f, 0.80f, 0.30f),
+                TurbulenceEnabled = true,
+                TurbulenceNoiseStrength = 1.9f,
+                TurbulenceNoiseScale = 3.5f,
+                TurbulenceInfluenceMin = 0.08f,
+                TurbulenceInfluenceMax = 0.24f,
+                ScaleMin = 0.14f,
+                ScaleMax = 0.28f,
+                ScaleCurve = Shrink(0.18f),
+                ColorRamp = CreateSparksRamp(),
+                EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Box,
+                EmissionBoxExtents = new Vector3(0.45f, 0.10f, 0.55f),
+            }),
+        AdditiveSparkDrawPass,
+        visibilityHalfExtent: 30f);
+
+    // Lighter curling dark-grey diesel smoke rising cleanly from an immobilized knocked-out engine deck.
     internal static GpuParticles3D CreateWreckLightSmoke() => CreateEmitter(
         "WreckLightSmoke",
         oneShot: false,
-        amount: 16,
-        lifetime: 3.6f,
+        amount: 22,
+        lifetime: 4.4f,
         explosiveness: 0.0f,
         _wreckLightSmokeProcess ??= new ParticleProcessMaterial
         {
-            Direction = new Vector3(0.14f, 1f, 0.07f),
-            Spread = 15f,
-            InitialVelocityMin = 0.9f,
-            InitialVelocityMax = 1.8f,
-            DampingMin = 0.34f,
-            DampingMax = 0.65f,
-            Gravity = new Vector3(0.48f, 0.38f, 0.20f),
+            Direction = new Vector3(0.16f, 1f, 0.07f),
+            Spread = 14f,
+            InitialVelocityMin = 1.2f,
+            InitialVelocityMax = 2.2f,
+            DampingMin = 0.30f,
+            DampingMax = 0.56f,
+            Gravity = new Vector3(0.62f, 0.52f, 0.26f),
             AngleMin = -180f,
             AngleMax = 180f,
             AngularVelocityMin = -14f,
             AngularVelocityMax = 14f,
             TurbulenceEnabled = true,
-            TurbulenceNoiseStrength = 0.85f,
+            TurbulenceNoiseStrength = 0.90f,
             TurbulenceNoiseScale = 3.2f,
             TurbulenceInfluenceMin = 0.06f,
             TurbulenceInfluenceMax = 0.16f,
-            ScaleMin = 1.05f,
-            ScaleMax = 2.85f,
+            ScaleMin = 1.15f,
+            ScaleMax = 3.25f,
             ScaleCurve = _wreckSmokeSize ??= Grow(0.28f),
             ColorRamp = _wreckLightSmokeColor ??= CreateLightEngineSmokeRamp(),
             EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Box,
@@ -616,75 +665,77 @@ void fragment() {
         },
         LitCloudDrawPass);
 
-    // Heavy oily carbon-black turbulent smoke column rising from a burning armored vehicle.
+    // Heavy oily carbon-black turbulent smoke column rising from a burning armored vehicle with warm fire-lit base.
     internal static GpuParticles3D CreateWreckSmoke() => CreateEmitter(
         "WreckSmoke",
         oneShot: false,
-        amount: 32,
-        lifetime: 4.8f,
+        amount: 46,
+        lifetime: 6.2f,
         explosiveness: 0.0f,
         _wreckSmokeProcess ??= new ParticleProcessMaterial
         {
-            Direction = new Vector3(0.16f, 1f, 0.08f),
-            Spread = 14f,
-            InitialVelocityMin = 1.4f,
-            InitialVelocityMax = 2.9f,
-            DampingMin = 0.28f,
-            DampingMax = 0.55f,
-            Gravity = new Vector3(0.62f, 0.52f, 0.24f),
+            Direction = new Vector3(0.20f, 1f, 0.09f),
+            Spread = 12f,
+            InitialVelocityMin = 2.4f,
+            InitialVelocityMax = 4.2f,
+            DampingMin = 0.20f,
+            DampingMax = 0.42f,
+            Gravity = new Vector3(1.15f, 1.05f, 0.44f),
             AngleMin = -180f,
             AngleMax = 180f,
             AngularVelocityMin = -16f,
             AngularVelocityMax = 16f,
             TurbulenceEnabled = true,
-            TurbulenceNoiseStrength = 1.25f,
-            TurbulenceNoiseScale = 3.6f,
+            TurbulenceNoiseStrength = 1.35f,
+            TurbulenceNoiseScale = 3.4f,
             TurbulenceInfluenceMin = 0.08f,
             TurbulenceInfluenceMax = 0.22f,
-            ScaleMin = 1.65f,
-            ScaleMax = 5.2f,
+            ScaleMin = 1.85f,
+            ScaleMax = 6.4f,
             ScaleCurve = _wreckSmokeSize ??= Grow(0.28f),
             ColorInitialRamp = CreateSootVariationRamp(),
             ColorRamp = _wreckSmokeColor ??= CreateSmokeRamp(),
             EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Box,
-            EmissionBoxExtents = new Vector3(0.52f, 0.14f, 0.68f),
+            EmissionBoxExtents = new Vector3(0.54f, 0.14f, 0.68f),
         },
-        LitCloudDrawPass);
+        LitCloudDrawPass,
+        visibilityHalfExtent: 48f);
 
-    // Towering dense black petroleum smoke pillar marking a catastrophic ammunition cook-off.
+    // Towering dense black petroleum & cordite smoke pillar marking a catastrophic ammunition cook-off.
     internal static GpuParticles3D CreateWreckCookOffSmoke() => CreateEmitter(
         "WreckCookOffSmoke",
         oneShot: false,
-        amount: 36,
-        lifetime: 5.5f,
+        amount: 54,
+        lifetime: 7.0f,
         explosiveness: 0.0f,
         _wreckCookOffSmokeProcess ??= new ParticleProcessMaterial
         {
-            Direction = new Vector3(0.16f, 1f, 0.08f),
-            Spread = 13f,
-            InitialVelocityMin = 1.8f,
-            InitialVelocityMax = 3.5f,
-            DampingMin = 0.26f,
-            DampingMax = 0.52f,
-            Gravity = new Vector3(0.68f, 0.62f, 0.26f),
+            Direction = new Vector3(0.20f, 1f, 0.09f),
+            Spread = 11f,
+            InitialVelocityMin = 3.0f,
+            InitialVelocityMax = 5.2f,
+            DampingMin = 0.18f,
+            DampingMax = 0.38f,
+            Gravity = new Vector3(1.35f, 1.32f, 0.52f),
             AngleMin = -180f,
             AngleMax = 180f,
             AngularVelocityMin = -18f,
             AngularVelocityMax = 18f,
             TurbulenceEnabled = true,
-            TurbulenceNoiseStrength = 1.35f,
-            TurbulenceNoiseScale = 3.4f,
+            TurbulenceNoiseStrength = 1.48f,
+            TurbulenceNoiseScale = 3.2f,
             TurbulenceInfluenceMin = 0.08f,
             TurbulenceInfluenceMax = 0.24f,
-            ScaleMin = 1.95f,
-            ScaleMax = 6.2f,
+            ScaleMin = 2.15f,
+            ScaleMax = 7.8f,
             ScaleCurve = _wreckSmokeSize ??= Grow(0.28f),
             ColorInitialRamp = CreateSootVariationRamp(),
-            ColorRamp = _wreckSmokeColor ??= CreateSmokeRamp(),
+            ColorRamp = _wreckCookOffSmokeColor ??= CreateCookOffSmokeRamp(),
             EmissionShape = ParticleProcessMaterial.EmissionShapeEnum.Sphere,
-            EmissionSphereRadius = 0.52f,
+            EmissionSphereRadius = 0.56f,
         },
-        LitCloudDrawPass);
+        LitCloudDrawPass,
+        visibilityHalfExtent: 56f);
 
     // Violent downward-angled propellant backblast from BM-21 tubes lingering ~8.5s around the firing position.
     internal static GpuParticles3D CreateRocketBackblast() => CreateEmitter(
@@ -1361,14 +1412,13 @@ void fragment() {
             VertexColorUseAsAlbedo = true,
             VertexColorIsSrgb = true,
             AlbedoTexture = CloudPuff,
-            ProximityFadeEnabled = true,
-            ProximityFadeDistance = 0.55f,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
         };
         return new QuadMesh { Size = Vector2.One, Material = material };
     }
 
     // Sun-lit 16-variant sculpted 3D-normal volumetric cloud billboard shader with
-    // true depth-buffer soft-particle terrain blending and age-based wispy dissolution.
+    // organic wispy dissolution and zero depth-buffer reads (zero Metal TBDR resolve stall).
     private static QuadMesh CreateLitCloudDrawPass()
     {
         Shader shader = new()
@@ -1377,7 +1427,6 @@ void fragment() {
 shader_type spatial;
 render_mode unshaded, depth_draw_never, cull_disabled;
 uniform sampler2D puff_atlas : filter_linear_mipmap;
-uniform sampler2D depth_tex : hint_depth_texture, filter_linear_mipmap;
 uniform vec3 sun_dir = vec3(0.46, 0.74, 0.49);
 uniform vec3 sun_color = vec3(1.07, 1.01, 0.91);
 uniform vec3 shadow_color = vec3(0.28, 0.32, 0.39);
@@ -1447,24 +1496,23 @@ void fragment() {
     vec3 lit = mix(shadow_color, sun_color, smoothstep(0.14, 0.88, ndl)) + sun_color * rim * ndl;
     lit *= mix(0.78, 1.06, ndl * (1.0 - tex.b * 0.30));
 
-    // Soft-particle terrain blending (works seamlessly in orthographic RTS camera)
-    float scene_depth = texture(depth_tex, SCREEN_UV).r;
-    vec4 upos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, scene_depth, 1.0);
-    float soft_fade = clamp((-upos.z / upos.w - (-VERTEX.z)) / 2.2, 0.0, 1.0);
+    // Organic wispy age erosion plus soft radial feathering (eliminates circular puff outlines and depth stalls)
+    vec2 p = UV * 2.0 - 1.0;
+    float radial_soft = 1.0 - smoothstep(0.58, 0.98, length(p));
+    float density = mix(tex.a, tex.a * (0.64 + 0.56 * detail_mask), 0.42);
+    float erode_cut = 0.08 + v_age * 0.50;
+    float eroded = smoothstep(erode_cut, erode_cut + 0.40, density) * radial_soft;
 
-    // Organic wispy age erosion: thin edges dissolve first while denser cores linger
-    float density = mix(tex.a, tex.a * (0.68 + 0.52 * detail_mask), 0.38);
-    float erode_cut = v_age * 0.58;
-    float eroded = smoothstep(erode_cut, erode_cut + 0.42, density);
-
-    // Brief internal detonation flash inside dense soot folds only during initial ~0.18s ignition
+    // Internal fire reflection inside dense lower soot folds (detonation flash or burning wreck base under-glow)
     float warmth = max(0.0, v_color.r - max(v_color.g, v_color.b) * 1.24);
-    float fire_fade = 1.0 - smoothstep(0.0, 0.042, v_age);
-    float crevice_glow = smoothstep(0.30, 0.84, tex.b) * warmth * fire_fade;
-    vec3 internal_fire = vec3(2.8, 0.82, 0.14) * crevice_glow * 0.95;
+    float fire_fade = 1.0 - smoothstep(0.0, 0.16, v_age);
+    float underside = smoothstep(0.22, 0.90, UV.y);
+    float crevice_glow = smoothstep(0.28, 0.82, tex.b) * warmth * fire_fade * mix(0.55, 1.15, underside);
+    vec3 internal_fire = vec3(2.8, 0.78, 0.12) * crevice_glow * 1.05;
 
+    float birth_fade = smoothstep(0.0, 0.04, v_age);
     ALBEDO = v_color.rgb * lit + internal_fire;
-    ALPHA = clamp(eroded * v_color.a * soft_fade, 0.0, 0.92);
+    ALPHA = clamp(eroded * v_color.a * birth_fade, 0.0, 0.92);
 }
 """
         };
@@ -1533,7 +1581,7 @@ void fragment() {
         return new QuadMesh { Size = Vector2.One, Material = material };
     }
 
-    // 16-variant ragged high-contrast blackbody flame tongues with rapid tearing & soft ground blending.
+    // 16-variant ragged high-contrast blackbody flame tongues with rapid tearing (zero depth-buffer reads).
     private static QuadMesh CreateAdditiveFireDrawPass()
     {
         Shader shader = new()
@@ -1542,7 +1590,6 @@ void fragment() {
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, fog_disabled;
 uniform sampler2D puff_atlas : filter_linear_mipmap;
-uniform sampler2D depth_tex : hint_depth_texture, filter_linear_mipmap;
 varying vec4 v_color;
 varying float v_age;
 varying float v_tile;
@@ -1587,20 +1634,18 @@ void fragment() {
     float shred = texture(puff_atlas, tile_uv2).a;
 
     // Shred flame tongues rapidly as they expand so zero smooth round glow puffs appear
+    vec2 p = UV * 2.0 - 1.0;
+    float radial_soft = 1.0 - smoothstep(0.55, 0.98, length(p));
     float flame_mask = tex.a * (0.45 + 0.85 * shred);
     float cut = 0.22 + v_age * 0.52;
-    float ragged = smoothstep(cut, cut + 0.34, flame_mask);
-
-    float scene_depth = texture(depth_tex, SCREEN_UV).r;
-    vec4 upos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, scene_depth, 1.0);
-    float soft_fade = clamp((-upos.z / upos.w - (-VERTEX.z)) / 1.0, 0.0, 1.0);
+    float ragged = smoothstep(cut, cut + 0.34, flame_mask) * radial_soft;
 
     // Hot incandescent core in thick center, deeper crimson-amber at torn edges
     float hot_core = smoothstep(0.32, 0.84, tex.b * ragged);
     vec3 edge_col = v_color.rgb * vec3(1.0, 0.45, 0.14);
     vec3 core_col = v_color.rgb * vec3(1.25, 1.15, 0.85);
     ALBEDO = mix(edge_col, core_col, hot_core);
-    ALPHA = clamp(ragged * v_color.a * soft_fade, 0.0, 0.92);
+    ALPHA = clamp(ragged * v_color.a, 0.0, 0.92);
 }
 """
         };
@@ -1609,7 +1654,88 @@ void fragment() {
         return new QuadMesh { Size = Vector2.One, Material = material };
     }
 
-    // Velocity-aligned cylindrical billboard shader for jagged dirt/fragmentation ejecta spikes.
+    // World-up leaning cylindrical billboard shader for tall, ragged, licking vehicle-fire tongues (zero depth reads).
+    private static QuadMesh CreateWreckFlameDrawPass()
+    {
+        Shader shader = new()
+        {
+            Code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, fog_disabled;
+uniform sampler2D puff_atlas : filter_linear_mipmap;
+varying vec4 v_color;
+varying float v_age;
+varying float v_tile;
+void vertex() {
+    // Lean slightly with the battlefield breeze so flames feed directly into the rising smoke column
+    vec3 up_dir = normalize(vec3(0.15, 1.0, 0.07));
+    vec3 cam_dir = normalize(INV_VIEW_MATRIX[2].xyz);
+    vec3 right_dir = cross(up_dir, cam_dir);
+    if (dot(right_dir, right_dir) < 0.0001) {
+        right_dir = normalize(INV_VIEW_MATRIX[0].xyz);
+    } else {
+        right_dir = normalize(right_dir);
+    }
+    vec3 fwd_dir = normalize(cross(right_dir, up_dir));
+    float scale_x = max(0.001, length(MODEL_MATRIX[0].xyz));
+    float scale_y = max(0.001, length(MODEL_MATRIX[1].xyz));
+    mat4 mat_world = mat4(
+        vec4(right_dir * scale_x, 0.0),
+        vec4(up_dir * scale_y, 0.0),
+        vec4(fwd_dir * scale_x, 0.0),
+        MODEL_MATRIX[3]
+    );
+    MODELVIEW_MATRIX = VIEW_MATRIX * mat_world;
+    v_color = COLOR;
+    v_age = INSTANCE_CUSTOM.y;
+    v_tile = float(INSTANCE_ID % 16);
+}
+void fragment() {
+    // UV.y = 1.0 at flame base (hatch/turret ring), UV.y = 0.0 at whipping top tip
+    float h = 1.0 - UV.y;
+    float sway = sin(h * 5.2 - TIME * 7.8 + v_tile * 1.9) * 0.10 * h;
+    float x_off = (UV.x - 0.5) + sway;
+    // Broad base hugging the hatch tapering sharply into a whipping point at the top
+    float half_w = mix(0.42, 0.07, pow(h, 0.85));
+    float radial = abs(x_off) / max(0.03, half_w);
+
+    float col_idx = mod(v_tile, 4.0);
+    float row_idx = floor(v_tile * 0.25);
+    vec2 scroll_uv1 = vec2(clamp(UV.x + sway * 0.5, 0.03, 0.97), fract(UV.y * 1.15 + TIME * 2.15 + v_tile * 0.23));
+    vec2 tile_uv1 = (vec2(col_idx, row_idx) + clamp(scroll_uv1, 0.02, 0.98)) * 0.25;
+    float n1 = texture(puff_atlas, tile_uv1).a;
+
+    float tile2 = mod(v_tile + 9.0, 16.0);
+    vec2 scroll_uv2 = vec2(clamp(1.0 - UV.x - sway * 0.4, 0.03, 0.97), fract(UV.y * 2.1 + TIME * 3.45 + v_tile * 0.41));
+    vec2 tile_uv2 = (vec2(mod(tile2, 4.0), floor(tile2 * 0.25)) + clamp(scroll_uv2, 0.02, 0.98)) * 0.25;
+    float n2 = texture(puff_atlas, tile_uv2).a;
+
+    float turb = n1 * 0.58 + n2 * 0.42;
+    float body = 1.0 - smoothstep(0.18, 0.96, radial + (0.56 - turb) * (0.48 + 0.55 * h));
+    float base_soft = smoothstep(0.0, 0.14, h);
+    float tip_cut = 1.0 - smoothstep(0.45, 0.98, h + v_age * 0.32 - (turb - 0.5) * 0.38);
+    float mask = body * base_soft * tip_cut;
+
+    // Blackbody heat profile: blinding white-gold throat at base -> roaring orange -> crimson-red licking tips
+    float temp = clamp((1.0 - h * 0.88) * (0.62 + 0.58 * turb) * (1.0 - v_age * 0.45), 0.0, 1.0);
+    vec3 crimson = vec3(1.15, 0.18, 0.02);
+    vec3 orange = vec3(2.45, 0.82, 0.10);
+    vec3 white_hot = vec3(4.2, 3.2, 1.45);
+    vec3 col = mix(crimson, orange, smoothstep(0.18, 0.58, temp));
+    col = mix(col, white_hot, smoothstep(0.58, 0.92, temp));
+
+    float age_env = smoothstep(0.0, 0.08, v_age) * (1.0 - smoothstep(0.65, 1.0, v_age));
+    ALBEDO = col * (0.55 + 0.45 * v_color.rgb);
+    ALPHA = clamp(mask * v_color.a * age_env * 0.88, 0.0, 0.88);
+}
+"""
+        };
+        ShaderMaterial material = new() { Shader = shader };
+        material.SetShaderParameter("puff_atlas", SculptedPuffAtlas);
+        return new QuadMesh { Size = new Vector2(0.95f, 1.85f), Material = material };
+    }
+
+    // Velocity-aligned cylindrical billboard shader for jagged dirt/fragmentation ejecta spikes (zero depth reads).
     private static QuadMesh CreateEjectaJetDrawPass()
     {
         Shader shader = new()
@@ -1618,7 +1744,6 @@ void fragment() {
 shader_type spatial;
 render_mode unshaded, depth_draw_never, cull_disabled;
 uniform sampler2D puff_atlas : filter_linear_mipmap;
-uniform sampler2D depth_tex : hint_depth_texture, filter_linear_mipmap;
 uniform vec3 sun_dir = vec3(0.46, 0.74, 0.49);
 varying vec4 v_color;
 varying float v_age;
@@ -1667,10 +1792,6 @@ void fragment() {
     float tip_fade = smoothstep(0.0, 0.09, along) * (1.0 - smoothstep(0.52, 1.0, along));
     float alpha = core_shape * tip_fade * (0.48 + 0.65 * shredded);
 
-    float scene_depth = texture(depth_tex, SCREEN_UV).r;
-    vec4 upos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, scene_depth, 1.0);
-    float soft_fade = clamp((-upos.z / upos.w - (-VERTEX.z)) / 1.4, 0.0, 1.0);
-
     // Rich dark soil clod head grading into dusty upturned loam spray along the trailing curtain
     vec3 tip_col = vec3(0.11, 0.085, 0.062);
     vec3 tail_col = vec3(0.38, 0.31, 0.23);
@@ -1678,7 +1799,7 @@ void fragment() {
     float top_light = mix(0.62, 1.12, clamp(1.0 - along * 0.45 + (grain - 0.5) * 0.45, 0.0, 1.0));
 
     ALBEDO = base_col * v_color.rgb * top_light;
-    ALPHA = clamp(alpha * v_color.a * soft_fade * 0.86, 0.0, 0.86);
+    ALPHA = clamp(alpha * v_color.a * 0.86, 0.0, 0.86);
 }
 """
         };
@@ -2467,18 +2588,37 @@ void fragment() {
         return new CurveTexture { Curve = curve };
     }
 
-    // Linear-space oily carbon-black smoke ramp (unshaded LitCloudDrawPass outputs linear to sRGB framebuffer).
+    // Linear-space oily carbon-black smoke ramp with subtle warm fire-bounce at the base of the plume.
     private static GradientTexture1D CreateSmokeRamp()
     {
         Gradient gradient = new()
         {
-            Offsets = [0f, 0.24f, 0.68f, 1f],
+            Offsets = [0f, 0.09f, 0.28f, 0.72f, 1f],
             Colors =
             [
-                new Color(0.014f, 0.013f, 0.013f, 0.94f),
-                new Color(0.022f, 0.021f, 0.021f, 0.86f),
-                new Color(0.044f, 0.043f, 0.042f, 0.48f),
-                new Color(0.070f, 0.070f, 0.074f, 0f),
+                new Color(0.18f, 0.06f, 0.015f, 0.92f),
+                new Color(0.013f, 0.012f, 0.012f, 0.95f),
+                new Color(0.020f, 0.019f, 0.020f, 0.88f),
+                new Color(0.042f, 0.041f, 0.042f, 0.50f),
+                new Color(0.068f, 0.068f, 0.072f, 0f),
+            ],
+        };
+        return new GradientTexture1D { Gradient = gradient };
+    }
+
+    // Towering intense petroleum/cordite smoke pillar with stronger warm orange fire under-lighting at base.
+    private static GradientTexture1D CreateCookOffSmokeRamp()
+    {
+        Gradient gradient = new()
+        {
+            Offsets = [0f, 0.12f, 0.30f, 0.76f, 1f],
+            Colors =
+            [
+                new Color(0.30f, 0.10f, 0.022f, 0.95f),
+                new Color(0.011f, 0.011f, 0.011f, 0.96f),
+                new Color(0.018f, 0.017f, 0.018f, 0.90f),
+                new Color(0.038f, 0.038f, 0.040f, 0.54f),
+                new Color(0.064f, 0.065f, 0.069f, 0f),
             ],
         };
         return new GradientTexture1D { Gradient = gradient };

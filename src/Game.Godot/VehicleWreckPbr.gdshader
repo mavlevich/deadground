@@ -40,6 +40,19 @@ float fbm2(vec3 p) {
 	return 0.6667 * value_noise(p) + 0.3333 * value_noise(p * 2.04);
 }
 
+// Blistered heat-oxidized armor scale and velvety soot micro-relief heightfield.
+float wreck_micro_height(vec3 p, float blister_amt) {
+	float grain = value_noise(p * 24.0);
+	float fine = value_noise(p * 48.0 + vec3(3.1, 7.4, 2.9));
+	float h = grain * 0.56 + fine * 0.44;
+	if (blister_amt > 0.02) {
+		float scale = value_noise(p * 11.5 + vec3(6.2, 1.8, 9.4));
+		float blister = smoothstep(0.46, 0.78, scale);
+		h = mix(h, h * 0.55 + blister * 0.65, blister_amt);
+	}
+	return h;
+}
+
 void vertex() {
 	local_pos = VERTEX;
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -97,11 +110,11 @@ void fragment() {
 	vec3 dark_steel = vec3(0.042, 0.041, 0.040) * mix(0.72, 1.18, n_fine) * mix(0.45, 1.0, ao);
 	vec3 carbon_soot = vec3(0.014, 0.0135, 0.013) * mix(0.78, 1.15, n_fine);
 
-	// 3. Fine heat-oxidized iron scale (dark burnt-umber on torched upper steel, never bright orange blotches).
-	vec3 oxide_col = mix(vec3(0.075, 0.036, 0.018), vec3(0.125, 0.056, 0.025), n_fine) * mix(0.52, 1.0, ao);
-	float oxide_grain = smoothstep(0.44, 0.78, n_fine * 0.55 + n_med * 0.45);
-	float oxide_zone = smoothstep(0.15, 0.78, wnorm.y + 0.25) * smoothstep(0.45, 0.95, burn);
-	float oxide_mask = clamp(oxide_grain * oxide_zone * severe_fire * mix(0.32, 0.58, catastrophic), 0.0, 0.58);
+	// 3. Fine heat-oxidized iron scale (tightly grained dark burnt-umber crust on torched upper steel, never muddy blotches).
+	vec3 oxide_col = mix(vec3(0.056, 0.028, 0.016), vec3(0.092, 0.044, 0.022), n_fine) * mix(0.50, 1.0, ao);
+	float oxide_grain = smoothstep(0.50, 0.84, n_fine * 0.64 + n_med * 0.36);
+	float oxide_zone = smoothstep(0.22, 0.80, wnorm.y + 0.22) * smoothstep(0.50, 0.95, burn);
+	float oxide_mask = clamp(oxide_grain * oxide_zone * severe_fire * mix(0.28, 0.48, catastrophic), 0.0, 0.48);
 
 	// 4. Subtle fine calcified ash dusting strictly around the breached turret ring on Cook-Off hulls.
 	vec3 ash_col = vec3(0.15, 0.145, 0.138) * mix(0.60, 1.0, ao);
@@ -138,22 +151,43 @@ void fragment() {
 		spec = mix(spec, 0.44, wet_film);
 	}
 
-	// Strictly localized internal fire glow: ONLY inside breached turret ring & engine deck louvers.
+	// Localized internal fire glow inside breached turret ring & engine louvers plus warm firelight bounce onto nearby charred plates.
 	vec3 emission = vec3(0.0);
 	if (ember_intensity > 0.005) {
-		float pulse = 0.80 + 0.20 * sin(TIME * 6.8 + wreck_seed * 11.3 + local_pos.x * 2.0 + local_pos.z * 1.7);
-		float ring_core = 1.0 - smoothstep(0.42, 1.24, ring_dist);
-		float engine_core = (1.0 - smoothstep(0.32, 1.02, engine_dist)) * 0.75;
+		float pulse = 0.78 + 0.22 * sin(TIME * 7.4 + wreck_seed * 11.3 + local_pos.x * 2.0 + local_pos.z * 1.7)
+			+ 0.08 * cos(TIME * 13.1 + local_pos.z * 3.2);
+		float ring_core = 1.0 - smoothstep(0.44, 1.32, ring_dist);
+		float engine_core = (1.0 - smoothstep(0.34, 1.12, engine_dist)) * 0.80;
 		float compartment_mask = max(ring_core, engine_core);
-		float height_gate = smoothstep(1.04, 1.38, local_pos.y);
+		float height_gate = smoothstep(0.96, 1.36, local_pos.y);
 		float barrel_exclude = 1.0 - smoothstep(1.40, 2.15, -local_pos.z);
-		float crevice_vent = smoothstep(0.78, 0.26, ao);
-		float ember_veins = smoothstep(0.44, 0.80, n_fine * 0.56 + n_med * 0.44);
-		float ember_mask = compartment_mask * height_gate * barrel_exclude * mix(0.38, 1.0, crevice_vent) * ember_veins;
-		vec3 deep_red = vec3(1.15, 0.18, 0.015);
-		vec3 hot_amber = vec3(2.30, 0.72, 0.10);
-		vec3 hot_col = mix(deep_red, hot_amber, smoothstep(0.24, 0.82, ember_mask));
-		emission = hot_col * ember_mask * ember_intensity * 0.90 * pulse;
+		float crevice_vent = smoothstep(0.78, 0.24, ao);
+		float ember_veins = smoothstep(0.40, 0.78, n_fine * 0.58 + n_med * 0.42);
+		float ember_mask = compartment_mask * height_gate * barrel_exclude * mix(0.40, 1.0, crevice_vent) * ember_veins;
+		vec3 deep_red = vec3(1.25, 0.20, 0.018);
+		vec3 hot_amber = vec3(2.65, 0.86, 0.12);
+		vec3 hot_col = mix(deep_red, hot_amber, smoothstep(0.22, 0.80, ember_mask));
+		// Tight warm firelight bounce strictly on upper deck & turret cheeks around burning hatches/ring
+		float bounce_prox = max(1.0 - smoothstep(0.50, 1.72, ring_dist), (1.0 - smoothstep(0.45, 1.48, engine_dist)) * 0.72);
+		float bounce_facing = smoothstep(-0.05, 0.70, wnorm.y + 0.18) * barrel_exclude * smoothstep(0.95, 1.38, local_pos.y);
+		vec3 fire_bounce = vec3(0.40, 0.11, 0.016) * bounce_prox * bounce_facing * (0.65 + 0.35 * n_med) * pulse;
+		emission = (hot_col * ember_mask * 0.95 * pulse + fire_bounce * 0.45) * ember_intensity;
+	}
+
+	// Distance-faded 3D procedural micro-normal relief for heat-blistered paint, oxidized iron scale, and velvety soot.
+	float detail_fade = 1.0 - smoothstep(18.0, 58.0, length(VERTEX));
+	if (detail_fade > 0.01) {
+		float blister = clamp(smoothstep(0.32, 0.88, burn) * 0.75 + oxide_mask * 0.65, 0.0, 1.0);
+		float eps = 0.015;
+		float h0 = wreck_micro_height(p, blister);
+		float hx = wreck_micro_height(p + vec3(eps, 0.0, 0.0), blister);
+		float hy = wreck_micro_height(p + vec3(0.0, eps, 0.0), blister);
+		float hz = wreck_micro_height(p + vec3(0.0, 0.0, eps), blister);
+		vec3 grad_local = vec3(hx - h0, hy - h0, hz - h0) / eps;
+		vec3 grad_view = mat3(VIEW_MATRIX) * (mat3(MODEL_MATRIX) * grad_local);
+		vec3 grad_tan = grad_view - NORMAL * dot(grad_view, NORMAL);
+		float bump_amp = mix(0.006, 0.015, blister) * detail_fade;
+		NORMAL = normalize(NORMAL - grad_tan * bump_amp);
 	}
 
 	// Honest Fog of War dimming and ember suppression outside LOS.
@@ -166,9 +200,13 @@ void fragment() {
 		emission *= vis;
 	}
 
+	float cavity_ao = mix(1.0, smoothstep(0.20, 0.90, ao), 0.62) * (1.0 - soot_mask * 0.22);
+
 	ALBEDO = col;
 	EMISSION = emission;
 	ROUGHNESS = clamp(rough, 0.14, 1.0);
 	SPECULAR = clamp(spec, 0.04, 0.80);
 	METALLIC = clamp(metal, 0.0, 0.75);
+	AO = clamp(cavity_ao, 0.22, 1.0);
+	AO_LIGHT_AFFECT = 0.46;
 }

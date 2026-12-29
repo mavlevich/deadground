@@ -44,7 +44,6 @@ internal sealed partial class SmokeView : Node3D
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, unshaded, skip_vertex_transform;
 
-uniform sampler2D depth_texture : hint_depth_texture, repeat_disable, filter_nearest;
 uniform sampler2D noise_tex : repeat_enable, filter_linear_mipmap;
 uniform vec3 sun_dir = vec3(0.42, 0.74, 0.52);
 uniform vec3 sun_lit_color : source_color = vec3(0.71, 0.73, 0.71);
@@ -148,15 +147,9 @@ void fragment() {
             discard;
         }
 
-        float scene_depth_raw = texture(depth_texture, SCREEN_UV).r;
-        vec3 scene_ndc = vec3(SCREEN_UV * 2.0 - 1.0, scene_depth_raw);
-        vec4 scene_view = INV_PROJECTION_MATRIX * vec4(scene_ndc, 1.0);
-        float safe_w = max(abs(scene_view.w), 0.0001) * (scene_view.w < 0.0 ? -1.0 : 1.0);
-        scene_view.xyz /= safe_w;
-        float shadow_soft = smoothstep(-0.3, 0.9, VERTEX.z - scene_view.z);
-
+        float shadow_edge = smoothstep(0.98, 0.52, r);
         ALBEDO = cast_shadow_color;
-        ALPHA = clamp(COLOR.a * shadow_mask * shadow_soft, 0.0, 0.36);
+        ALPHA = clamp(COLOR.a * shadow_mask * shadow_edge, 0.0, 0.36);
     } else if (layer < 0.14) {
         float veil_radial = smoothstep(0.99, 0.05, r);
         float veil_shape = veil_radial * (0.48 + 0.72 * silky_wisp);
@@ -165,17 +158,12 @@ void fragment() {
             discard;
         }
 
-        float scene_depth_raw = texture(depth_texture, SCREEN_UV).r;
-        vec3 scene_ndc = vec3(SCREEN_UV * 2.0 - 1.0, scene_depth_raw);
-        vec4 scene_view = INV_PROJECTION_MATRIX * vec4(scene_ndc, 1.0);
-        float safe_w = max(abs(scene_view.w), 0.0001) * (scene_view.w < 0.0 ? -1.0 : 1.0);
-        scene_view.xyz /= safe_w;
-        float veil_soft = smoothstep(0.0, 1.8, VERTEX.z - scene_view.z);
-
+        // Analytic bottom-edge feathering replaces depth-buffer reads (zero Metal TBDR resolve stall).
+        float veil_ground_soft = mix(smoothstep(-0.98, -0.32, p.y), 1.0, smoothstep(0.35, 0.82, v_top_down));
         vec3 veil_col = mix(ambient_shadow_color, haze_tint_color, 0.45);
         veil_col = mix(veil_col, sun_lit_color, 0.28);
         ALBEDO = veil_col * COLOR.rgb;
-        ALPHA = clamp(COLOR.a * veil_mask * veil_soft, 0.0, 0.42);
+        ALPHA = clamp(COLOR.a * veil_mask * veil_ground_soft, 0.0, 0.42);
     } else {
         float radial_core = smoothstep(0.96, 0.12, r);
         float edge_zone = smoothstep(0.28, 0.94, r);
@@ -215,14 +203,8 @@ void fragment() {
         vec3 edge_air = mix(haze_tint_color, sun_lit_color, sun_wrap * 0.75);
         ALBEDO = mix(lit_col, edge_air, edge_thin * 0.26) * COLOR.rgb;
 
-        float scene_depth_raw = texture(depth_texture, SCREEN_UV).r;
-        vec3 scene_ndc = vec3(SCREEN_UV * 2.0 - 1.0, scene_depth_raw);
-        vec4 scene_view = INV_PROJECTION_MATRIX * vec4(scene_ndc, 1.0);
-        float safe_w = max(abs(scene_view.w), 0.0001) * (scene_view.w < 0.0 ? -1.0 : 1.0);
-        scene_view.xyz /= safe_w;
-        float soft_fade = smoothstep(0.0, 1.6, VERTEX.z - scene_view.z);
-
-        ALPHA = clamp(COLOR.a * cloud_mask * soft_fade, 0.0, 0.88);
+        float ground_soft = mix(smoothstep(-0.98, -0.36, p.y), 1.0, smoothstep(0.30, 0.78, v_top_down));
+        ALPHA = clamp(COLOR.a * cloud_mask * ground_soft, 0.0, 0.88);
     }
 }
 ";
