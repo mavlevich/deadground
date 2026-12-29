@@ -65,6 +65,7 @@ internal sealed class WreckView
     private readonly Vector3 _remnantPaint;
     private readonly bool _isHelicopter;
     private GpuParticles3D? _fireEmitter;
+    private GpuParticles3D? _emberEmitter;
     private GpuParticles3D? _smokeEmitter;
     private WreckId _id;
     private WreckDamageArchetype _archetype;
@@ -243,12 +244,17 @@ internal sealed class WreckView
     {
         if (_fireEmitter is not null)
         {
-            _fireEmitter.Preprocess = 1.6f;
+            _fireEmitter.Preprocess = 1.8f;
             _fireEmitter.Restart();
+        }
+        if (_emberEmitter is not null)
+        {
+            _emberEmitter.Preprocess = 1.8f;
+            _emberEmitter.Restart();
         }
         if (_smokeEmitter is not null)
         {
-            _smokeEmitter.Preprocess = 3.8f;
+            _smokeEmitter.Preprocess = 5.2f;
             _smokeEmitter.Restart();
         }
     }
@@ -327,6 +333,7 @@ internal sealed class WreckView
         if (ageSeconds >= SmokeDurationSeconds || ageSeconds < 0f)
         {
             if (_fireEmitter is not null && _fireEmitter.Emitting) _fireEmitter.Emitting = false;
+            if (_emberEmitter is not null && _emberEmitter.Emitting) _emberEmitter.Emitting = false;
             if (_smokeEmitter is not null && _smokeEmitter.Emitting) _smokeEmitter.Emitting = false;
             if (ageSeconds >= SmokeDurationSeconds)
             {
@@ -335,6 +342,7 @@ internal sealed class WreckView
                     Root.RemoveChild(_fireEmitter);
                     _fireEmitter.QueueFree();
                     _fireEmitter = null;
+                    _emberEmitter = null;
                 }
                 if (_smokeEmitter is not null)
                 {
@@ -351,19 +359,24 @@ internal sealed class WreckView
         {
             if (_fireEmitter is null)
             {
-                _fireEmitter = _archetype == WreckDamageArchetype.CatastrophicCookOff
+                bool cookOff = _archetype == WreckDamageArchetype.CatastrophicCookOff;
+                _fireEmitter = cookOff
                     ? ParticleEffects.CreateWreckCookOffFire()
                     : ParticleEffects.CreateWreckFire();
-                _fireEmitter.Position = _archetype == WreckDamageArchetype.CatastrophicCookOff
-                    ? new Vector3(0f, 2.02f, -0.05f)
-                    : new Vector3(0f, 1.72f, 0.22f);
+                _fireEmitter.Position = cookOff
+                    ? new Vector3(0f, 1.88f, -0.05f)
+                    : new Vector3(0f, 1.78f, 0.36f);
+                _emberEmitter = ParticleEffects.CreateWreckEmbers(cookOff);
+                _fireEmitter.AddChild(_emberEmitter);
                 Root.AddChild(_fireEmitter);
             }
             if (!_fireEmitter.Emitting) _fireEmitter.Emitting = true;
+            if (_emberEmitter is not null && !_emberEmitter.Emitting) _emberEmitter.Emitting = true;
         }
-        else if (_fireEmitter is not null && _fireEmitter.Emitting)
+        else
         {
-            _fireEmitter.Emitting = false;
+            if (_fireEmitter is not null && _fireEmitter.Emitting) _fireEmitter.Emitting = false;
+            if (_emberEmitter is not null && _emberEmitter.Emitting) _emberEmitter.Emitting = false;
         }
 
         if (allowSmoke)
@@ -378,9 +391,9 @@ internal sealed class WreckView
                 };
                 _smokeEmitter.Position = _archetype switch
                 {
-                    WreckDamageArchetype.CatastrophicCookOff => new Vector3(0f, 2.38f, -0.05f),
-                    WreckDamageArchetype.Immobilized => new Vector3(0f, 1.58f, 0.35f),
-                    _ => new Vector3(0f, 1.98f, 0.18f)
+                    WreckDamageArchetype.CatastrophicCookOff => new Vector3(0f, 2.30f, -0.05f),
+                    WreckDamageArchetype.Immobilized => new Vector3(0f, 1.62f, 0.72f),
+                    _ => new Vector3(0f, 1.96f, 0.36f)
                 };
                 Root.AddChild(_smokeEmitter);
             }
@@ -402,6 +415,7 @@ internal sealed class WreckView
             Root.RemoveChild(_fireEmitter);
             _fireEmitter.QueueFree();
             _fireEmitter = null;
+            _emberEmitter = null;
         }
         if (_smokeEmitter is not null)
         {

@@ -866,7 +866,6 @@ void fragment() {
 shader_type spatial;
 render_mode unshaded, cull_back, depth_draw_never, fog_disabled;
 uniform sampler2D cloud_tex : source_color;
-uniform sampler2D depth_tex : hint_depth_texture, filter_linear_mipmap;
 varying float v_disp;
 void vertex() {
     vec3 p = VERTEX * 2.5 + vec3(TIME * 5.2, -TIME * 5.8, TIME * 3.9);
@@ -893,12 +892,8 @@ void fragment() {
     col = mix(col, flame, smoothstep(0.46, 0.70, heat));
     col = mix(col, core, smoothstep(0.74, 0.94, heat));
 
-    float scene_depth = texture(depth_tex, SCREEN_UV).r;
-    vec4 upos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, scene_depth, 1.0);
-    float soft_fade = clamp((-upos.z / upos.w - (-VERTEX.z)) / 1.4, 0.0, 1.0);
-
     ALBEDO = col;
-    ALPHA = clamp(smoothstep(0.26, 0.62, shred * fresnel + 0.04) * soft_fade, 0.0, 0.90);
+    ALPHA = clamp(smoothstep(0.26, 0.62, shred * fresnel + 0.04) * smoothstep(0.02, 0.28, fresnel), 0.0, 0.90);
 }
 """
         };
@@ -928,7 +923,6 @@ void fragment() {
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never;
 uniform sampler2D cloud_tex : source_color;
-uniform sampler2D depth_tex : hint_depth_texture, filter_linear_mipmap;
 void fragment() {
     vec2 p = UV * 2.0 - 1.0;
     float ang = atan(p.y, p.x);
@@ -938,12 +932,8 @@ void fragment() {
     float r = length(p) + warp;
     float dustVeil = smoothstep(0.42, 0.80, r) * (1.0 - smoothstep(0.82, 0.99, r)) * (n1 * n2 * 1.45);
 
-    float scene_depth = texture(depth_tex, SCREEN_UV).r;
-    vec4 upos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, scene_depth, 1.0);
-    float soft_fade = clamp((-upos.z / upos.w - (-VERTEX.z)) / 0.95, 0.0, 1.0);
-
     ALBEDO = vec3(0.52, 0.46, 0.37);
-    ALPHA = clamp(dustVeil * 0.14 * soft_fade, 0.0, 0.14);
+    ALPHA = clamp(dustVeil * 0.14, 0.0, 0.14);
 }
 """
         };
