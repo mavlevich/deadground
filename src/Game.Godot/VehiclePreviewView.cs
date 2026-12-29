@@ -87,6 +87,8 @@ public partial class VehiclePreviewView : Node3D
         {
             "pmp_kraz255" => "res://Assets/Vehicles/PmpKraz255/manifest.json",
             "m812_ribbon" => "res://Assets/Vehicles/M812Ribbon/manifest.json",
+            "t62alt" => "res://Assets/Vehicles/T62Alt/manifest.json",
+            "m60a1" => "res://Assets/Vehicles/M60/manifest.json",
             _ => "res://Assets/Vehicles/T62/manifest.json"
         };
         using (System.Text.Json.JsonDocument manifest = System.Text.Json.JsonDocument.Parse(
@@ -146,36 +148,62 @@ public partial class VehiclePreviewView : Node3D
 
     private void SetupEnvironment()
     {
+        // Warm afternoon key sun from the front-right-upper quadrant (+X, +Y, -Z) so the front grille,
+        // right side profile, wheel wells, and armor reliefs receive crisp raking sunlight and self-shadows.
         AddChild(new DirectionalLight3D
         {
-            RotationDegrees = new Vector3(-55, -35, 0),
-            LightColor = new Color("e9e6de"),
-            LightEnergy = 1.05f,
-            ShadowEnabled = true
+            RotationDegrees = new Vector3(-36, 132, 0),
+            LightColor = new Color("fff1dc"),
+            LightEnergy = 1.45f,
+            ShadowEnabled = true,
+            DirectionalShadowMode = DirectionalLight3D.ShadowMode.Parallel4Splits,
+            DirectionalShadowMaxDistance = 42f,
+            DirectionalShadowSplit1 = 0.14f,
+            DirectionalShadowSplit2 = 0.34f,
+            DirectionalShadowSplit3 = 0.62f,
+            ShadowBias = 0.014f,
+            ShadowNormalBias = 0.75f,
+            ShadowBlur = 1.15f
         });
 
-        // Fill light to reveal shadowed running gear details
+        // Subtle cool sky rim/fill from rear-left so shadowed running gear retains sculpted legibility.
         AddChild(new DirectionalLight3D
         {
-            RotationDegrees = new Vector3(30, 145, 0),
-            LightColor = new Color("c8d6e5"),
-            LightEnergy = 0.25f,
+            RotationDegrees = new Vector3(-24, -48, 0),
+            LightColor = new Color("b8cde4"),
+            LightEnergy = 0.28f,
             ShadowEnabled = false
         });
+
+        ProceduralSkyMaterial skyMat = new()
+        {
+            SkyTopColor = new Color("3f5f85"),
+            SkyHorizonColor = new Color("b8c5cf"),
+            GroundHorizonColor = new Color("6d7265"),
+            GroundBottomColor = new Color("2f332c"),
+            SunAngleMax = 18f,
+            EnergyMultiplier = 1.0f
+        };
+        Sky sky = new() { SkyMaterial = skyMat };
 
         AddChild(new WorldEnvironment
         {
             Environment = new Godot.Environment
             {
                 BackgroundMode = Godot.Environment.BGMode.Color,
-                BackgroundColor = new Color("141d18"),
-                AmbientLightSource = Godot.Environment.AmbientSource.Color,
+                BackgroundColor = new Color("161d1a"),
+                Sky = sky,
+                AmbientLightSource = Godot.Environment.AmbientSource.Sky,
+                AmbientLightSkyContribution = 0.85f,
                 AmbientLightColor = new Color("c5ccd0"),
-                AmbientLightEnergy = 0.45f,
-                TonemapMode = Godot.Environment.ToneMapper.Filmic,
+                AmbientLightEnergy = 0.55f,
+                ReflectedLightSource = Godot.Environment.ReflectionSource.Sky,
+                TonemapMode = Godot.Environment.ToneMapper.Aces,
+                TonemapExposure = 1.02f,
                 SsaoEnabled = true,
-                SsaoRadius = 0.8f,
-                SsaoIntensity = 0.7f
+                SsaoRadius = 0.65f,
+                SsaoIntensity = 1.25f,
+                SsaoPower = 1.4f
             }
         });
 
@@ -190,11 +218,51 @@ public partial class VehiclePreviewView : Node3D
 
     private void SetupGround()
     {
-        // Dark neutral ground plane
+        // Weathered dark tarmac/concrete inspection apron with subtle procedural grain so contact shadows read cleanly.
+        FastNoiseLite groundNoise = new()
+        {
+            Seed = 42,
+            NoiseType = FastNoiseLite.NoiseTypeEnum.SimplexSmooth,
+            Frequency = 0.08f,
+            FractalOctaves = 4
+        };
+        NoiseTexture2D groundAlbedoNoise = new()
+        {
+            Width = 512,
+            Height = 512,
+            Seamless = true,
+            Noise = groundNoise,
+            ColorRamp = new Gradient
+            {
+                Offsets = [0.0f, 0.55f, 1.0f],
+                Colors = [new Color("494e48"), new Color("51564f"), new Color("585d55")]
+            }
+        };
+        NoiseTexture2D groundBump = new()
+        {
+            Width = 512,
+            Height = 512,
+            Seamless = true,
+            AsNormalMap = true,
+            BumpStrength = 1.1f,
+            Noise = new FastNoiseLite
+            {
+                Seed = 77,
+                NoiseType = FastNoiseLite.NoiseTypeEnum.SimplexSmooth,
+                Frequency = 0.16f,
+                FractalOctaves = 4
+            }
+        };
+
         StandardMaterial3D groundMat = new()
         {
-            AlbedoColor = new Color("51584f"),
-            Roughness = 0.95f
+            AlbedoTexture = groundAlbedoNoise,
+            NormalEnabled = true,
+            NormalTexture = groundBump,
+            NormalScale = 0.18f,
+            Uv1Scale = new Vector3(14f, 14f, 14f),
+            Roughness = 0.94f,
+            MetallicSpecular = 0.22f
         };
 
         MeshInstance3D ground = new()
@@ -411,6 +479,12 @@ public partial class VehiclePreviewView : Node3D
             ("m812_ribbon", 1) => "res://Assets/Vehicles/M812Ribbon/m812_ribbon_lod1.glb",
             ("m812_ribbon", 2) => "res://Assets/Vehicles/M812Ribbon/m812_ribbon_lod2.glb",
             ("m812_ribbon", _) => "res://Assets/Vehicles/M812Ribbon/m812_ribbon.glb",
+            ("t62alt", 1) => "res://Assets/Vehicles/T62Alt/t62alt_lod1.glb",
+            ("t62alt", 2) => "res://Assets/Vehicles/T62Alt/t62alt_lod2.glb",
+            ("t62alt", _) => "res://Assets/Vehicles/T62Alt/t62alt.glb",
+            ("m60a1", 1) => "res://Assets/Vehicles/M60/m60_lod1.glb",
+            ("m60a1", 2) => "res://Assets/Vehicles/M60/m60_lod2.glb",
+            ("m60a1", _) => "res://Assets/Vehicles/M60/m60.glb",
             (_, 1) => "res://Assets/Vehicles/T62/t62_lod1.glb",
             (_, 2) => "res://Assets/Vehicles/T62/t62_lod2.glb",
             _ => "res://Assets/Vehicles/T62/t62.glb"
@@ -427,12 +501,16 @@ public partial class VehiclePreviewView : Node3D
         {
             "pmp_kraz255" => "KrAZ-255B PMP",
             "m812_ribbon" => "M812 Ribbon Bridge",
+            "t62alt" => "T-62",
+            "m60a1" => "M60A1",
             _ => "T-62"
         };
         string nodePrefix = _previewUnitId switch
         {
             "pmp_kraz255" => "PmpKraz255",
             "m812_ribbon" => "M812Ribbon",
+            "t62alt" => "T62Alt",
+            "m60a1" => "M60A1",
             _ => "T62"
         };
         _t62ModelInstance = scene.Instantiate<Node3D>();
@@ -715,6 +793,8 @@ public partial class VehiclePreviewView : Node3D
             {
                 "pmp_kraz255" => "DEAD GROUND   /   KRAZ-255B PMP VEHICLE ASSET PREVIEW",
                 "m812_ribbon" => "DEAD GROUND   /   M812 RIBBON BRIDGE VEHICLE ASSET PREVIEW",
+                "t62alt" => "DEAD GROUND   /   T-62 VEHICLE ASSET PREVIEW",
+                "m60a1" => "DEAD GROUND   /   M60A1 VEHICLE ASSET PREVIEW",
                 _ => "DEAD GROUND   /   T-62 VEHICLE ASSET PREVIEW"
             },
             MouseFilter = Control.MouseFilterEnum.Ignore

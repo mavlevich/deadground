@@ -22,7 +22,9 @@ uniform float mottle_strength : hint_range(0.0, 0.3) = 0.11;
 uniform float streak_strength : hint_range(0.0, 0.5) = 0.18;
 uniform float fade_strength : hint_range(0.0, 0.5) = 0.10;
 uniform float specular_value : hint_range(0.0, 1.0) = 0.36;
-uniform float edge_wear_strength : hint_range(0.0, 0.5) = 0.18;
+uniform float edge_wear_strength : hint_range(0.0, 0.5) = 0.22;
+uniform float micro_bump_strength : hint_range(0.0, 1.0) = 0.22;
+uniform float crevice_ao_strength : hint_range(0.0, 1.0) = 0.58;
 uniform float noise_scale = 1.0;
 #ifdef VEHICLE_MOTION
 // Track travel of this side in model meters, set per mesh instance by the client.
@@ -67,6 +69,24 @@ float fbm3(vec3 p) {
 	p *= 2.03;
 	v += 0.1429 * value_noise(p);
 	return v;
+}
+
+// Smooth 3D micro-relief height field for UV-less military surfaces (rolled armor, canvas, rubber, mud crust).
+float surface_micro_height(vec3 p, float freq, float weave_amt, float crust_amt) {
+	float grain = value_noise(p * freq);
+	float fine = value_noise(p * (freq * 2.15) + vec3(4.7, 1.9, 7.3));
+	float h = grain * 0.58 + fine * 0.42;
+	if (weave_amt > 0.01) {
+		// Fine woven canvas cross-rib plus gentle fabric tension ripple.
+		float w1 = sin(p.x * 84.0) * sin(p.z * 84.0);
+		float w2 = sin((p.x + p.y) * 52.0) * 0.45;
+		h = mix(h, 0.5 + 0.28 * w1 + 0.14 * w2, weave_amt);
+	}
+	if (crust_amt > 0.01) {
+		float clod = value_noise(p * 14.0 + vec3(9.2, 3.4, 5.1));
+		h += (clod - 0.5) * crust_amt * 1.15;
+	}
+	return h;
 }
 
 // Rotates a (y, z) vector about the x axis; the angle is measured as atan2(y, z).
@@ -114,31 +134,32 @@ void fragment() {
 		paint = mix(paint, camo, camo_strength);
 	}
 	float mottle = fbm2(local_pos * 1.7);
-	vec3 color = paint * tint * (1.0 + (mottle - 0.5) * 2.0 * mottle_strength);
+	float fine_grain = value_noise(local_pos * 14.5 + vec3(1.4, 5.2, 8.9));
+	vec3 color = paint * tint * (1.0 + (mottle - 0.5) * 2.15 * mottle_strength + (fine_grain - 0.5) * 0.065);
 
 	float grime = fbm2(local_pos * 5.0 + vec3(3.1, 0.0, 1.7));
-	float dirt = clamp(dirt_mask * (0.25 + 1.3 * grime), 0.0, 1.0) * dirt_strength;
-	color = mix(color, dirt_color.rgb * (0.55 + 0.45 * tint), dirt);
+	float dirt = clamp(dirt_mask * (0.28 + 1.32 * grime), 0.0, 1.0) * dirt_strength;
+	color = mix(color, dirt_color.rgb * (0.50 + 0.45 * tint), dirt);
 
 	// Rain and grime streaks run down walls: noise stretched along the vertical axis.
 	float wall = 1.0 - smoothstep(0.35, 0.8, abs(world_normal.y));
 	// A broad mask keeps them in patches under hatches and edges instead of covering every wall.
-	float streak_noise = value_noise(vec3(local_pos.x * 7.0, local_pos.y * 0.6, local_pos.z * 7.0) + vec3(5.3));
-	float patches = smoothstep(0.40, 0.64, mottle);
-	float streak = smoothstep(0.38, 0.74, streak_noise) * patches * wall * streak_strength;
+	float streak_noise = value_noise(vec3(local_pos.x * 7.5, local_pos.y * 0.55, local_pos.z * 7.5) + vec3(5.3));
+	float patches = smoothstep(0.36, 0.62, mottle);
+	float streak = smoothstep(0.35, 0.72, streak_noise) * patches * wall * (streak_strength * 1.25);
 	color *= 1.0 - streak;
 
 	// Subtle diesel exhaust soot staining around rear engine deck louvers and exhaust ports (reuses grime & mottle).
 	float rear_zone = smoothstep(1.15, 2.45, local_pos.z) * smoothstep(0.55, 1.35, local_pos.y);
 	float exhaust_noise = smoothstep(0.34, 0.78, grime * 0.62 + mottle * 0.38);
-	float exhaust_soot = rear_zone * exhaust_noise * 0.24 * (1.0 - dirt * 0.5);
+	float exhaust_soot = rear_zone * exhaust_noise * 0.26 * (1.0 - dirt * 0.5);
 	color *= 1.0 - exhaust_soot;
 
 	// Sun and weather fade the paint on top surfaces toward a dry, lighter olive.
 	vec3 wnorm = normalize(world_normal);
 	float up = smoothstep(0.5, 0.95, wnorm.y);
-	color = mix(color, color * vec3(1.10, 1.08, 1.0) + vec3(0.012), up * fade_strength * (0.6 + 0.8 * mottle));
-	float dust = up * smoothstep(0.34, 0.88, mottle * 0.55 + grime * 0.45) * dust_strength;
+	color = mix(color, color * vec3(1.11, 1.09, 1.01) + vec3(0.012), up * fade_strength * (0.6 + 0.8 * mottle));
+	float dust = up * smoothstep(0.32, 0.86, mottle * 0.55 + grime * 0.45) * dust_strength;
 	color = mix(color, dust_color.rgb * tint, dust);
 
 	// Physically grounded PBR separation:
@@ -146,19 +167,20 @@ void fragment() {
 	// Bare steel tracks and gunmetal fittings catch Sky IBL specular where clean of mud.
 	float bare_metal = smoothstep(0.22, 0.34, metallic_value);
 	float clean_steel = (1.0 - dirt * 0.90) * (1.0 - dust * 0.72);
-	float base_metallic = mix(0.0, mix(0.72, 0.82, clamp((metallic_value - 0.30) * 1.6, 0.0, 1.0)), bare_metal);
-	// Subtle cast/rolled armor micro-roughness variation breaks up large curved glacis and turret surfaces.
-	float base_rough = mix(roughness_value + (mottle - 0.5) * 0.09, min(roughness_value, 0.46), bare_metal);
+	float base_metallic = mix(0.0, mix(0.72, 0.84, clamp((metallic_value - 0.30) * 1.6, 0.0, 1.0)), bare_metal);
+	// Cast/rolled armor micro-roughness breakup: subtle oily burnish on worn patches vs chalky oxidized paint.
+	float rough_var = (mottle - 0.5) * 0.14 + (fine_grain - 0.5) * 0.08 - streak * 0.14;
+	float base_rough = mix(roughness_value + rough_var, min(roughness_value, 0.44) + (fine_grain - 0.5) * 0.08, bare_metal);
 
-	// Restrained edge wear on exposed painted armor bevels and hatches (reuses mottle & grime, zero extra fbm).
+	// Chipped paint and worn bare-steel glints along exposed high-curvature bevels and hatches.
 	float edge_wear = 0.0;
 	if (edge_wear_strength > 0.001 && bare_metal < 0.5) {
 		float edge_curv = length(fwidth(wnorm));
-		float exposed_ao = smoothstep(0.58, 0.90, dot(tint, vec3(0.3333)));
-		float wear_patch = smoothstep(0.40, 0.74, mottle * 0.60 + grime * 0.40);
-		edge_wear = smoothstep(0.16, 0.48, edge_curv) * exposed_ao * wear_patch * edge_wear_strength * (1.0 - dirt * 0.85);
-		vec3 worn_steel = vec3(0.31, 0.32, 0.30) * (0.65 + 0.35 * tint);
-		color = mix(color, worn_steel, edge_wear * 0.65);
+		float exposed_ao = smoothstep(0.52, 0.88, dot(tint, vec3(0.3333)));
+		float chip_speckle = smoothstep(0.34, 0.72, mottle * 0.48 + grime * 0.30 + fine_grain * 0.22);
+		edge_wear = smoothstep(0.12, 0.44, edge_curv) * exposed_ao * chip_speckle * edge_wear_strength * (1.0 - dirt * 0.82);
+		vec3 worn_steel = vec3(0.34, 0.35, 0.32) * (0.65 + 0.35 * tint);
+		color = mix(color, worn_steel, edge_wear * 0.72);
 	}
 
 	// Live weather rain wetness: organic rain-film breakup across cast/rolled armor (single extra noise tap).
@@ -180,13 +202,45 @@ void fragment() {
 		base_rough = mix(base_rough, wet_target_rough, wet_film);
 	}
 
+	// Distance-faded 3D procedural micro-normal relief (rolled steel grain, woven canvas, rubber grit, mud crust).
+	float detail_fade = 1.0 - smoothstep(18.0, 58.0, length(VERTEX));
+	if (micro_bump_strength > 0.001 && detail_fade > 0.01) {
+		float is_canvas = step(0.92, roughness_value) * step(dirt_strength, 0.58) * (1.0 - bare_metal);
+		float is_rubber = step(0.89, roughness_value) * step(0.58, dirt_strength) * (1.0 - bare_metal);
+		float freq = mix(28.0, 34.0, bare_metal);
+		freq = mix(freq, 30.0, is_rubber);
+		float crust = smoothstep(0.28, 0.88, dirt);
+		float eps = 0.014;
+		float h0 = surface_micro_height(local_pos, freq, is_canvas * 0.48, crust);
+		float hx = surface_micro_height(local_pos + vec3(eps, 0.0, 0.0), freq, is_canvas * 0.48, crust);
+		float hy = surface_micro_height(local_pos + vec3(0.0, eps, 0.0), freq, is_canvas * 0.48, crust);
+		float hz = surface_micro_height(local_pos + vec3(0.0, 0.0, eps), freq, is_canvas * 0.48, crust);
+		vec3 grad_local = vec3(hx - h0, hy - h0, hz - h0) / eps;
+		vec3 grad_view = mat3(VIEW_MATRIX) * (mat3(MODEL_MATRIX) * grad_local);
+		vec3 grad_tan = grad_view - NORMAL * dot(grad_view, NORMAL);
+		// Restrained rolled-steel / painted-metal tooth on clean upper panels; chunkier crust on muddy lower hulls & tires.
+		float mat_amp = mix(0.022, 0.018, bare_metal);
+		mat_amp = mix(mat_amp, 0.044, is_canvas);
+		mat_amp = mix(mat_amp, 0.046, is_rubber);
+		mat_amp += crust * 0.062;
+		float bump_scale = micro_bump_strength * mat_amp * detail_fade * (1.0 - wet_sheen_mask * 0.45);
+		NORMAL = normalize(NORMAL - grad_tan * bump_scale);
+	}
+
+	// Grounded ambient and specular cavity occlusion derived from baked vertex AO and crevice grime.
+	float baked_ao = clamp(dot(tint, vec3(0.3333)), 0.0, 1.0);
+	float cavity_ao = mix(1.0, smoothstep(0.24, 0.92, baked_ao), crevice_ao_strength);
+	cavity_ao *= (1.0 - dirt * 0.18 - streak * 0.12);
+
 	float final_rough = mix(base_rough, 0.96, max(dirt * (1.0 - wet * 0.40), dust));
-	final_rough = mix(final_rough, 0.38, edge_wear);
+	final_rough = mix(final_rough, 0.34, edge_wear);
 	float final_spec = mix(specular_value * (1.0 - 0.55 * dirt), mix(0.46, 0.62, bare_metal), wet_sheen_mask * 0.78);
-	float final_metallic = clamp(base_metallic * clean_steel + edge_wear * 0.55, 0.0, 0.92);
+	float final_metallic = clamp(base_metallic * clean_steel + edge_wear * 0.62, 0.0, 0.92);
 
 	ALBEDO = color;
 	ROUGHNESS = clamp(final_rough, 0.08, 1.0);
 	SPECULAR = clamp(final_spec, 0.05, 0.95);
 	METALLIC = final_metallic;
+	AO = clamp(cavity_ao, 0.25, 1.0);
+	AO_LIGHT_AFFECT = 0.42;
 }
