@@ -97,6 +97,16 @@ func _weathered(source: StandardMaterial3D, shader: Shader) -> ShaderMaterial:
         material.set_shader_parameter("base_color", Color("3f4834"))
         material.set_shader_parameter("camo_strength", 0.90)
         material.set_shader_parameter("camo_scale", 0.44)
+    elif material_name == "M113_Paint":
+        # Cold War US Army MERDC Winter Verdant 4-color camouflage on M113A1 APC.
+        material.set_shader_parameter("base_color", Color("3f4834"))
+        material.set_shader_parameter("camo_strength", 1.0)
+        material.set_shader_parameter("camo_scale", 0.44)
+    elif material_name == "M113_PaintDark":
+        # Subtle MERDC breakup on darker painted M113A1 trim, stowage boxes, and grilles.
+        material.set_shader_parameter("base_color", Color("363d2d"))
+        material.set_shader_parameter("camo_strength", 0.45)
+        material.set_shader_parameter("camo_scale", 0.44)
     elif material_name == "M812_Pontoon":
         # Weathered NATO olive/MERDC breakup on folded aluminum Ribbon Bridge bays.
         material.set_shader_parameter("base_color", Color("3d4433"))

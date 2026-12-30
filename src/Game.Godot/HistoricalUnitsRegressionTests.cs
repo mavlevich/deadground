@@ -34,6 +34,7 @@ internal static class HistoricalUnitsRegressionTests
             ("t62", "T62Alt/t62alt.glb"),
             ("m60a1", "M60/m60.glb"),
             ("btr70", "BTR70/btr70.glb"),
+            ("m113a1", "M113A1/m113a1.glb"),
             ("brdm2", "BRDM2/brdm2.glb"),
             ("pmp_kraz255", "PmpKraz255/pmp_kraz255.glb"),
             ("m812_ribbon", "M812Ribbon/m812_ribbon.glb"),
