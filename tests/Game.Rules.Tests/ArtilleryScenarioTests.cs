@@ -144,7 +144,7 @@ public sealed class ArtilleryScenarioTests
         UnitCatalog catalog = ColdWarContent.LoadCatalog();
         UnitDefinition m109 = catalog.RequireDefinition("m109a2");
 
-        Assert.Equal("M109A2", m109.Name);
+        Assert.Equal("M109A2 Howitzer", m109.Name);
         Assert.Equal("us", m109.Faction);
         Assert.Equal("artillery", m109.Classification);
         Assert.Equal("howitzer_155mm_m185", m109.Weapon);

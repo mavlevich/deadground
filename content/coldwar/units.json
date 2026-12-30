@@ -492,7 +492,7 @@
     },
     {
       "id": "m60a1",
-      "name": "M60A1",
+      "name": "M60A1 Patton",
       "faction": "us",
       "classification": "tank",
       "speed_road": 13.3,
@@ -555,7 +555,7 @@
     },
     {
       "id": "m113a1",
-      "name": "M113A1",
+      "name": "M113A1 Battle Taxi",
       "faction": "us",
       "classification": "apc",
       "passenger_capacity": 11,
@@ -619,7 +619,7 @@
     },
     {
       "id": "m151a2",
-      "name": "M151A2",
+      "name": "M151A2 MUTT",
       "faction": "us",
       "classification": "recon",
       "speed_road": 29.4,
@@ -650,7 +650,7 @@
     },
     {
       "id": "m577",
-      "name": "M577",
+      "name": "M577 Command",
       "faction": "us",
       "classification": "command",
       "speed_road": 17.8,
@@ -831,7 +831,7 @@
     },
     {
       "id": "mi8mt",
-      "name": "Mi-8MT",
+      "name": "Mi-8MT Hip",
       "faction": "soviet",
       "classification": "helicopter",
       "passenger_capacity": 24,
@@ -982,7 +982,7 @@
     },
     {
       "id": "m163_vads",
-      "name": "M163 VADS",
+      "name": "M163 Vulcan",
       "faction": "us",
       "classification": "anti_air",
       "speed_road": 18.0,
@@ -1013,7 +1013,7 @@
     },
     {
       "id": "m109a2",
-      "name": "M109A2",
+      "name": "M109A2 Howitzer",
       "faction": "us",
       "classification": "artillery",
       "speed_road": 15.5,
