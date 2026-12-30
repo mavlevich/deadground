@@ -149,7 +149,8 @@ internal static class FactionVehicleRegressionTests
             ("res://Assets/Vehicles/T62Alt/t62alt.glb", false),
             ("res://Assets/Vehicles/M60/m60.glb", true),
             ("res://Assets/Vehicles/BTR70/btr70.glb", false),
-            ("res://Assets/Vehicles/M113A1/m113a1.glb", true)
+            ("res://Assets/Vehicles/M113A1/m113a1.glb", true),
+            ("res://Assets/Vehicles/M577/m577.glb", true)
         })
         {
             Node3D model = GD.Load<PackedScene>(path).Instantiate<Node3D>();

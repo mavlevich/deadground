@@ -129,6 +129,7 @@ internal sealed class WreckView
         if (string.Equals(faction, "us", StringComparison.OrdinalIgnoreCase) ||
             (unitId is not null && (unitId.Contains("m60", StringComparison.OrdinalIgnoreCase) ||
                                     unitId.Contains("m113", StringComparison.OrdinalIgnoreCase) ||
+                                    unitId.Contains("m577", StringComparison.OrdinalIgnoreCase) ||
                                     unitId.Contains("m151", StringComparison.OrdinalIgnoreCase) ||
                                     unitId.Contains("m812", StringComparison.OrdinalIgnoreCase) ||
                                     unitId.Contains("ch47", StringComparison.OrdinalIgnoreCase))))
