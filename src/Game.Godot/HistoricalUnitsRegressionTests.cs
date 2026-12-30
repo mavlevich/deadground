@@ -56,7 +56,7 @@ internal static class HistoricalUnitsRegressionTests
     {
         UnitCatalog catalog = ColdWarContent.LoadCatalog();
         Require(SelectionCard.FormatUnitName(catalog.RequireDefinition("t62")) == "T-62", "The card must show the real type name.");
-        Require(SelectionCard.FormatUnitName(catalog.RequireDefinition("m113a1")) == "M113A1", "The card must show the real type name.");
+        Require(SelectionCard.FormatUnitName(catalog.RequireDefinition("m113a1")) == "M113A1 Battle Taxi", "The card must show the real type name.");
         UnitCatalog prototype = PrototypeScenario.LoadCatalog();
         Require(SelectionCard.FormatUnitName(prototype.RequireDefinition("prototype_tank")) == "Prototype Tank",
             "Prototype units keep their readable names.");

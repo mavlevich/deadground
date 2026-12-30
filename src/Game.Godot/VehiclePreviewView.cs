@@ -505,9 +505,9 @@ public partial class VehiclePreviewView : Node3D
         {
             "pmp_kraz255" => "KrAZ-255B PMP",
             "m812_ribbon" => "M812 Ribbon Bridge",
-            "m113a1" => "M113A1",
+            "m113a1" => "M113A1 Battle Taxi",
             "t62alt" => "T-62",
-            "m60a1" => "M60A1",
+            "m60a1" => "M60A1 Patton",
             _ => "T-62"
         };
         string nodePrefix = _previewUnitId switch

@@ -39,7 +39,7 @@ public sealed class HelicopterScenarioTests
         UnitCatalog catalog = ColdWarContent.LoadCatalog();
         UnitDefinition mi8 = catalog.RequireDefinition("mi8mt");
 
-        Assert.Equal("Mi-8MT", mi8.Name);
+        Assert.Equal("Mi-8MT Hip", mi8.Name);
         Assert.Equal("soviet", mi8.Faction);
         Assert.Equal("helicopter", mi8.Classification);
         Assert.Equal(24, mi8.PassengerCapacity);

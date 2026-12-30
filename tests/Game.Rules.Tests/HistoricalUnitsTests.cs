@@ -41,7 +41,7 @@ public sealed class HistoricalUnitsTests
 
     [Theory]
     [InlineData("t62", "T-62", 13.9f, 8.3f, 1600f)]
-    [InlineData("m60a1", "M60A1", 13.3f, 6.9f, 2000f)]
+    [InlineData("m60a1", "M60A1 Patton", 13.3f, 6.9f, 2000f)]
     public void TankData_MatchesTheSourceTable(string id, string name, float road, float offroad, float gunRange)
     {
         UnitCatalog catalog = ColdWarContent.LoadCatalog();
