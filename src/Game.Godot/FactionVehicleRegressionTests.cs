@@ -50,13 +50,16 @@ internal static class FactionVehicleRegressionTests
 
             Require(sovietApc.LodCount == 3 && sovietApc.GetLod(0)!.SceneFilePath.EndsWith("BTR70/btr70.glb", StringComparison.Ordinal),
                 "Soviet APC did not use the BTR-70 with three LODs.");
-            Require(usApc.LodCount == 1 && usApc.GetLod(0)!.SceneFilePath.EndsWith("Vehicles/recon.glb", StringComparison.Ordinal),
-                "US APC must keep the placeholder until its own model exists.");
+            Require(usApc.LodCount == 3 && usApc.GetLod(0)!.SceneFilePath.EndsWith("M113A1/m113a1.glb", StringComparison.Ordinal),
+                "US APC did not use the M113A1 with three LODs.");
             Require(sovietRecon.GetLod(0)!.SceneFilePath.EndsWith("Vehicles/recon.glb", StringComparison.Ordinal),
                 "The BTR-70 is an APC; Soviet recon must not use it.");
             Require(sovietApc.LeftMotionMeshCount > 0 && sovietApc.RightMotionMeshCount > 0,
                 "BTR-70 wheel motion meshes were not found.");
+            Require(usApc.LeftMotionMeshCount > 0 && usApc.RightMotionMeshCount > 0,
+                "M113A1 track motion meshes were not found.");
             Require(sovietApc.Model.FindChild("TurretYaw", true, false) is not null, "BTR-70 lost its turret pivot.");
+            Require(usApc.Model.FindChild("TurretYaw", true, false) is not null, "M113A1 lost its cupola turret pivot.");
         }
         finally
         {
@@ -145,7 +148,8 @@ internal static class FactionVehicleRegressionTests
         {
             ("res://Assets/Vehicles/T62Alt/t62alt.glb", false),
             ("res://Assets/Vehicles/M60/m60.glb", true),
-            ("res://Assets/Vehicles/BTR70/btr70.glb", false)
+            ("res://Assets/Vehicles/BTR70/btr70.glb", false),
+            ("res://Assets/Vehicles/M113A1/m113a1.glb", true)
         })
         {
             Node3D model = GD.Load<PackedScene>(path).Instantiate<Node3D>();
@@ -240,13 +244,14 @@ internal static class FactionVehicleRegressionTests
         {
             Require(sovietApc.Name == "EnemyApcModel" && sovietApc.GetChild<Node3D>(0).SceneFilePath.EndsWith("BTR70/btr70_lod1.glb", StringComparison.Ordinal),
                 "Player 2 must see an identified enemy APC as BTR-70 LOD1.");
-            Require(usApc.Name == "EnemyApcModel" && usApc.GetChild<Node3D>(0).SceneFilePath.EndsWith("Vehicles/recon.glb", StringComparison.Ordinal),
-                "Player 1 must see a US APC with the placeholder model.");
+            Require(usApc.Name == "EnemyApcModel" && usApc.GetChild<Node3D>(0).SceneFilePath.EndsWith("M113A1/m113a1_lod1.glb", StringComparison.Ordinal),
+                "Player 1 must see an identified enemy US APC as M113A1 LOD1.");
             Require(sovietRecon.Name == "EnemyReconModel" && sovietRecon.GetChild<Node3D>(0).SceneFilePath.EndsWith("BRDM2/brdm2_lod1.glb", StringComparison.Ordinal),
                 "Identified enemy Soviet recon must use the BRDM-2, not the BTR-70.");
             Require(generic.GetChild<Node3D>(0).SceneFilePath.EndsWith("Vehicles/recon.glb", StringComparison.Ordinal),
                 "Without factions an enemy APC keeps the generic model.");
             Require(sovietApc.FindChild("HostileAffiliationMarker", true, false) is not null, "Enemy APC lost its hostile marker.");
+            Require(usApc.FindChild("HostileAffiliationMarker", true, false) is not null, "Enemy US APC lost its hostile marker.");
             Require(sovietRecon.FindChild("HostileAffiliationMarker", true, false) is not null, "Enemy recon lost its hostile marker.");
         }
         finally

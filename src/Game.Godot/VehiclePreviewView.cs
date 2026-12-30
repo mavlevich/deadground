@@ -87,6 +87,7 @@ public partial class VehiclePreviewView : Node3D
         {
             "pmp_kraz255" => "res://Assets/Vehicles/PmpKraz255/manifest.json",
             "m812_ribbon" => "res://Assets/Vehicles/M812Ribbon/manifest.json",
+            "m113a1" => "res://Assets/Vehicles/M113A1/manifest.json",
             "t62alt" => "res://Assets/Vehicles/T62Alt/manifest.json",
             "m60a1" => "res://Assets/Vehicles/M60/manifest.json",
             _ => "res://Assets/Vehicles/T62/manifest.json"
@@ -479,6 +480,9 @@ public partial class VehiclePreviewView : Node3D
             ("m812_ribbon", 1) => "res://Assets/Vehicles/M812Ribbon/m812_ribbon_lod1.glb",
             ("m812_ribbon", 2) => "res://Assets/Vehicles/M812Ribbon/m812_ribbon_lod2.glb",
             ("m812_ribbon", _) => "res://Assets/Vehicles/M812Ribbon/m812_ribbon.glb",
+            ("m113a1", 1) => "res://Assets/Vehicles/M113A1/m113a1_lod1.glb",
+            ("m113a1", 2) => "res://Assets/Vehicles/M113A1/m113a1_lod2.glb",
+            ("m113a1", _) => "res://Assets/Vehicles/M113A1/m113a1.glb",
             ("t62alt", 1) => "res://Assets/Vehicles/T62Alt/t62alt_lod1.glb",
             ("t62alt", 2) => "res://Assets/Vehicles/T62Alt/t62alt_lod2.glb",
             ("t62alt", _) => "res://Assets/Vehicles/T62Alt/t62alt.glb",
@@ -501,6 +505,7 @@ public partial class VehiclePreviewView : Node3D
         {
             "pmp_kraz255" => "KrAZ-255B PMP",
             "m812_ribbon" => "M812 Ribbon Bridge",
+            "m113a1" => "M113A1",
             "t62alt" => "T-62",
             "m60a1" => "M60A1",
             _ => "T-62"
@@ -509,6 +514,7 @@ public partial class VehiclePreviewView : Node3D
         {
             "pmp_kraz255" => "PmpKraz255",
             "m812_ribbon" => "M812Ribbon",
+            "m113a1" => "M113A1",
             "t62alt" => "T62Alt",
             "m60a1" => "M60A1",
             _ => "T62"
@@ -793,6 +799,7 @@ public partial class VehiclePreviewView : Node3D
             {
                 "pmp_kraz255" => "DEAD GROUND   /   KRAZ-255B PMP VEHICLE ASSET PREVIEW",
                 "m812_ribbon" => "DEAD GROUND   /   M812 RIBBON BRIDGE VEHICLE ASSET PREVIEW",
+                "m113a1" => "DEAD GROUND   /   M113A1 APC VEHICLE ASSET PREVIEW",
                 "t62alt" => "DEAD GROUND   /   T-62 VEHICLE ASSET PREVIEW",
                 "m60a1" => "DEAD GROUND   /   M60A1 VEHICLE ASSET PREVIEW",
                 _ => "DEAD GROUND   /   T-62 VEHICLE ASSET PREVIEW"
