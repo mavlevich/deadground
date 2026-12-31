@@ -562,18 +562,19 @@ internal sealed class WreckView
 
     internal static void ApplyCharredMaterial(Node node, Material material, List<GeometryInstance3D>? collectedGeoms = null)
     {
-        // Hide flight rotor blur discs on wrecks so they do not turn into giant solid dark discs.
+        // Hide flight rotor blur discs and open-top vehicle crew meshes on wrecks.
         string name = node.Name.ToString();
         if (name == "FrontRotorBlur" || name == "RearRotorBlur" ||
-            name == "MainRotorBlur" || name == "TailRotorBlur")
+            name == "MainRotorBlur" || name == "TailRotorBlur" ||
+            name.StartsWith("Crew", StringComparison.Ordinal))
         {
-            if (node is Node3D blurNode)
+            if (node is Node3D hiddenNode)
             {
-                blurNode.Visible = false;
+                hiddenNode.Visible = false;
             }
-            if (node is GeometryInstance3D blurGeom)
+            if (node is GeometryInstance3D hiddenGeom)
             {
-                blurGeom.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
+                hiddenGeom.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
             }
             return;
         }

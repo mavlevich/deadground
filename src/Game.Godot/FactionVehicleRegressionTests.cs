@@ -208,6 +208,51 @@ internal static class FactionVehicleRegressionTests
             }
             finally { model.Free(); }
         }
+
+        CheckPbrVehicleMaterials("res://Assets/Vehicles/M151A2/m151a2.glb");
+    }
+
+    private static void CheckPbrVehicleMaterials(string path)
+    {
+        Node3D model = GD.Load<PackedScene>(path).Instantiate<Node3D>();
+        try
+        {
+            bool foundPbrArmor = false;
+            bool foundMarkings = false;
+            bool foundMotion = false;
+            foreach (Node node in model.FindChildren("*", "MeshInstance3D", recursive: true, owned: false))
+            {
+                Mesh mesh = ((MeshInstance3D)node).Mesh;
+                bool motion = node.Name.ToString().Contains("_Motion_", StringComparison.Ordinal);
+                for (int surface = 0; surface < mesh.GetSurfaceCount(); surface++)
+                {
+                    Material material = mesh.SurfaceGetMaterial(surface);
+                    if (motion)
+                    {
+                        Require(material is ShaderMaterial { Shader.ResourcePath: MotionShader },
+                            $"{path} {node.Name} must use the running-gear motion shader.");
+                        foundMotion = true;
+                        continue;
+                    }
+                    if (material.ResourceName.EndsWith("_Markings", StringComparison.Ordinal))
+                    {
+                        Require(material is StandardMaterial3D { AlbedoTexture: not null },
+                            $"{path} markings lost their stencil texture.");
+                        foundMarkings = true;
+                    }
+                    else if (material.ResourceName.EndsWith("_ArmorPBR", StringComparison.Ordinal))
+                    {
+                        Require(
+                            material is StandardMaterial3D { AlbedoTexture: not null, NormalEnabled: true, NormalTexture: not null },
+                            $"{path} {material.ResourceName} lost its packed PBR albedo or normal map.");
+                        foundPbrArmor = true;
+                    }
+                }
+            }
+            Require(foundPbrArmor && foundMarkings && foundMotion,
+                $"{path} is missing packed PBR armor maps, stencil markings, or wheel motion meshes.");
+        }
+        finally { model.Free(); }
     }
 
     private static void CheckEnemyTankFaction()
@@ -240,6 +285,7 @@ internal static class FactionVehicleRegressionTests
         Node3D usApc = ContactVisualCatalog.InstantiateEnemyModel(null, ContactClassification.Apc, setup.GetHostileFaction(1))!;
         Node3D sovietApc = ContactVisualCatalog.InstantiateEnemyModel(null, ContactClassification.Apc, setup.GetHostileFaction(2))!;
         Node3D sovietRecon = ContactVisualCatalog.InstantiateEnemyModel(null, ContactClassification.Recon, setup.GetHostileFaction(2))!;
+        Node3D usRecon = ContactVisualCatalog.InstantiateEnemyModel(null, ContactClassification.Recon, setup.GetHostileFaction(1))!;
         Node3D generic = ContactVisualCatalog.InstantiateEnemyModel(null, ContactClassification.Apc)!;
         try
         {
@@ -249,17 +295,21 @@ internal static class FactionVehicleRegressionTests
                 "Player 1 must see an identified enemy US APC as M113A1 LOD1.");
             Require(sovietRecon.Name == "EnemyReconModel" && sovietRecon.GetChild<Node3D>(0).SceneFilePath.EndsWith("BRDM2/brdm2_lod1.glb", StringComparison.Ordinal),
                 "Identified enemy Soviet recon must use the BRDM-2, not the BTR-70.");
+            Require(usRecon.Name == "EnemyReconModel" && usRecon.GetChild<Node3D>(0).SceneFilePath.EndsWith("M151A2/m151a2_lod1.glb", StringComparison.Ordinal),
+                "Identified enemy US recon must use the M151A2 MUTT LOD1.");
             Require(generic.GetChild<Node3D>(0).SceneFilePath.EndsWith("Vehicles/recon.glb", StringComparison.Ordinal),
                 "Without factions an enemy APC keeps the generic model.");
             Require(sovietApc.FindChild("HostileAffiliationMarker", true, false) is not null, "Enemy APC lost its hostile marker.");
             Require(usApc.FindChild("HostileAffiliationMarker", true, false) is not null, "Enemy US APC lost its hostile marker.");
             Require(sovietRecon.FindChild("HostileAffiliationMarker", true, false) is not null, "Enemy recon lost its hostile marker.");
+            Require(usRecon.FindChild("HostileAffiliationMarker", true, false) is not null, "Enemy US recon lost its hostile marker.");
         }
         finally
         {
             usApc.Free();
             sovietApc.Free();
             sovietRecon.Free();
+            usRecon.Free();
             generic.Free();
         }
     }

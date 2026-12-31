@@ -36,6 +36,7 @@ internal static class HistoricalUnitsRegressionTests
             ("btr70", "BTR70/btr70.glb"),
             ("m113a1", "M113A1/m113a1.glb"),
             ("m577", "M577/m577.glb"),
+            ("m151a2", "M151A2/m151a2.glb"),
             ("brdm2", "BRDM2/brdm2.glb"),
             ("pmp_kraz255", "PmpKraz255/pmp_kraz255.glb"),
             ("m812_ribbon", "M812Ribbon/m812_ribbon.glb"),

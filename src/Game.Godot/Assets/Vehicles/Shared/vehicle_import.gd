@@ -23,8 +23,13 @@ func _convert(node: Node, cache: Dictionary) -> void:
                 continue
             var material_name := material.resource_name
             if material_name.ends_with("_Markings") or material_name.ends_with("_Optics"):
+                material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
                 continue
             var motion: bool = node.name.contains("_Motion_")
+            if not motion and (material.albedo_texture != null or material.normal_texture != null):
+                # Preserve Blender-authored PBR texture maps (albedo, tangent normal, ORM) natively.
+                material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+                continue
             var key := material_name + ("|motion" if motion else "")
             if not cache.has(key):
                 cache[key] = _weathered(material, WEATHERING_MOTION if motion else WEATHERING)
@@ -69,6 +74,14 @@ func _weathered(source: StandardMaterial3D, shader: Shader) -> ShaderMaterial:
         material.set_shader_parameter("specular_value", 0.18)
         material.set_shader_parameter("mottle_strength", 0.12)
         material.set_shader_parameter("dirt_strength", 0.50)
+        material.set_shader_parameter("edge_wear_strength", 0.0)
+    elif material_name.ends_with("_Skin"):
+        material.set_shader_parameter("metallic_value", 0.0)
+        material.set_shader_parameter("roughness_value", 0.86)
+        material.set_shader_parameter("specular_value", 0.22)
+        material.set_shader_parameter("mottle_strength", 0.04)
+        material.set_shader_parameter("dirt_strength", 0.10)
+        material.set_shader_parameter("dust_strength", 0.04)
         material.set_shader_parameter("edge_wear_strength", 0.0)
     elif material_name.ends_with("_Wood") or material_name.ends_with("_Cavity") or material_name.ends_with("_Soot"):
         material.set_shader_parameter("metallic_value", 0.0)
@@ -117,6 +130,16 @@ func _weathered(source: StandardMaterial3D, shader: Shader) -> ShaderMaterial:
         material.set_shader_parameter("base_color", Color("363d2d"))
         material.set_shader_parameter("camo_strength", 0.45)
         material.set_shader_parameter("camo_scale", 0.44)
+    elif material_name == "M151_Paint":
+        # Cold War US Army MERDC Winter Verdant 4-color camouflage on M151A2 MUTT recon jeep.
+        material.set_shader_parameter("base_color", Color("3f4834"))
+        material.set_shader_parameter("camo_strength", 1.0)
+        material.set_shader_parameter("camo_scale", 0.50)
+    elif material_name == "M151_PaintDark":
+        # Subtle MERDC breakup on darker painted M151A2 bumpers, ROPS bars, and radio box.
+        material.set_shader_parameter("base_color", Color("363d2d"))
+        material.set_shader_parameter("camo_strength", 0.45)
+        material.set_shader_parameter("camo_scale", 0.50)
     elif material_name == "M812_Pontoon":
         # Weathered NATO olive/MERDC breakup on folded aluminum Ribbon Bridge bays.
         material.set_shader_parameter("base_color", Color("3d4433"))
