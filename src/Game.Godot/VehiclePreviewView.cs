@@ -89,6 +89,7 @@ public partial class VehiclePreviewView : Node3D
             "m812_ribbon" => "res://Assets/Vehicles/M812Ribbon/manifest.json",
             "m113a1" => "res://Assets/Vehicles/M113A1/manifest.json",
             "m577" => "res://Assets/Vehicles/M577/manifest.json",
+            "m151a2" => "res://Assets/Vehicles/M151A2/manifest.json",
             "t62alt" => "res://Assets/Vehicles/T62Alt/manifest.json",
             "m60a1" => "res://Assets/Vehicles/M60/manifest.json",
             _ => "res://Assets/Vehicles/T62/manifest.json"
@@ -192,7 +193,9 @@ public partial class VehiclePreviewView : Node3D
         {
             Environment = new Godot.Environment
             {
-                BackgroundMode = Godot.Environment.BGMode.Color,
+                BackgroundMode = _previewUnitId == "m151a2"
+                    ? Godot.Environment.BGMode.Sky
+                    : Godot.Environment.BGMode.Color,
                 BackgroundColor = new Color("161d1a"),
                 Sky = sky,
                 AmbientLightSource = Godot.Environment.AmbientSource.Sky,
@@ -487,6 +490,9 @@ public partial class VehiclePreviewView : Node3D
             ("m577", 1) => "res://Assets/Vehicles/M577/m577_lod1.glb",
             ("m577", 2) => "res://Assets/Vehicles/M577/m577_lod2.glb",
             ("m577", _) => "res://Assets/Vehicles/M577/m577.glb",
+            ("m151a2", 1) => "res://Assets/Vehicles/M151A2/m151a2_lod1.glb",
+            ("m151a2", 2) => "res://Assets/Vehicles/M151A2/m151a2_lod2.glb",
+            ("m151a2", _) => "res://Assets/Vehicles/M151A2/m151a2.glb",
             ("t62alt", 1) => "res://Assets/Vehicles/T62Alt/t62alt_lod1.glb",
             ("t62alt", 2) => "res://Assets/Vehicles/T62Alt/t62alt_lod2.glb",
             ("t62alt", _) => "res://Assets/Vehicles/T62Alt/t62alt.glb",
@@ -511,6 +517,7 @@ public partial class VehiclePreviewView : Node3D
             "m812_ribbon" => "M812 Ribbon Bridge",
             "m113a1" => "M113A1 Battle Taxi",
             "m577" => "M577 Command",
+            "m151a2" => "M151A2 MUTT",
             "t62alt" => "T-62",
             "m60a1" => "M60A1 Patton",
             _ => "T-62"
@@ -521,6 +528,7 @@ public partial class VehiclePreviewView : Node3D
             "m812_ribbon" => "M812Ribbon",
             "m113a1" => "M113A1",
             "m577" => "M577",
+            "m151a2" => "M151A2",
             "t62alt" => "T62Alt",
             "m60a1" => "M60A1",
             _ => "T62"
@@ -615,10 +623,25 @@ public partial class VehiclePreviewView : Node3D
         }
     }
 
+    private readonly CameraPreset[] _compactHeroPresets =
+    [
+        new("Front", new Vector3(0.0f, 1.38f, -4.35f), new Vector3(0.0f, 0.96f, -0.05f), false, 4.4f),
+        new("Side Profile", new Vector3(4.55f, 1.28f, -0.05f), new Vector3(0.0f, 0.96f, -0.05f), false, 4.4f),
+        new("Rear", new Vector3(0.0f, 1.52f, 4.45f), new Vector3(0.0f, 0.96f, -0.05f), false, 4.4f),
+        new("Top", new Vector3(0.0f, 7.10f, 0.05f), new Vector3(0.0f, 0.55f, 0.08f), false, 6.4f),
+        new("Three-Quarter", new Vector3(3.25f, 1.72f, -3.55f), new Vector3(0.0f, 0.92f, -0.05f), false, 4.4f),
+        new("RTS Close", new Vector3(0, 31, 22), new Vector3(0, 0, 0), true, 38),
+        new("RTS Normal", new Vector3(0, 61, 43), new Vector3(0, 0, 0), true, 75),
+        new("RTS Distant", new Vector3(0, 131, 92), new Vector3(0, 0, 0), true, 160)
+    ];
+
+    private CameraPreset[] ActivePresets => _previewUnitId == "m151a2" ? _compactHeroPresets : _presets;
+
     public void SelectPreset(int index)
     {
-        _presetIndex = Mathf.Wrap(index, 0, _presets.Length);
-        CameraPreset preset = _presets[_presetIndex];
+        CameraPreset[] presets = ActivePresets;
+        _presetIndex = Mathf.Wrap(index, 0, presets.Length);
+        CameraPreset preset = presets[_presetIndex];
 
         _camera.Projection = preset.Orthogonal
             ? Camera3D.ProjectionType.Orthogonal
@@ -627,6 +650,10 @@ public partial class VehiclePreviewView : Node3D
         if (preset.Orthogonal)
         {
             _camera.Size = preset.OrthoSize;
+        }
+        else
+        {
+            _camera.Fov = 38f;
         }
 
         _camera.Position = preset.Position;
@@ -637,7 +664,7 @@ public partial class VehiclePreviewView : Node3D
 
         if (_presetLabel is not null)
         {
-            _presetLabel.Text = $"CAMERA PRESET [{_presetIndex + 1}/{_presets.Length}]: {preset.Name.ToUpperInvariant()}";
+            _presetLabel.Text = $"CAMERA PRESET [{_presetIndex + 1}/{presets.Length}]: {preset.Name.ToUpperInvariant()}";
         }
 
         if (_selectedLod == -1)
@@ -807,6 +834,7 @@ public partial class VehiclePreviewView : Node3D
                 "m812_ribbon" => "DEAD GROUND   /   M812 RIBBON BRIDGE VEHICLE ASSET PREVIEW",
                 "m113a1" => "DEAD GROUND   /   M113A1 APC VEHICLE ASSET PREVIEW",
                 "m577" => "DEAD GROUND   /   M577 COMMAND VEHICLE ASSET PREVIEW",
+                "m151a2" => "DEAD GROUND   /   M151A2 MUTT VEHICLE ASSET PREVIEW",
                 "t62alt" => "DEAD GROUND   /   T-62 VEHICLE ASSET PREVIEW",
                 "m60a1" => "DEAD GROUND   /   M60A1 VEHICLE ASSET PREVIEW",
                 _ => "DEAD GROUND   /   T-62 VEHICLE ASSET PREVIEW"

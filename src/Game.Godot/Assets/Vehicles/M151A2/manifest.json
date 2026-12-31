@@ -1,0 +1,61 @@
+{
+  "asset": "US Army M151A2 MUTT 4x4 Tactical Recon Jeep (High-Detail Blender PBR)",
+  "configuration": "Cold War 1979-1982 US Army M151A2 MUTT with MERDC Winter Verdant 4-color PBR armor maps (albedo, tangent-space normal, ORM), sculpted open tub with scalloped doorways, horizontal 5-slat grille, visible 4x4 helical coil-spring suspension, 7.00-16 NDCC spinning wheels, folded soft-top bows, rolled rear canvas, 5-gal jerrycan, AN/VRC-46 radio, unobstructed 360-deg M4 pedestal with 7.62mm M60 GPMG and linked brass ammo belt, and sculpted US Army crew in M69 flak vests",
+  "units": "meters",
+  "up": "+Y",
+  "forward": "-Z",
+  "authoring_tool": "Blender 5.2.2 LTS",
+  "track_gauge": 1.38,
+  "track_wrap": 999.0264638415542,
+  "articulated_nodes": [
+    "Hull",
+    "LeftTrack",
+    "RightTrack",
+    "TurretYaw",
+    "GunPitch",
+    "BarrelRecoil",
+    "Muzzle",
+    "CrewDriver",
+    "CrewGunner"
+  ],
+  "reference_anchors": {
+    "body_length_meters": 3.365,
+    "body_width_meters": 1.62,
+    "wheelbase_meters": 2.105,
+    "track_gauge_meters": 1.38,
+    "tire_radius_meters": 0.375,
+    "rops_height_meters": 1.827
+  },
+  "lods": [
+    {
+      "file": "m151a2.glb",
+      "triangles": 104420,
+      "vertices": 53894,
+      "mesh_parts": 49,
+      "materials": 18,
+      "bytes": 14600804,
+      "lod": 0,
+      "role": "close"
+    },
+    {
+      "file": "m151a2_lod1.glb",
+      "triangles": 24453,
+      "vertices": 13579,
+      "mesh_parts": 49,
+      "materials": 18,
+      "bytes": 5810684,
+      "lod": 1,
+      "role": "rts"
+    },
+    {
+      "file": "m151a2_lod2.glb",
+      "triangles": 6586,
+      "vertices": 3785,
+      "mesh_parts": 35,
+      "materials": 15,
+      "bytes": 2213740,
+      "lod": 2,
+      "role": "distant"
+    }
+  ]
+}

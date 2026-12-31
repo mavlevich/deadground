@@ -76,6 +76,10 @@
       "soviet": {
         "scene": "res://Assets/Vehicles/BRDM2/brdm2_lod1.glb",
         "scale": 0.75
+      },
+      "us": {
+        "scene": "res://Assets/Vehicles/M151A2/m151a2_lod1.glb",
+        "scale": 0.75
       }
     }
   },
@@ -144,8 +148,14 @@
     "track_wrap": 999.2777912538415
   },
   "m151a2": {
-    "scene": "res://Assets/Vehicles/recon.glb",
-    "scale": 1.0
+    "scene": "res://Assets/Vehicles/M151A2/m151a2.glb",
+    "lods": [
+      "res://Assets/Vehicles/M151A2/m151a2_lod1.glb",
+      "res://Assets/Vehicles/M151A2/m151a2_lod2.glb"
+    ],
+    "scale": 1.0,
+    "track_gauge": 1.38,
+    "track_wrap": 999.0264638415542
   },
   "m577": {
     "scene": "res://Assets/Vehicles/M577/m577.glb",
