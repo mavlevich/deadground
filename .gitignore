@@ -35,3 +35,6 @@ logs/
 __pycache__/
 *.pyc
 
+# Large raw third-party model downloads (regenerated locally via tools/model-authoring/)
+tools/model-authoring/sources/
+

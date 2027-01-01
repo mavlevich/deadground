@@ -209,6 +209,14 @@
     ],
     "scale": 1.0
   },
+  "mi24d": {
+    "scene": "res://Assets/Vehicles/MI24D/mi24d.glb",
+    "lods": [
+      "res://Assets/Vehicles/MI24D/mi24d_lod1.glb",
+      "res://Assets/Vehicles/MI24D/mi24d_lod2.glb"
+    ],
+    "scale": 1.0
+  },
   "contact_helicopter": {
     "scene": "res://Assets/Vehicles/CH47/ch47_lod1.glb",
     "lods": [

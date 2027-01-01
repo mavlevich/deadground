@@ -1,0 +1,53 @@
+{
+  "unit_id": "mi24d",
+  "display_name": "Mil Mi-24D Hind-D",
+  "faction": "soviet",
+  "category": "attack_helicopter",
+  "source": {
+    "title": "Hind Attack Helicopter",
+    "author": "Ashley Aslett",
+    "author_url": "https://sketchfab.com/AshleyAslett",
+    "url": "https://sketchfab.com/3d-models/hind-attack-helicopter-bb65bdfde2c54007a52dfbe1d91d930d",
+    "license": "CC-BY-4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "modifications": "Normalized to 1:1 metric scale, rigged for Dead Ground rotors/turret/ordnance anchors, Cold War PBR texture grading, and 3-LOD decimation."
+  },
+  "lods": [
+    {
+      "lod": 0,
+      "file": "mi24d.glb",
+      "triangles": 35531,
+      "size_bytes": 6836932,
+      "bounds_m": {
+        "width_x": 17.408,
+        "length_y": 21.563,
+        "height_z": 5.896,
+        "min_z": 0.0073
+      }
+    },
+    {
+      "lod": 1,
+      "file": "mi24d_lod1.glb",
+      "triangles": 15431,
+      "size_bytes": 1578344,
+      "bounds_m": {
+        "width_x": 17.409,
+        "length_y": 21.563,
+        "height_z": 5.896,
+        "min_z": 0.0073
+      }
+    },
+    {
+      "lod": 2,
+      "file": "mi24d_lod2.glb",
+      "triangles": 6055,
+      "size_bytes": 584080,
+      "bounds_m": {
+        "width_x": 17.421,
+        "length_y": 21.563,
+        "height_z": 5.904,
+        "min_z": -0.0012
+      }
+    }
+  ]
+}
