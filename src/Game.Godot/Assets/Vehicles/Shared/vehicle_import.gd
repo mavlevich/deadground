@@ -26,8 +26,8 @@ func _convert(node: Node, cache: Dictionary) -> void:
                 material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
                 continue
             var motion: bool = node.name.contains("_Motion_")
-            if not motion and (material.albedo_texture != null or material.normal_texture != null):
-                # Preserve Blender-authored PBR texture maps (albedo, tangent normal, ORM) natively.
+            if not motion and (material.albedo_texture != null or material.normal_texture != null or material.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED):
+                # Preserve Blender-authored PBR texture maps and translucent glass/rotor discs natively.
                 material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
                 continue
             var key := material_name + ("|motion" if motion else "")

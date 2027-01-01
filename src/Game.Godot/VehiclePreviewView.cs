@@ -90,6 +90,7 @@ public partial class VehiclePreviewView : Node3D
             "m113a1" => "res://Assets/Vehicles/M113A1/manifest.json",
             "m577" => "res://Assets/Vehicles/M577/manifest.json",
             "m151a2" => "res://Assets/Vehicles/M151A2/manifest.json",
+            "mi24d" => "res://Assets/Vehicles/MI24D/manifest.json",
             "t62alt" => "res://Assets/Vehicles/T62Alt/manifest.json",
             "m60a1" => "res://Assets/Vehicles/M60/manifest.json",
             _ => "res://Assets/Vehicles/T62/manifest.json"
@@ -193,7 +194,7 @@ public partial class VehiclePreviewView : Node3D
         {
             Environment = new Godot.Environment
             {
-                BackgroundMode = _previewUnitId == "m151a2"
+                BackgroundMode = _previewUnitId is "m151a2" or "mi24d"
                     ? Godot.Environment.BGMode.Sky
                     : Godot.Environment.BGMode.Color,
                 BackgroundColor = new Color("161d1a"),
@@ -493,6 +494,9 @@ public partial class VehiclePreviewView : Node3D
             ("m151a2", 1) => "res://Assets/Vehicles/M151A2/m151a2_lod1.glb",
             ("m151a2", 2) => "res://Assets/Vehicles/M151A2/m151a2_lod2.glb",
             ("m151a2", _) => "res://Assets/Vehicles/M151A2/m151a2.glb",
+            ("mi24d", 1) => "res://Assets/Vehicles/MI24D/mi24d_lod1.glb",
+            ("mi24d", 2) => "res://Assets/Vehicles/MI24D/mi24d_lod2.glb",
+            ("mi24d", _) => "res://Assets/Vehicles/MI24D/mi24d.glb",
             ("t62alt", 1) => "res://Assets/Vehicles/T62Alt/t62alt_lod1.glb",
             ("t62alt", 2) => "res://Assets/Vehicles/T62Alt/t62alt_lod2.glb",
             ("t62alt", _) => "res://Assets/Vehicles/T62Alt/t62alt.glb",
@@ -518,6 +522,7 @@ public partial class VehiclePreviewView : Node3D
             "m113a1" => "M113A1 Battle Taxi",
             "m577" => "M577 Command",
             "m151a2" => "M151A2 MUTT",
+            "mi24d" => "Mi-24D Hind-D",
             "t62alt" => "T-62",
             "m60a1" => "M60A1 Patton",
             _ => "T-62"
@@ -529,6 +534,7 @@ public partial class VehiclePreviewView : Node3D
             "m113a1" => "M113A1",
             "m577" => "M577",
             "m151a2" => "M151A2",
+            "mi24d" => "MI24D",
             "t62alt" => "T62Alt",
             "m60a1" => "M60A1",
             _ => "T62"
@@ -537,9 +543,18 @@ public partial class VehiclePreviewView : Node3D
         _t62ModelInstance.Name = $"{nodePrefix}_LOD{lod}";
         _t62ModelInstance.Scale = Vector3.One; // True scale 1.0
         _t62Root.AddChild(_t62ModelInstance);
-        _t62Label.Position = _previewUnitId is "pmp_kraz255" or "m812_ribbon" or "m577"
-            ? new Vector3(0, 4.1f, 0)
-            : new Vector3(0, 3.2f, 0);
+        _t62Label.Position = _previewUnitId switch
+        {
+            "mi24d" => new Vector3(0, 5.4f, 0),
+            "pmp_kraz255" or "m812_ribbon" or "m577" => new Vector3(0, 4.1f, 0),
+            _ => new Vector3(0, 3.2f, 0)
+        };
+
+        // Hide flight rotor blur discs in ground inspection preview so solid blades read crisply.
+        if (_t62ModelInstance.FindChild("MainRotorBlur", true, false) is Node3D mainBlur)
+            mainBlur.Visible = false;
+        if (_t62ModelInstance.FindChild("TailRotorBlur", true, false) is Node3D tailBlur)
+            tailBlur.Visible = false;
 
         // Find functional hierarchy nodes
         _turretYaw = _t62ModelInstance.FindChild("TurretYaw", true, false) as Node3D;
@@ -635,7 +650,24 @@ public partial class VehiclePreviewView : Node3D
         new("RTS Distant", new Vector3(0, 131, 92), new Vector3(0, 0, 0), true, 160)
     ];
 
-    private CameraPreset[] ActivePresets => _previewUnitId == "m151a2" ? _compactHeroPresets : _presets;
+    private readonly CameraPreset[] _helicopterHeroPresets =
+    [
+        new("Front", new Vector3(0.0f, 3.1f, -15.5f), new Vector3(0.0f, 2.15f, -0.8f), false, 14f),
+        new("Side Profile", new Vector3(19.5f, 2.8f, 0.2f), new Vector3(0.0f, 2.25f, 0.2f), false, 16f),
+        new("Rear", new Vector3(0.0f, 3.4f, 16.5f), new Vector3(0.0f, 2.25f, 0.0f), false, 14f),
+        new("Top", new Vector3(0.0f, 30.5f, 0.25f), new Vector3(0.0f, 1.5f, 0.2f), false, 22f),
+        new("Three-Quarter", new Vector3(13.2f, 4.6f, -12.8f), new Vector3(0.0f, 2.15f, -0.4f), false, 15f),
+        new("RTS Close", new Vector3(0, 31, 22), new Vector3(0, 0, 0), true, 38),
+        new("RTS Normal", new Vector3(0, 61, 43), new Vector3(0, 0, 0), true, 75),
+        new("RTS Distant", new Vector3(0, 131, 92), new Vector3(0, 0, 0), true, 160)
+    ];
+
+    private CameraPreset[] ActivePresets => _previewUnitId switch
+    {
+        "m151a2" => _compactHeroPresets,
+        "mi24d" => _helicopterHeroPresets,
+        _ => _presets
+    };
 
     public void SelectPreset(int index)
     {
@@ -835,6 +867,7 @@ public partial class VehiclePreviewView : Node3D
                 "m113a1" => "DEAD GROUND   /   M113A1 APC VEHICLE ASSET PREVIEW",
                 "m577" => "DEAD GROUND   /   M577 COMMAND VEHICLE ASSET PREVIEW",
                 "m151a2" => "DEAD GROUND   /   M151A2 MUTT VEHICLE ASSET PREVIEW",
+                "mi24d" => "DEAD GROUND   /   MI-24D HIND-D ATTACK HELICOPTER PREVIEW",
                 "t62alt" => "DEAD GROUND   /   T-62 VEHICLE ASSET PREVIEW",
                 "m60a1" => "DEAD GROUND   /   M60A1 VEHICLE ASSET PREVIEW",
                 _ => "DEAD GROUND   /   T-62 VEHICLE ASSET PREVIEW"

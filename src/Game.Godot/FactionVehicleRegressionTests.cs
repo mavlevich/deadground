@@ -210,6 +210,53 @@ internal static class FactionVehicleRegressionTests
         }
 
         CheckPbrVehicleMaterials("res://Assets/Vehicles/M151A2/m151a2.glb");
+        CheckPbrHelicopterMaterials("res://Assets/Vehicles/MI24D/mi24d.glb");
+    }
+
+    private static void CheckPbrHelicopterMaterials(string path)
+    {
+        Node3D model = GD.Load<PackedScene>(path).Instantiate<Node3D>();
+        try
+        {
+            bool foundPbrAirframe = false;
+            bool foundRotorBlur = false;
+            foreach (Node node in model.FindChildren("*", "MeshInstance3D", recursive: true, owned: false))
+            {
+                Mesh mesh = ((MeshInstance3D)node).Mesh;
+                for (int surface = 0; surface < mesh.GetSurfaceCount(); surface++)
+                {
+                    Material material = mesh.SurfaceGetMaterial(surface);
+                    if (material.ResourceName.Contains("AirframePBR", StringComparison.Ordinal))
+                    {
+                        Require(
+                            material is StandardMaterial3D { AlbedoTexture: not null, NormalEnabled: true, NormalTexture: not null },
+                            $"{path} {material.ResourceName} lost its packed PBR albedo or normal map.");
+                        foundPbrAirframe = true;
+                    }
+                    else if (material.ResourceName.Contains("RotorBlur", StringComparison.Ordinal))
+                    {
+                        Require(
+                            material is StandardMaterial3D std &&
+                            std.Transparency != BaseMaterial3D.TransparencyEnum.Disabled &&
+                            std.AlbedoColor.A < 0.5f,
+                            $"{path} {material.ResourceName} must preserve alpha transparency.");
+                        foundRotorBlur = true;
+                    }
+                }
+            }
+            Require(foundPbrAirframe && foundRotorBlur, $"{path} is missing graded PBR airframe maps or translucent rotor blur.");
+            foreach (string requiredNode in new[]
+            {
+                "Fuselage", "MainRotor", "MainRotorBlur", "TailRotor", "TailRotorBlur",
+                "TurretYaw", "GunPitch", "BarrelRecoil", "Muzzle",
+                "RocketPodLeft", "RocketPodRight", "AtgmLeft", "AtgmRight", "FlareDispenser"
+            })
+            {
+                Require(model.FindChild(requiredNode, true, false) is Node3D,
+                    $"{path} missing required articulated node {requiredNode}.");
+            }
+        }
+        finally { model.Free(); }
     }
 
     private static void CheckPbrVehicleMaterials(string path)
