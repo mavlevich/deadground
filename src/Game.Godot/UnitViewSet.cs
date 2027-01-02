@@ -243,7 +243,7 @@ internal sealed class UnitViewSet(Node3D parent, HeightMap map, Func<ushort, int
             }
             int maxHealth = _maxHealthProvider?.Invoke(unit.Definition) ?? GetDefaultMaxHealth(unit.Definition);
             view.UpdateHealth(unit.Health, maxHealth);
-            view.UpdateAmmunition(unit.Ammunition);
+            view.UpdateAmmunition(unit.TotalAmmunition);
             if (!view.Root.Visible)
             {
                 view.Root.Visible = true;

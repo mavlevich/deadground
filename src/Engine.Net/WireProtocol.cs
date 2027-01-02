@@ -25,7 +25,7 @@ public static class WireProtocol
     public const int CommandResultSize = 11;
     public const int MissionSize = 32;
     public const int SnapshotHeaderSize = 26 + MissionSize;
-    public const int UnitSize = 84;
+    public const int UnitSize = 89;
     public const int MaxUnits = 1024;
     public const int ContactSize = 40;
     public const int MaxContacts = 256;
@@ -951,6 +951,9 @@ public static class WireProtocol
             record[78] = (byte)unit.BridgeLayerPhase;
             record[79] = unit.BridgeLayerProgressPercent;
             BinaryPrimitives.WriteInt32LittleEndian(record[80..], unit.DeployedBridgeId.Value);
+            BinaryPrimitives.WriteUInt16LittleEndian(record[84..], unit.SecondaryAmmo1);
+            BinaryPrimitives.WriteUInt16LittleEndian(record[86..], unit.SecondaryAmmo2);
+            record[88] = unit.ActiveWeaponSlot;
         }
 
         int contactsOffset = SnapshotHeaderSize + units.Length * UnitSize;
@@ -1237,6 +1240,9 @@ public static class WireProtocol
             byte bridgeLayerPhaseByte = record[78];
             byte bridgeLayerProgressPct = record[79];
             int deployedBridgeIdVal = BinaryPrimitives.ReadInt32LittleEndian(record[80..]);
+            ushort secondaryAmmo1 = BinaryPrimitives.ReadUInt16LittleEndian(record[84..]);
+            ushort secondaryAmmo2 = BinaryPrimitives.ReadUInt16LittleEndian(record[86..]);
+            byte activeWeaponSlot = record[88];
 
             if (id.Value == 0 || !float.IsFinite(position.X) || !float.IsFinite(position.Y) ||
                 !float.IsFinite(altitude) || altitude < 0f ||
@@ -1253,6 +1259,7 @@ public static class WireProtocol
                 bridgeLayerPhaseByte > (byte)BridgeLayerPhase.Expended ||
                 bridgeLayerProgressPct > 100 ||
                 deployedBridgeIdVal < 0 ||
+                activeWeaponSlot > 2 ||
                 !frame.Indices.TryAdd(id, i)) return false;
 
             frame.Units[i] = new OwnUnitObservation(
@@ -1295,7 +1302,10 @@ public static class WireProtocol
                 (GarrisonSlotKind)garrisonSlotByte,
                 (BridgeLayerPhase)bridgeLayerPhaseByte,
                 bridgeLayerProgressPct,
-                new StructureId(deployedBridgeIdVal));
+                new StructureId(deployedBridgeIdVal),
+                secondaryAmmo1,
+                secondaryAmmo2,
+                activeWeaponSlot);
         }
 
         int contactsOffset = SnapshotHeaderSize + unitCount * UnitSize;

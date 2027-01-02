@@ -692,7 +692,17 @@ public sealed class WorldState : IDisposable
         bool HasSwitchedTargetThisReload = false,
         bool HasAttackGroundOrder = false,
         Vector3 AttackGroundTarget = default,
-        StructureId AttackGroundStructureId = default);
+        StructureId AttackGroundStructureId = default,
+        int SecondaryAmmo1 = 0,
+        int SecondaryReload1 = 0,
+        int SecondaryAmmo2 = 0,
+        int SecondaryReload2 = 0,
+        byte ActiveWeaponSlot = 0,
+        int RocketSalvoRemaining = 0,
+        int RocketSalvoCooldownTicks = 0,
+        Vector3 RocketSalvoTarget = default,
+        byte RocketSalvoPodToggle = 0,
+        bool SecondaryAmmoInitialized = false);
 
     public record struct UnitSmokeState(
         bool Initialized,
@@ -1169,6 +1179,9 @@ public sealed class WorldState : IDisposable
         return true;
     }
 
+    public float GetUnitSpeed(EntityId id) =>
+        _indices.TryGetValue(id, out int index) ? _storage.Get<Motion>(_entities[index]).Speed : 0f;
+
     internal bool UpdateUnitNavigation(EntityId id, Vector2 position, Vector2 target, bool active, int tick = -1, uint? supportSurface = null, float? hullHeading = null)
     {
         if (!_indices.TryGetValue(id, out int index)) return false;
@@ -1411,6 +1424,9 @@ public sealed class WorldState : IDisposable
         combat.AttackGroundStructureId = default;
         combat.PursuitDestination = default;
         combat.LastPursuitRequestTick = -1;
+        combat.RocketSalvoRemaining = 0;
+        combat.RocketSalvoCooldownTicks = 0;
+        combat.RocketSalvoTarget = default;
         return true;
     }
 
@@ -1426,6 +1442,9 @@ public sealed class WorldState : IDisposable
         combat.HasAttackGroundOrder = true;
         combat.AttackGroundTarget = targetPoint;
         combat.AttackGroundStructureId = targetStructure;
+        combat.RocketSalvoRemaining = 0;
+        combat.RocketSalvoCooldownTicks = 0;
+        combat.RocketSalvoTarget = default;
         combat.Status = AttackExecutionStatus.None;
         return true;
     }
@@ -1435,6 +1454,12 @@ public sealed class WorldState : IDisposable
         if (!_indices.TryGetValue(id, out int index)) return false;
         ref CombatState combat = ref _storage.Get<CombatState>(_entities[index]);
         combat.Stance = stance;
+        if (stance == FireStance.HoldFire)
+        {
+            combat.RocketSalvoRemaining = 0;
+            combat.RocketSalvoCooldownTicks = 0;
+            combat.RocketSalvoTarget = default;
+        }
         return true;
     }
 
@@ -1514,6 +1539,18 @@ public sealed class WorldState : IDisposable
             hash = Mix(hash, (ulong)combat.CurrentHealth);
             hash = Mix(hash, (ulong)combat.Ammunition);
             hash = Mix(hash, (ulong)combat.ReloadTicksRemaining);
+            hash = Mix(hash, (ulong)combat.SecondaryAmmo1);
+            hash = Mix(hash, (ulong)combat.SecondaryReload1);
+            hash = Mix(hash, (ulong)combat.SecondaryAmmo2);
+            hash = Mix(hash, (ulong)combat.SecondaryReload2);
+            hash = Mix(hash, combat.ActiveWeaponSlot);
+            hash = Mix(hash, (ulong)combat.RocketSalvoRemaining);
+            hash = Mix(hash, (ulong)combat.RocketSalvoCooldownTicks);
+            hash = MixFloat(hash, combat.RocketSalvoTarget.X);
+            hash = MixFloat(hash, combat.RocketSalvoTarget.Y);
+            hash = MixFloat(hash, combat.RocketSalvoTarget.Z);
+            hash = Mix(hash, combat.RocketSalvoPodToggle);
+            hash = Mix(hash, combat.SecondaryAmmoInitialized ? 1UL : 0UL);
             hash = MixFloat(hash, combat.TurretYaw);
             hash = MixFloat(hash, combat.HullHeading);
             if (_garrisonedIn.TryGetValue(id.Id, out GarrisonMembership gm))

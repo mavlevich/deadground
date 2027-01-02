@@ -233,6 +233,9 @@ internal sealed partial class SelectionCard : PanelContainer
     private ushort _cachedSingleDef;
     private ushort _cachedSingleHealth;
     private ushort _cachedSingleAmmo;
+    private ushort _cachedSingleSecondaryAmmo1;
+    private ushort _cachedSingleSecondaryAmmo2;
+    private byte _cachedSingleActiveWeaponSlot;
     private ushort _cachedSingleReloadTicks;
     private AttackExecutionStatus _cachedSingleAttackStatus;
     private ContactId _cachedSingleTargetContact;
@@ -300,6 +303,9 @@ internal sealed partial class SelectionCard : PanelContainer
             _cachedSingleDef == ownUnit.Definition &&
             _cachedSingleHealth == ownUnit.Health &&
             _cachedSingleAmmo == ownUnit.Ammunition &&
+            _cachedSingleSecondaryAmmo1 == ownUnit.SecondaryAmmo1 &&
+            _cachedSingleSecondaryAmmo2 == ownUnit.SecondaryAmmo2 &&
+            _cachedSingleActiveWeaponSlot == ownUnit.ActiveWeaponSlot &&
             _cachedSingleReloadTicks == ownUnit.ReloadTicksRemaining &&
             _cachedSingleAttackStatus == ownUnit.AttackStatus &&
             _cachedSingleTargetContact == ownUnit.TargetContactId &&
@@ -327,6 +333,9 @@ internal sealed partial class SelectionCard : PanelContainer
         _cachedSingleDef = ownUnit.Definition;
         _cachedSingleHealth = ownUnit.Health;
         _cachedSingleAmmo = ownUnit.Ammunition;
+        _cachedSingleSecondaryAmmo1 = ownUnit.SecondaryAmmo1;
+        _cachedSingleSecondaryAmmo2 = ownUnit.SecondaryAmmo2;
+        _cachedSingleActiveWeaponSlot = ownUnit.ActiveWeaponSlot;
         _cachedSingleReloadTicks = ownUnit.ReloadTicksRemaining;
         _cachedSingleAttackStatus = ownUnit.AttackStatus;
         _cachedSingleTargetContact = ownUnit.TargetContactId;
@@ -404,10 +413,25 @@ internal sealed partial class SelectionCard : PanelContainer
         }
 
         WeaponData? ownWeapon = def?.Weapon is null ? null : FindWeapon(def.Weapon);
-        int reloadDuration = ownWeapon is null ? 0 : ownWeapon.ReloadDurationTicks > 0
-            ? ownWeapon.ReloadDurationTicks : (int)Math.Round(ownWeapon.ReloadSeconds / Simulation.TickSeconds);
+        WeaponData? activeWeaponData = ownWeapon;
+        if (def?.SecondaryWeapons is { Length: > 0 })
+        {
+            if (ownUnit.ActiveWeaponSlot == 1 && ownUnit.SecondaryAmmo1 > 0)
+                activeWeaponData = FindWeapon(def.SecondaryWeapons[0]) ?? ownWeapon;
+            else if (ownUnit.ActiveWeaponSlot == 2 && def.SecondaryWeapons.Length > 1 && ownUnit.SecondaryAmmo2 > 0)
+                activeWeaponData = FindWeapon(def.SecondaryWeapons[1]) ?? ownWeapon;
+            else if (ownUnit.Ammunition == 0)
+            {
+                if (ownUnit.SecondaryAmmo1 > 0)
+                    activeWeaponData = FindWeapon(def.SecondaryWeapons[0]) ?? ownWeapon;
+                else if (def.SecondaryWeapons.Length > 1 && ownUnit.SecondaryAmmo2 > 0)
+                    activeWeaponData = FindWeapon(def.SecondaryWeapons[1]) ?? ownWeapon;
+            }
+        }
+        int reloadDuration = activeWeaponData is null ? 0 : activeWeaponData.ReloadDurationTicks > 0
+            ? activeWeaponData.ReloadDurationTicks : (int)Math.Round(activeWeaponData.ReloadSeconds / Simulation.TickSeconds);
         WeaponReadinessPresentation readiness = WeaponReadinessPresentation.From(
-            def?.Weapon is not null, ownUnit.Ammunition, ownUnit.ReloadTicksRemaining, reloadDuration);
+            def?.Weapon is not null, ownUnit.TotalAmmunition, ownUnit.ReloadTicksRemaining, reloadDuration);
         _bars.Visible = true;
         _bars.Update(ownUnit.Health / (float)Math.Max(1, maxHealth), readiness);
         _readinessLabel.Visible = readiness.State != WeaponReadinessState.Unarmed;
@@ -430,11 +454,33 @@ internal sealed partial class SelectionCard : PanelContainer
             {
                 _readinessLabel.Text = $"RELOADING {reloadSec.ToString("0.0", CultureInfo.InvariantCulture)}s";
             }
-            _line2Label.Text = $"{weaponName}: {ownUnit.Ammunition} / {maxAmmo}";
-            _line2Label.TooltipText = ownWeapon is not null && ownWeapon.Range > 0f
-                ? $"{weaponName} (Range {ownWeapon.Range:F0}m)"
-                : weaponName;
-            SetLabelColor(_line2Label, ownUnit.Ammunition == 0 ? HudTheme.Danger : HudTheme.Text);
+
+            if (def.SecondaryWeapons is { Length: > 0 })
+            {
+                WeaponData? sec1 = FindWeapon(def.SecondaryWeapons[0]);
+                int sec1Max = sec1?.AmmoCapacity ?? 0;
+                string sec1Short = sec1 is not null ? FormatShortWeaponTag(sec1.Id) : def.SecondaryWeapons[0];
+                string line = $"ATGM {ownUnit.Ammunition}/{maxAmmo} | {sec1Short} {ownUnit.SecondaryAmmo1}/{sec1Max}";
+                if (def.SecondaryWeapons.Length > 1)
+                {
+                    WeaponData? sec2 = FindWeapon(def.SecondaryWeapons[1]);
+                    int sec2Max = sec2?.AmmoCapacity ?? 0;
+                    string sec2Short = sec2 is not null ? FormatShortWeaponTag(sec2.Id) : def.SecondaryWeapons[1];
+                    line = $"{line} | {sec2Short} {ownUnit.SecondaryAmmo2}/{sec2Max}";
+                }
+                _line2Label.Text = line;
+                _line2Label.TooltipText = $"{weaponName} ({ownWeapon?.Range ?? 0f:F0}m)";
+                bool allEmpty = ownUnit.Ammunition == 0 && ownUnit.SecondaryAmmo1 == 0 && ownUnit.SecondaryAmmo2 == 0;
+                SetLabelColor(_line2Label, allEmpty ? HudTheme.Danger : HudTheme.Text);
+            }
+            else
+            {
+                _line2Label.Text = $"{weaponName}: {ownUnit.Ammunition} / {maxAmmo}";
+                _line2Label.TooltipText = ownWeapon is not null && ownWeapon.Range > 0f
+                    ? $"{weaponName} (Range {ownWeapon.Range:F0}m)"
+                    : weaponName;
+                SetLabelColor(_line2Label, ownUnit.Ammunition == 0 ? HudTheme.Danger : HudTheme.Text);
+            }
         }
 
         // Server-reported attack and navigation status
@@ -514,12 +560,12 @@ internal sealed partial class SelectionCard : PanelContainer
                 continue;
             }
             stateHash = unchecked(stateHash * 31 + u.Health);
-            stateHash = unchecked(stateHash * 31 + (u.Ammunition == 0 ? 1u : 2u));
+            stateHash = unchecked(stateHash * 31 + (u.TotalAmmunition == 0 ? 1u : 2u));
 
             UnitDefinition? def = u.Definition < _catalog.Units.Length ? _catalog.Units[u.Definition] : null;
             int maxHp = def?.MaxHealth ?? 100;
             if (u.Health < maxHp) damaged++;
-            if (def?.Weapon is not null && u.Ammunition == 0) emptyAmmo++;
+            if (def?.Weapon is not null && u.TotalAmmunition == 0) emptyAmmo++;
 
             string cls = def?.Classification ?? string.Empty;
             if (cls.Equals("tank", StringComparison.OrdinalIgnoreCase)) tanks++;
@@ -657,7 +703,7 @@ internal sealed partial class SelectionCard : PanelContainer
             string shortName = FormatShortUnitName(def, u.Id);
             int maxHp = def?.MaxHealth ?? 100;
             int hpPct = maxHp > 0 ? (int)(u.Health * 100f / maxHp) : 0;
-            bool outOfAmmo = def?.Weapon is not null && u.Ammunition == 0;
+            bool outOfAmmo = def?.Weapon is not null && u.TotalAmmunition == 0;
 
             Button chip = _rosterChips[slot];
             _rosterChipIds[slot] = id;
@@ -919,6 +965,17 @@ internal sealed partial class SelectionCard : PanelContainer
         "sam_9m37" => "9M37M IR SAM",
         "sam_mim72c" => "MIM-72C IR SAM",
         "autocannon_20mm_m168" => "20mm M168 Vulcan",
+        "atgm_9m17p_falanga" => "9M17P Falanga ATGM",
+        "rocket_57mm_s5m" => "UB-32 57mm S-5M Rockets",
+        "mg_12_7mm_yakb" => "12.7mm YakB-12.7 Rotary",
+        _ => id
+    };
+
+    private static string FormatShortWeaponTag(string id) => id switch
+    {
+        "atgm_9m17p_falanga" => "Falanga",
+        "rocket_57mm_s5m" => "S-5M",
+        "mg_12_7mm_yakb" => "YakB",
         _ => id
     };
 

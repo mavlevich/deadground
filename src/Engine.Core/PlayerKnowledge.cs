@@ -171,6 +171,25 @@ public sealed class PlayerKnowledge
 
             if (world.TryGetCombatState(unit.Id, out WorldState.CombatState combat))
             {
+                int activeReload = combat.ActiveWeaponSlot switch
+                {
+                    1 => combat.SecondaryReload1,
+                    2 => combat.SecondaryReload2,
+                    _ => combat.ReloadTicksRemaining
+                };
+                int activeAmmo = combat.ActiveWeaponSlot switch
+                {
+                    1 => combat.SecondaryAmmo1,
+                    2 => combat.SecondaryAmmo2,
+                    _ => combat.Ammunition
+                };
+                if (activeAmmo == 0)
+                {
+                    if (combat.SecondaryAmmo1 > 0) activeReload = combat.SecondaryReload1;
+                    else if (combat.SecondaryAmmo2 > 0) activeReload = combat.SecondaryReload2;
+                    else if (combat.Ammunition > 0) activeReload = combat.ReloadTicksRemaining;
+                }
+
                 _ownUnits[count++] = new OwnUnitObservation(
                     unit.Id,
                     unit.Definition,
@@ -179,7 +198,7 @@ public sealed class PlayerKnowledge
                     navStatus,
                     (ushort)Math.Clamp(combat.CurrentHealth, 0, ushort.MaxValue),
                     (ushort)Math.Clamp(combat.Ammunition, 0, ushort.MaxValue),
-                    (ushort)Math.Clamp(combat.ReloadTicksRemaining, 0, ushort.MaxValue),
+                    (ushort)Math.Clamp(activeReload, 0, ushort.MaxValue),
                     (containerId.Value != 0 || slungById.Value != 0) ? AttackExecutionStatus.None : combat.Status,
                     (containerId.Value != 0 || slungById.Value != 0) ? default : combat.TargetContactId,
                     combat.Stance,
@@ -211,7 +230,10 @@ public sealed class PlayerKnowledge
                     garrisonSlotKind,
                     bridgeLayerPhase,
                     bridgeLayerProgress,
-                    deployedBridgeId);
+                    deployedBridgeId,
+                    (ushort)Math.Clamp(combat.SecondaryAmmo1, 0, ushort.MaxValue),
+                    (ushort)Math.Clamp(combat.SecondaryAmmo2, 0, ushort.MaxValue),
+                    combat.ActiveWeaponSlot);
             }
             else
             {

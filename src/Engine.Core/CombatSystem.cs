@@ -518,13 +518,301 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
 
     private static bool IsAllowedForAutoFire(WeaponDefinition weapon, ContactClassification classification)
     {
-        // Anti-tank rocket gunners carry limited shaped-charge rounds and conserve them for
-        // vehicles and low-flying helicopters during autonomous fire; explicit orders still obey.
-        if (weapon.IsAntiTankRocket && classification == ContactClassification.Infantry)
+        // Anti-tank rockets and ATGMs carry limited shaped-charge warheads and conserve them for
+        // vehicles and helicopters during autonomous fire; explicit orders still obey.
+        if ((weapon.IsAntiTankRocket || weapon.IsAntiTankGuidedMissile) && classification == ContactClassification.Infantry)
         {
             return false;
         }
         return true;
+    }
+
+    private static bool EnsureSecondaryAmmoInitialized(in UnitCombatProfile profile, ref WorldState.CombatState cs)
+    {
+        if (!profile.HasSecondaryWeapons || cs.SecondaryAmmoInitialized)
+            return false;
+
+        cs.SecondaryAmmo1 = profile.GetWeaponSlot(1)?.AmmoCapacity ?? 0;
+        cs.SecondaryAmmo2 = profile.GetWeaponSlot(2)?.AmmoCapacity ?? 0;
+        cs.SecondaryReload1 = 0;
+        cs.SecondaryReload2 = 0;
+        cs.SecondaryAmmoInitialized = true;
+        return true;
+    }
+
+    private static int GetSlotAmmo(in WorldState.CombatState cs, int slot) => slot switch
+    {
+        0 => cs.Ammunition,
+        1 => cs.SecondaryAmmo1,
+        2 => cs.SecondaryAmmo2,
+        _ => 0
+    };
+
+    private static int GetSlotReload(in WorldState.CombatState cs, int slot) => slot switch
+    {
+        0 => cs.ReloadTicksRemaining,
+        1 => cs.SecondaryReload1,
+        2 => cs.SecondaryReload2,
+        _ => 0
+    };
+
+    private static void ConsumeSlotAmmoAndStartReload(ref WorldState.CombatState cs, int slot, int consumed, int reloadTicks)
+    {
+        switch (slot)
+        {
+            case 0:
+                cs.Ammunition = Math.Max(0, cs.Ammunition - consumed);
+                cs.ReloadTicksRemaining = reloadTicks;
+                break;
+            case 1:
+                cs.SecondaryAmmo1 = Math.Max(0, cs.SecondaryAmmo1 - consumed);
+                cs.SecondaryReload1 = reloadTicks;
+                break;
+            case 2:
+                cs.SecondaryAmmo2 = Math.Max(0, cs.SecondaryAmmo2 - consumed);
+                cs.SecondaryReload2 = reloadTicks;
+                break;
+        }
+        cs.ActiveWeaponSlot = (byte)slot;
+    }
+
+    private static bool HasAnyAmmo(in WorldState.CombatState cs, in UnitCombatProfile profile)
+    {
+        int count = profile.WeaponSlotCount;
+        for (int s = 0; s < count; s++)
+        {
+            if (GetSlotAmmo(in cs, s) > 0)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool CanAnyWeaponEngageTargetAltitude(in UnitCombatProfile profile, WorldState world, EntityId targetId)
+    {
+        int count = profile.WeaponSlotCount;
+        for (int s = 0; s < count; s++)
+        {
+            WeaponDefinition? w = profile.GetWeaponSlot(s);
+            if (w is not null && !w.IsIndirectFire && CanEngageTargetAltitude(w, world, targetId))
+                return true;
+        }
+        return false;
+    }
+
+    private static float ScoreWeaponSlotForTarget(
+        WeaponDefinition weapon,
+        ContactClassification classification,
+        float distance,
+        bool isExplicitOrder,
+        bool isReady)
+    {
+        float score = 100f;
+        if (weapon.IsAntiTankGuidedMissile)
+        {
+            score = classification switch
+            {
+                ContactClassification.Tank => 620f,
+                ContactClassification.AntiAir => distance > 900f ? 520f : 380f,
+                ContactClassification.Artillery => distance > 900f ? 500f : 360f,
+                ContactClassification.Apc => distance > 900f ? 480f : 320f,
+                ContactClassification.Command => distance > 900f ? 450f : 300f,
+                ContactClassification.Infantry => isExplicitOrder ? 40f : -1000f,
+                _ => distance > 900f ? 320f : 180f
+            };
+        }
+        else if (weapon.IsUnguidedAirRocket)
+        {
+            score = classification switch
+            {
+                ContactClassification.Infantry => 520f,
+                ContactClassification.AntiAir => 440f,
+                ContactClassification.Artillery => 440f,
+                ContactClassification.Apc => 420f,
+                ContactClassification.Recon => 420f,
+                ContactClassification.Command => 400f,
+                ContactClassification.Tank => 260f,
+                _ => 340f
+            };
+        }
+        else
+        {
+            // Nose rotary gun / autocannon / machine gun
+            score = classification switch
+            {
+                ContactClassification.Helicopter => 560f,
+                ContactClassification.Infantry => 410f,
+                ContactClassification.Recon => 390f,
+                ContactClassification.Apc => 310f,
+                ContactClassification.AntiAir => 280f,
+                ContactClassification.Tank => 90f,
+                _ => 240f
+            };
+        }
+
+        if (isReady)
+            score += 65f;
+        return score;
+    }
+
+    private bool TrySelectWeaponForTarget(
+        UnitState attacker,
+        in UnitCombatProfile profile,
+        in WorldState.CombatState cs,
+        ContactObservation contact,
+        UnitState targetUnit,
+        float distance,
+        bool isExplicitOrder,
+        bool requireInRange,
+        WorldState world,
+        out int bestSlot,
+        out WeaponDefinition bestWeapon)
+    {
+        bestSlot = 0;
+        bestWeapon = profile.Weapon!;
+        if (!profile.HasSecondaryWeapons)
+        {
+            if (requireInRange)
+            {
+                if (distance > bestWeapon.Range + RangeToleranceMargin)
+                    return false;
+                if (bestWeapon.IsGuidedMissile && distance < bestWeapon.MinRange)
+                    return false;
+            }
+            return CanEngageTargetAltitude(bestWeapon, world, targetUnit.Id);
+        }
+
+        int slotCount = profile.WeaponSlotCount;
+        float bestScore = float.NegativeInfinity;
+        int chosen = -1;
+        WeaponDefinition? chosenWeapon = null;
+
+        for (int s = 0; s < slotCount; s++)
+        {
+            WeaponDefinition? w = profile.GetWeaponSlot(s);
+            if (w is null || w.IsIndirectFire)
+                continue;
+            if (GetSlotAmmo(in cs, s) <= 0)
+                continue;
+            if (!CanEngageTargetAltitude(w, world, targetUnit.Id))
+                continue;
+
+            if (!isExplicitOrder)
+            {
+                if (!IsAllowedForAutoFire(w, contact.Classification))
+                    continue;
+                if (attacker.Moving && !w.CanFireOnMove)
+                    continue;
+                if (!CanPenetrateObservedContact(attacker.Position, w, contact, _combatCatalog))
+                    continue;
+            }
+
+            if (requireInRange)
+            {
+                if (distance > w.Range + RangeToleranceMargin)
+                    continue;
+                if ((w.IsGuidedMissile || w.IsUnguidedAirRocket) && distance < w.MinRange)
+                    continue;
+            }
+
+            float score = ScoreWeaponSlotForTarget(w, contact.Classification, distance, isExplicitOrder, GetSlotReload(in cs, s) == 0);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                chosen = s;
+                chosenWeapon = w;
+            }
+        }
+
+        if (chosen >= 0 && chosenWeapon is not null)
+        {
+            bestSlot = chosen;
+            bestWeapon = chosenWeapon;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TrySelectWeaponForAttackGround(
+        in UnitCombatProfile profile,
+        in WorldState.CombatState cs,
+        bool hasTargetStructure,
+        float distance,
+        out int bestSlot,
+        out WeaponDefinition bestWeapon)
+    {
+        bestSlot = 0;
+        bestWeapon = profile.Weapon!;
+        if (!profile.HasSecondaryWeapons)
+        {
+            if (hasTargetStructure && bestWeapon.StructuralDamage <= 0)
+                return false;
+            if (distance >= 0f && bestWeapon.MinRange > 0f && distance < bestWeapon.MinRange)
+                return false;
+            return !bestWeapon.IsIndirectFire && !bestWeapon.AirTargetsOnly && cs.Ammunition > 0;
+        }
+
+        int slotCount = profile.WeaponSlotCount;
+        float bestScore = float.NegativeInfinity;
+        int chosen = -1;
+        WeaponDefinition? chosenWeapon = null;
+
+        for (int s = 0; s < slotCount; s++)
+        {
+            WeaponDefinition? w = profile.GetWeaponSlot(s);
+            if (w is null || w.IsIndirectFire || w.AirTargetsOnly)
+                continue;
+            if (GetSlotAmmo(in cs, s) <= 0)
+                continue;
+            if (hasTargetStructure && w.StructuralDamage <= 0)
+                continue;
+            if (distance >= 0f && w.MinRange > 0f && distance < w.MinRange)
+                continue;
+
+            float score = w.IsUnguidedAirRocket ? 520f : (w.IsAntiTankGuidedMissile ? 180f : 320f);
+            if (GetSlotReload(in cs, s) == 0)
+                score += 40f;
+            if (score > bestScore)
+            {
+                bestScore = score;
+                chosen = s;
+                chosenWeapon = w;
+            }
+        }
+
+        if (chosen >= 0 && chosenWeapon is not null)
+        {
+            bestSlot = chosen;
+            bestWeapon = chosenWeapon;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool HasActiveOpticalMissileInFlight(WorldState world, EntityId shooterId)
+    {
+        int count = world.GuidedMissileCount;
+        for (int i = 0; i < count; i++)
+        {
+            ref readonly GuidedMissileState m = ref world.GetGuidedMissileRef(i);
+            if (m.ShooterId == shooterId && m.Guidance == MissileGuidanceKind.Optical)
+                return true;
+        }
+        return false;
+    }
+
+    private static void TurnAirborneHullToward(ref WorldState.CombatState cs, Vector2 attackerPos, Vector2 targetPos, float yawRateDegPerSec = 65f)
+    {
+        Vector2 delta = targetPos - attackerPos;
+        if (delta.LengthSquared() < 0.0001f)
+            return;
+
+        float desiredYaw = NormalizeYaw(MathF.Atan2(-delta.X, -delta.Y));
+        float maxStep = (yawRateDegPerSec * (MathF.PI / 180f)) * Simulation.TickSeconds;
+        float arc = ShorterArcDelta(cs.HullHeading, desiredYaw);
+        if (MathF.Abs(arc) <= maxStep)
+            cs.HullHeading = desiredYaw;
+        else
+            cs.HullHeading = NormalizeYaw(cs.HullHeading + MathF.Sign(arc) * maxStep);
     }
 
     private static float GetBaseTargetThreatScore(WeaponDefinition weapon, ContactClassification classification)
@@ -974,21 +1262,41 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
             return false;
 
         if (!world.TryGetUnit(targetEntityId, out UnitState targetUnit) || !world.AreHostile(player, targetUnit.Owner) ||
-            world.IsContained(targetEntityId) || !CanEngageTargetAltitude(attackerProfile.Weapon, world, targetEntityId))
+            world.IsContained(targetEntityId) || !CanAnyWeaponEngageTargetAltitude(attackerProfile, world, targetEntityId))
             return false;
 
         SyncSmokeContext();
 
-        // Attack orders out of range are accepted.
-        // If already within weapon range and has clear line of sight: stop moving immediately.
-        // Otherwise: drive toward target position.
+        world.TryGetCombatState(command.Unit, out WorldState.CombatState csInit);
+        EnsureSecondaryAmmoInitialized(in attackerProfile, ref csInit);
+
+        // Select best weapon for this target to determine stand-off range
         float dist = Vector2.Distance(attacker.Position, targetUnit.Position);
-        bool inRange = dist <= attackerProfile.Weapon.Range + RangeToleranceMargin;
-        bool hasClearShot = inRange && HasLineOfSightToTarget(attacker, attackerProfile.Weapon, targetUnit, world, out _, out _);
+        WeaponDefinition chosenWeapon = attackerProfile.Weapon;
+        if (TrySelectWeaponForTarget(attacker, in attackerProfile, in csInit, contact, targetUnit, dist, isExplicitOrder: true, requireInRange: true, world, out _, out WeaponDefinition inRangeWeapon))
+        {
+            chosenWeapon = inRangeWeapon;
+        }
+        else if (TrySelectWeaponForTarget(attacker, in attackerProfile, in csInit, contact, targetUnit, dist, isExplicitOrder: true, requireInRange: false, world, out _, out WeaponDefinition bestOverall))
+        {
+            chosenWeapon = bestOverall;
+        }
+
+        // Grounded attack helicopters take off before engaging
+        bool isGroundedAttackHeli = attackerProfile.HasSecondaryWeapons && world.IsAircraft(attacker.Id) && !world.IsAirborne(attacker.Id);
+        bool withinWeaponDist = dist <= chosenWeapon.Range + RangeToleranceMargin &&
+                                (!chosenWeapon.IsGuidedMissile || dist >= chosenWeapon.MinRange);
+        bool inRange = !isGroundedAttackHeli && withinWeaponDist;
+        bool hasClearShot = inRange && HasLineOfSightToTarget(attacker, chosenWeapon, targetUnit, world, out _, out _);
 
         if (inRange && hasClearShot)
         {
             StopUnitMovement(attacker, world);
+        }
+        else if (isGroundedAttackHeli && withinWeaponDist && _flight is not null &&
+                 world.TryGetFlightState(attacker.Id, out WorldState.UnitFlightState fsTakeOff))
+        {
+            _flight.OrderHelicopter(world, new HelicopterCommand(0, _currentTick, command.Unit, HelicopterOrderKind.TakeOff, fsTakeOff.DesiredBand), _currentTick);
         }
         else
         {
@@ -998,10 +1306,14 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
         // Apply validated attack order
         if (world.TryGetCombatState(command.Unit, out WorldState.CombatState cs))
         {
+            EnsureSecondaryAmmoInitialized(in attackerProfile, ref cs);
             cs.HasAttackOrder = true;
             cs.HasAttackGroundOrder = false;
             cs.AttackGroundTarget = default;
             cs.AttackGroundStructureId = default;
+            cs.RocketSalvoRemaining = 0;
+            cs.RocketSalvoCooldownTicks = 0;
+            cs.RocketSalvoTarget = default;
             cs.TargetContactId = command.Target;
             cs.TargetEntityId = targetEntityId;
             cs.Status = hasClearShot ? AttackExecutionStatus.Aiming : (inRange ? AttackExecutionStatus.Obstructed : AttackExecutionStatus.OutOfRange);
@@ -1042,10 +1354,12 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
             profile.Weapon.AirTargetsOnly)
             return false;
 
-        if (command.TargetStructure != default && profile.Weapon.StructuralDamage <= 0)
+        if (!world.TryGetCombatState(command.Unit, out WorldState.CombatState cs))
             return false;
 
-        if (!world.TryGetCombatState(command.Unit, out WorldState.CombatState cs) || cs.Ammunition <= 0)
+        EnsureSecondaryAmmoInitialized(in profile, ref cs);
+        float enqueueDist = Vector2.Distance(attacker.Position, target2D);
+        if (!TrySelectWeaponForAttackGround(in profile, in cs, command.TargetStructure != default, enqueueDist, out _, out _))
             return false;
 
         return true;
@@ -1075,7 +1389,13 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
             profile.Weapon.AirTargetsOnly)
             return false;
 
-        WeaponDefinition weapon = profile.Weapon;
+        if (!world.TryGetCombatState(command.Unit, out WorldState.CombatState csCheck))
+            return false;
+        EnsureSecondaryAmmoInitialized(in profile, ref csCheck);
+        float initialDist = Vector2.Distance(attacker.Position, target2D);
+        if (!TrySelectWeaponForAttackGround(in profile, in csCheck, command.TargetStructure != default, initialDist, out _, out WeaponDefinition weapon))
+            return false;
+
         Vector3 targetPoint = command.TargetPoint;
         StructureId targetStructure = command.TargetStructure;
         if (targetStructure != default)
@@ -1127,7 +1447,9 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
 
         SyncSmokeContext();
         float dist = Vector2.Distance(attacker.Position, target2D);
-        bool inRange = dist <= weapon.Range + RangeToleranceMargin;
+        bool isGroundedAttackHeli = profile.HasSecondaryWeapons && world.IsAircraft(attacker.Id) && !world.IsAirborne(attacker.Id);
+        bool withinWeaponDist = dist <= weapon.Range + RangeToleranceMargin && dist >= weapon.MinRange;
+        bool inRange = !isGroundedAttackHeli && withinWeaponDist;
         bool hasClearShot = inRange && HasLineOfFireToPoint(attacker, weapon, targetPoint, targetStructure, world, out _, out _);
 
         if (inRange && hasClearShot)
@@ -1136,6 +1458,11 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
             {
                 StopUnitMovement(attacker, world);
             }
+        }
+        else if (isGroundedAttackHeli && withinWeaponDist && _flight is not null &&
+                 world.TryGetFlightState(attacker.Id, out WorldState.UnitFlightState fsAgTakeOff))
+        {
+            _flight.OrderHelicopter(world, new HelicopterCommand(0, _currentTick, command.Unit, HelicopterOrderKind.TakeOff, fsAgTakeOff.DesiredBand), _currentTick);
         }
         else
         {
@@ -1204,8 +1531,9 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                 continue;
 
             WeaponDefinition weapon = profile.Weapon;
+            bool secondaryInitializedNow = EnsureSecondaryAmmoInitialized(in profile, ref cs);
 
-            // Tick-based reload decrement
+            // Tick-based reload decrement across primary and secondary weapon slots
             if (cs.ReloadTicksRemaining > 0)
             {
                 cs.ReloadTicksRemaining--;
@@ -1214,9 +1542,43 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                     world.SetCombatState(attacker.Id, cs);
                 }
             }
+            if (cs.SecondaryReload1 > 0)
+                cs.SecondaryReload1--;
+            if (cs.SecondaryReload2 > 0)
+                cs.SecondaryReload2--;
+
+            if (secondaryInitializedNow)
+                world.SetCombatState(attacker.Id, cs);
 
             if (weapon.IsIndirectFire)
             {
+                continue;
+            }
+
+            // Step any active staggered air-to-ground rocket ripple salvo (UB-32A-24 / Hydra pods)
+            if (cs.RocketSalvoRemaining > 0)
+            {
+                StepAirRocketSalvo(tick, attacker, in profile, ref cs, world);
+            }
+
+            // Grounded multi-weapon attack helicopters cannot fire air-to-ground ordnance until airborne
+            if (profile.HasSecondaryWeapons && world.IsAircraft(attacker.Id) && !world.IsAirborne(attacker.Id))
+            {
+                if (cs.HasAttackOrder || cs.HasAttackGroundOrder)
+                {
+                    if (_flight is not null &&
+                        world.TryGetFlightState(attacker.Id, out WorldState.UnitFlightState fsGround) &&
+                        fsGround.Phase == FlightPhase.Ground)
+                    {
+                        _flight.OrderHelicopter(world, new HelicopterCommand(0, tick, attacker.Id, HelicopterOrderKind.TakeOff, fsGround.DesiredBand), tick);
+                    }
+                    cs.Status = AttackExecutionStatus.OutOfRange;
+                }
+                else
+                {
+                    cs.Status = AttackExecutionStatus.None;
+                }
+                world.SetCombatState(attacker.Id, cs);
                 continue;
             }
 
@@ -1253,7 +1615,7 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                 if (!tracker.TryGetBoundEntity(cs.TargetContactId, out EntityId targetEntityId) ||
                     !world.TryGetUnit(targetEntityId, out UnitState targetUnit) ||
                     !world.AreHostile(attacker.Owner, targetUnit.Owner) ||
-                    !CanEngageTargetAltitude(weapon, world, targetEntityId))
+                    !CanAnyWeaponEngageTargetAltitude(profile, world, targetEntityId))
                 {
                     cs.HasAttackOrder = false;
                     cs.TargetContactId = default;
@@ -1267,16 +1629,40 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
 
                 cs.TargetEntityId = targetEntityId;
                 TurnWeaponToward(ref cs, in profile, attacker.Moving, attacker.Position, targetUnit.Position);
+                if (profile.HasSecondaryWeapons && world.IsAircraft(attacker.Id) && !attacker.Moving)
+                {
+                    TurnAirborneHullToward(ref cs, attacker.Position, targetUnit.Position);
+                }
 
                 float dist = Vector2.Distance(attacker.Position, targetUnit.Position);
 
-                // Check if within weapon range
-                if (dist <= weapon.Range + RangeToleranceMargin &&
-                    (!weapon.IsGuidedMissile || dist >= weapon.MinRange))
+                // Pick best weapon slot for this target (or single primary weapon for standard units)
+                int activeSlot = 0;
+                WeaponDefinition activeWeapon = weapon;
+                bool hasEligibleInRange = TrySelectWeaponForTarget(
+                    attacker, in profile, in cs, contact, targetUnit, dist,
+                    isExplicitOrder: true, requireInRange: true, world,
+                    out int selSlot, out WeaponDefinition selWeapon);
+                if (hasEligibleInRange)
                 {
-                    if (HasLineOfSightToTarget(attacker, weapon, targetUnit, world, out Vector3 hitPoint, out Vector3 muzzlePos))
+                    activeSlot = selSlot;
+                    activeWeapon = selWeapon;
+                }
+                else if (profile.HasSecondaryWeapons && !HasAnyAmmo(in cs, in profile))
+                {
+                    cs.Status = AttackExecutionStatus.NoAmmo;
+                    world.SetCombatState(attacker.Id, cs);
+                    continue;
+                }
+
+                // Check if within weapon range
+                if (hasEligibleInRange &&
+                    dist <= activeWeapon.Range + RangeToleranceMargin &&
+                    (!activeWeapon.IsGuidedMissile || dist >= activeWeapon.MinRange))
+                {
+                    if (HasLineOfSightToTarget(attacker, activeWeapon, targetUnit, world, out Vector3 hitPoint, out Vector3 muzzlePos))
                     {
-                        if (weapon.IsGuidedMissile || WeaponPresentation.IsRotaryAutocannon(weapon.PresentationId))
+                        if (activeWeapon.IsGuidedMissile || WeaponPresentation.IsRotaryAutocannon(activeWeapon.PresentationId))
                         {
                             UpdateGuidedLauncherPitch(world, attacker.Id, muzzlePos, hitPoint);
                         }
@@ -1289,22 +1675,28 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
 
                         cs.PursuitDestination = Vector2.Zero;
                         cs.LastPursuitRequestTick = -1;
+                        cs.ActiveWeaponSlot = (byte)activeSlot;
 
-                        if (cs.Ammunition <= 0)
+                        if (GetSlotAmmo(in cs, activeSlot) <= 0)
                         {
                             cs.Status = AttackExecutionStatus.NoAmmo;
                             world.SetCombatState(attacker.Id, cs);
                             continue;
                         }
 
-                        if (cs.ReloadTicksRemaining > 0)
+                        if (GetSlotReload(in cs, activeSlot) > 0 ||
+                            (activeWeapon.IsAntiTankGuidedMissile && activeWeapon.GuidanceKind == MissileGuidanceKind.Optical &&
+                             HasActiveOpticalMissileInFlight(world, attacker.Id)))
                         {
                             cs.Status = AttackExecutionStatus.Aiming;
                             world.SetCombatState(attacker.Id, cs);
                             continue;
                         }
 
-                        if (!IsTurretAligned(cs.TurretYaw, attacker.Position, targetUnit.Position))
+                        bool aligned = (activeWeapon.IsAntiTankGuidedMissile || activeWeapon.IsUnguidedAirRocket) && world.IsAircraft(attacker.Id)
+                            ? IsTurretAligned(cs.HullHeading, attacker.Position, targetUnit.Position)
+                            : IsTurretAligned(cs.TurretYaw, attacker.Position, targetUnit.Position);
+                        if (!aligned)
                         {
                             cs.Status = AttackExecutionStatus.Aiming;
                             world.SetCombatState(attacker.Id, cs);
@@ -1321,7 +1713,7 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                         }
 
                         // Fire shot!
-                        ExecuteShot(tick, attacker, weapon, targetUnit, muzzlePos, hitPoint, ref cs, world);
+                        ExecuteShot(tick, attacker, activeWeapon, targetUnit, muzzlePos, hitPoint, ref cs, world, activeSlot);
                         continue;
                     }
                     else
@@ -1358,6 +1750,8 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                 Vector3 currentHitPoint = Vector3.Zero;
                 Vector3 currentMuzzlePos = Vector3.Zero;
                 ContactObservation retainedContact = default;
+                int activeSlot = 0;
+                WeaponDefinition activeWeapon = weapon;
 
                 if (cs.Stance != FireStance.HoldFire && cs.TargetContactId.Value != 0 && cs.TargetEntityId.Value != 0)
                 {
@@ -1367,16 +1761,22 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                         boundId.Value == cs.TargetEntityId.Value &&
                         world.TryGetUnit(cs.TargetEntityId, out UnitState currentTargetUnit) &&
                         world.AreHostile(attacker.Owner, currentTargetUnit.Owner) &&
-                        CanEngageTargetAltitude(weapon, world, cs.TargetEntityId) &&
-                        IsAllowedForAutoFire(weapon, currentContact.Classification) &&
-                        Vector2.Distance(attacker.Position, currentTargetUnit.Position) <= weapon.Range + RangeToleranceMargin &&
-                        (!weapon.IsGuidedMissile || Vector2.Distance(attacker.Position, currentTargetUnit.Position) >= weapon.MinRange) &&
-                        (cs.Stance != FireStance.ReturnFire || (cs.LastTookFireAttacker.Value != 0 && cs.TargetEntityId.Value == cs.LastTookFireAttacker.Value)) &&
-                        CanPenetrateObservedContact(attacker.Position, weapon, currentContact, _combatCatalog) &&
-                        HasLineOfSightToTarget(attacker, weapon, currentTargetUnit, world, out currentHitPoint, out currentMuzzlePos))
+                        (cs.Stance != FireStance.ReturnFire || (cs.LastTookFireAttacker.Value != 0 && cs.TargetEntityId.Value == cs.LastTookFireAttacker.Value)))
                     {
-                        targetRetained = true;
-                        retainedContact = currentContact;
+                        float retDist = Vector2.Distance(attacker.Position, currentTargetUnit.Position);
+                        bool slotOk = profile.HasSecondaryWeapons
+                            ? TrySelectWeaponForTarget(attacker, in profile, in cs, currentContact, currentTargetUnit, retDist, isExplicitOrder: false, requireInRange: true, world, out activeSlot, out activeWeapon)
+                            : (CanEngageTargetAltitude(weapon, world, cs.TargetEntityId) &&
+                               IsAllowedForAutoFire(weapon, currentContact.Classification) &&
+                               retDist <= weapon.Range + RangeToleranceMargin &&
+                               (!weapon.IsGuidedMissile || retDist >= weapon.MinRange) &&
+                               CanPenetrateObservedContact(attacker.Position, weapon, currentContact, _combatCatalog));
+
+                        if (slotOk && HasLineOfSightToTarget(attacker, activeWeapon, currentTargetUnit, world, out currentHitPoint, out currentMuzzlePos))
+                        {
+                            targetRetained = true;
+                            retainedContact = currentContact;
+                        }
                     }
                 }
                 if (!targetRetained && cs.TargetContactId.Value != 0)
@@ -1387,7 +1787,10 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                     cs.HasSwitchedTargetThisReload = false;
                 }
 
-                if (cs.Stance == FireStance.HoldFire || (attacker.Moving && !weapon.CanFireOnMove))
+                bool canAnyMoveFire = profile.HasSecondaryWeapons
+                    ? (weapon.CanFireOnMove || (profile.GetWeaponSlot(1)?.CanFireOnMove == true) || (profile.GetWeaponSlot(2)?.CanFireOnMove == true))
+                    : weapon.CanFireOnMove;
+                if (cs.Stance == FireStance.HoldFire || (attacker.Moving && !canAnyMoveFire))
                 {
                     // Units on HoldFire or with unstabilized weapons cannot fire while moving.
                     // A unit driving off keeps its gun on the target it was engaging while valid;
@@ -1401,9 +1804,14 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                 }
 
                 // Auto-fire target selection and threat/overkill-aware re-evaluation
+                bool anySlotReady = profile.HasSecondaryWeapons
+                    ? ((cs.ReloadTicksRemaining == 0 && cs.Ammunition > 0) ||
+                       (cs.SecondaryReload1 == 0 && cs.SecondaryAmmo1 > 0) ||
+                       (cs.SecondaryReload2 == 0 && cs.SecondaryAmmo2 > 0))
+                    : (cs.ReloadTicksRemaining == 0 && cs.Ammunition > 0);
                 bool shouldScan = !targetRetained
-                    ? (cs.ReloadTicksRemaining == 0 && cs.Ammunition > 0)
-                    : (cs.ReloadTicksRemaining == 0 && cs.Ammunition > 0 && !cs.HasSwitchedTargetThisReload);
+                    ? anySlotReady
+                    : (anySlotReady && !cs.HasSwitchedTargetThisReload);
 
                 if (!targetRetained && !shouldScan)
                 {
@@ -1419,7 +1827,7 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                     {
                         float retainedDist = Vector2.Distance(attacker.Position, retainedContact.Position);
                         currentScore = ComputeAutoFireTargetScore(
-                            attacker, weapon, in cs, retainedContact, cs.TargetEntityId, retainedDist, world);
+                            attacker, activeWeapon, in cs, retainedContact, cs.TargetEntityId, retainedDist, world);
                     }
 
                     float bestScore = targetRetained ? currentScore + AutoFireSwitchHysteresis : float.NegativeInfinity;
@@ -1428,6 +1836,8 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                     Vector3 bestHit = Vector3.Zero;
                     Vector3 bestMuzzle = Vector3.Zero;
                     Vector2 bestCandidatePos = Vector2.Zero;
+                    int bestSlotFound = activeSlot;
+                    WeaponDefinition bestWeaponFound = activeWeapon;
 
                     ReadOnlySpan<ContactObservation> contacts = tracker.Contacts;
                     for (int c = 0; c < contacts.Length; c++)
@@ -1446,32 +1856,39 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                             continue;
                         }
 
-                        if (!CanEngageTargetAltitude(weapon, world, candidateEntityId))
-                            continue;
-
-                        if (!IsAllowedForAutoFire(weapon, candidate.Classification))
-                            continue;
-
-                        float distToCandidate = Vector2.Distance(attacker.Position, candidateUnit.Position);
-                        if (distToCandidate > weapon.Range + RangeToleranceMargin)
-                            continue;
-                        if (weapon.IsGuidedMissile && distToCandidate < weapon.MinRange)
-                            continue;
-
                         if (cs.Stance == FireStance.ReturnFire && (cs.LastTookFireAttacker.Value == 0 || candidateEntityId.Value != cs.LastTookFireAttacker.Value))
                             continue;
 
-                        if (!CanPenetrateObservedContact(attacker.Position, weapon, candidate, _combatCatalog))
-                            continue;
+                        float distToCandidate = Vector2.Distance(attacker.Position, candidateUnit.Position);
+                        int candSlot = 0;
+                        WeaponDefinition candWeapon = weapon;
+                        if (profile.HasSecondaryWeapons)
+                        {
+                            if (!TrySelectWeaponForTarget(attacker, in profile, in cs, candidate, candidateUnit, distToCandidate, isExplicitOrder: false, requireInRange: true, world, out candSlot, out candWeapon))
+                                continue;
+                        }
+                        else
+                        {
+                            if (!CanEngageTargetAltitude(weapon, world, candidateEntityId))
+                                continue;
+                            if (!IsAllowedForAutoFire(weapon, candidate.Classification))
+                                continue;
+                            if (distToCandidate > weapon.Range + RangeToleranceMargin)
+                                continue;
+                            if (weapon.IsGuidedMissile && distToCandidate < weapon.MinRange)
+                                continue;
+                            if (!CanPenetrateObservedContact(attacker.Position, weapon, candidate, _combatCatalog))
+                                continue;
+                        }
 
-                        if (!HasLineOfSightToTarget(attacker, weapon, candidateUnit, world, out Vector3 candHit, out Vector3 candMuzzle))
+                        if (!HasLineOfSightToTarget(attacker, candWeapon, candidateUnit, world, out Vector3 candHit, out Vector3 candMuzzle))
                             continue;
 
                         if (ComputeVisibleShare(attacker, candidateUnit, world) <= 0f)
                             continue;
 
                         float score = ComputeAutoFireTargetScore(
-                            attacker, weapon, in cs, candidate, candidateEntityId, distToCandidate, world);
+                            attacker, candWeapon, in cs, candidate, candidateEntityId, distToCandidate, world);
 
                         bool isBetter = score > bestScore + 0.001f ||
                             (bestContactId.Value != 0 && MathF.Abs(score - bestScore) <= 0.001f && candidate.Id.Value < bestContactId.Value);
@@ -1484,6 +1901,8 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                             bestHit = candHit;
                             bestMuzzle = candMuzzle;
                             bestCandidatePos = candidateUnit.Position;
+                            bestSlotFound = candSlot;
+                            bestWeaponFound = candWeapon;
                         }
                     }
 
@@ -1499,6 +1918,8 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                         targetRetained = true;
                         currentHitPoint = bestHit;
                         currentMuzzlePos = bestMuzzle;
+                        activeSlot = bestSlotFound;
+                        activeWeapon = bestWeaponFound;
                         if (bestEntityId != cs.LastTargetEntityId)
                         {
                             cs.ConsecutiveShotsOnTarget = 0;
@@ -1513,26 +1934,39 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                     ActiveAttackersCount++;
                     world.TryGetUnit(cs.TargetEntityId, out UnitState targetUnit);
                     TurnWeaponToward(ref cs, in profile, attacker.Moving, attacker.Position, targetUnit.Position);
-                    if (weapon.IsGuidedMissile || WeaponPresentation.IsRotaryAutocannon(weapon.PresentationId))
+                    if (profile.HasSecondaryWeapons && world.IsAircraft(attacker.Id) && !attacker.Moving)
+                    {
+                        TurnAirborneHullToward(ref cs, attacker.Position, targetUnit.Position);
+                    }
+                    if (activeWeapon.IsGuidedMissile || WeaponPresentation.IsRotaryAutocannon(activeWeapon.PresentationId))
                     {
                         UpdateGuidedLauncherPitch(world, attacker.Id, currentMuzzlePos, currentHitPoint);
                     }
 
-                    if (cs.Ammunition <= 0)
+                    cs.ActiveWeaponSlot = (byte)activeSlot;
+
+                    if (GetSlotAmmo(in cs, activeSlot) <= 0)
                     {
                         cs.Status = AttackExecutionStatus.NoAmmo;
                         world.SetCombatState(attacker.Id, cs);
                         continue;
                     }
 
-                    if (cs.ReloadTicksRemaining > 0)
+                    if (GetSlotReload(in cs, activeSlot) > 0 ||
+                        (activeWeapon.IsAntiTankGuidedMissile && activeWeapon.GuidanceKind == MissileGuidanceKind.Optical &&
+                         HasActiveOpticalMissileInFlight(world, attacker.Id)))
                     {
                         cs.Status = AttackExecutionStatus.Aiming;
                         world.SetCombatState(attacker.Id, cs);
                         continue;
                     }
 
-                    if (!IsTurretAligned(cs.TurretYaw, attacker.Position, targetUnit.Position))
+                    bool aligned = (activeWeapon.IsAntiTankGuidedMissile || activeWeapon.IsUnguidedAirRocket) && world.IsAircraft(attacker.Id)
+                        ? (attacker.Moving
+                            ? MathF.Abs(ShorterArcDelta(cs.HullHeading, NormalizeYaw(MathF.Atan2(-(targetUnit.Position.X - attacker.Position.X), -(targetUnit.Position.Y - attacker.Position.Y))))) <= 0.45f
+                            : IsTurretAligned(cs.HullHeading, attacker.Position, targetUnit.Position))
+                        : IsTurretAligned(cs.TurretYaw, attacker.Position, targetUnit.Position);
+                    if (!aligned)
                     {
                         cs.Status = AttackExecutionStatus.Aiming;
                         world.SetCombatState(attacker.Id, cs);
@@ -1548,7 +1982,7 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                     }
 
                     // Fire auto-fire shot!
-                    ExecuteShot(tick, attacker, weapon, targetUnit, currentMuzzlePos, currentHitPoint, ref cs, world);
+                    ExecuteShot(tick, attacker, activeWeapon, targetUnit, currentMuzzlePos, currentHitPoint, ref cs, world, activeSlot);
                     continue;
                 }
                 else
@@ -1640,17 +2074,25 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
         Vector3 muzzlePos,
         Vector3 hitPoint,
         ref WorldState.CombatState cs,
-        WorldState world)
+        WorldState world,
+        int weaponSlot = 0)
     {
-        if (cs.Ammunition <= 0)
+        int slotAmmo = GetSlotAmmo(in cs, weaponSlot);
+        if (slotAmmo <= 0)
         {
             cs.Status = AttackExecutionStatus.NoAmmo;
             world.SetCombatState(attacker.Id, cs);
             return;
         }
 
+        if (weapon.IsUnguidedAirRocket)
+        {
+            ExecuteAirRocketSalvoStart(tick, attacker, weapon, hitPoint, ref cs, world, weaponSlot);
+            return;
+        }
+
         int burstRounds = Math.Max(1, weapon.RoundsPerBurst);
-        int roundsFired = Math.Min(cs.Ammunition, burstRounds);
+        int roundsFired = Math.Min(slotAmmo, burstRounds);
         if (roundsFired <= 0)
         {
             cs.Status = AttackExecutionStatus.NoAmmo;
@@ -1667,12 +2109,11 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
 
         if (weapon.IsGuidedMissile)
         {
-            ExecuteGuidedMissileLaunch(tick, attacker, weapon, targetUnit, muzzlePos, hitPoint, ref cs, world);
+            ExecuteGuidedMissileLaunch(tick, attacker, weapon, targetUnit, muzzlePos, hitPoint, ref cs, world, weaponSlot);
             return;
         }
 
-        cs.Ammunition -= roundsFired;
-        cs.ReloadTicksRemaining = weapon.ReloadDurationTicks;
+        ConsumeSlotAmmoAndStartReload(ref cs, weaponSlot, roundsFired, weapon.ReloadDurationTicks);
         cs.HasSwitchedTargetThisReload = false;
         cs.Status = AttackExecutionStatus.Aiming;
         world.RecordUnitFired(attacker.Id, tick);
@@ -2207,10 +2648,10 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
         Vector3 muzzlePos,
         Vector3 hitPoint,
         ref WorldState.CombatState cs,
-        WorldState world)
+        WorldState world,
+        int weaponSlot = 0)
     {
-        cs.Ammunition = Math.Max(0, cs.Ammunition - 1);
-        cs.ReloadTicksRemaining = weapon.ReloadDurationTicks;
+        ConsumeSlotAmmoAndStartReload(ref cs, weaponSlot, 1, weapon.ReloadDurationTicks);
         cs.HasSwitchedTargetThisReload = false;
         cs.Status = AttackExecutionStatus.Aiming;
         cs.LastTargetEntityId = targetUnit.Id;
@@ -2225,6 +2666,8 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                 cs.HullHeading = shotYaw;
             }
         }
+        byte sideToggle = cs.RocketSalvoPodToggle;
+        cs.RocketSalvoPodToggle = (byte)(sideToggle == 0 ? 1 : 0);
         world.SetCombatState(attacker.Id, cs);
         world.RecordUnitFired(attacker.Id, tick);
 
@@ -2236,11 +2679,23 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
             FirstShotDistance = shotDistance;
         }
 
-        // Launch cleanly above the Strela-10 canister rack toward the target
-        Vector3 launchOrigin = muzzlePos + new Vector3(0f, 1.35f, 0f);
+        Vector3 launchOrigin;
+        if (weapon.IsAntiTankGuidedMissile && world.IsAircraft(attacker.Id))
+        {
+            // Launch alternating left/right wingtip ATGM rails cleanly along hull orientation
+            float lateralSign = sideToggle == 0 ? -1f : 1f;
+            float rightX = MathF.Cos(cs.HullHeading);
+            float rightZ = -MathF.Sin(cs.HullHeading);
+            launchOrigin = muzzlePos + new Vector3(rightX * (3.2f * lateralSign), -0.35f, rightZ * (3.2f * lateralSign));
+        }
+        else
+        {
+            // Launch cleanly above the Strela-10 / Chaparral canister rack toward the target
+            launchOrigin = muzzlePos + new Vector3(0f, 1.35f, 0f);
+        }
         Vector3 toTarget = hitPoint - launchOrigin;
         float dist3D = toTarget.Length();
-        Vector3 launchDir = dist3D > 0.1f ? toTarget / dist3D : new Vector3(MathF.Cos(cs.TurretYaw), 0.25f, MathF.Sin(cs.TurretYaw));
+        Vector3 launchDir = dist3D > 0.1f ? toTarget / dist3D : new Vector3(-MathF.Sin(cs.HullHeading), -0.05f, -MathF.Cos(cs.HullHeading));
         launchDir = Vector3.Normalize(launchDir);
 
         float speed = weapon.ProjectileSpeed > 1f ? weapon.ProjectileSpeed : 135f;
@@ -2270,7 +2725,9 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
             MotorBurnTicks = motorBurnTicks,
             Decoyed = false,
             DecoyTargetPos = Vector3.Zero,
-            FlareEvaluatedBurstTick = -10000
+            FlareEvaluatedBurstTick = -10000,
+            Penetration = weapon.GetPenetrationAt(shotDistance),
+            StructuralDamage = weapon.StructuralDamage
         };
 
         if (world.TryAddGuidedMissile(missile, out _))
@@ -2284,6 +2741,278 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
                 targetUnit.Owner,
                 launchOrigin,
                 hitPoint);
+        }
+    }
+
+    private void ExecuteAirRocketSalvoStart(
+        int tick,
+        UnitState attacker,
+        WeaponDefinition weapon,
+        Vector3 targetPoint,
+        ref WorldState.CombatState cs,
+        WorldState world,
+        int weaponSlot)
+    {
+        int avail = GetSlotAmmo(in cs, weaponSlot);
+        int salvo = Math.Min(avail, Math.Max(1, weapon.SalvoCount));
+        if (salvo <= 0)
+        {
+            cs.Status = AttackExecutionStatus.NoAmmo;
+            world.SetCombatState(attacker.Id, cs);
+            return;
+        }
+
+        // Fire first rocket immediately and queue remaining ripple rockets across subsequent ticks
+        ConsumeSlotAmmoAndStartReload(ref cs, weaponSlot, 1, weapon.ReloadDurationTicks);
+        cs.HasSwitchedTargetThisReload = false;
+        cs.Status = AttackExecutionStatus.Aiming;
+        cs.RocketSalvoRemaining = salvo - 1;
+        cs.RocketSalvoCooldownTicks = Math.Max(1, weapon.SalvoIntervalTicks);
+        cs.RocketSalvoTarget = targetPoint;
+        world.RecordUnitFired(attacker.Id, tick);
+
+        FireSingleAirRocket(tick, attacker, weapon, targetPoint, ref cs, world);
+        world.SetCombatState(attacker.Id, cs);
+    }
+
+    private void ExecuteAttackGroundMissileLaunch(
+        int tick,
+        UnitState attacker,
+        WeaponDefinition weapon,
+        Vector3 muzzlePos,
+        Vector3 impactPoint,
+        StructureId targetStructure,
+        ref WorldState.CombatState cs,
+        WorldState world,
+        int weaponSlot)
+    {
+        ConsumeSlotAmmoAndStartReload(ref cs, weaponSlot, 1, weapon.ReloadDurationTicks);
+        cs.HasSwitchedTargetThisReload = false;
+        cs.Status = GetSlotAmmo(in cs, weaponSlot) <= 0 ? AttackExecutionStatus.NoAmmo : AttackExecutionStatus.Aiming;
+        byte sideToggle = cs.RocketSalvoPodToggle;
+        cs.RocketSalvoPodToggle = (byte)(sideToggle == 0 ? 1 : 0);
+        world.SetCombatState(attacker.Id, cs);
+        world.RecordUnitFired(attacker.Id, tick);
+
+        TotalShotsFired++;
+        float shotDistance = Vector2.Distance(attacker.Position, new Vector2(impactPoint.X, impactPoint.Z));
+        if (FirstShotTick < 0)
+        {
+            FirstShotTick = tick;
+            FirstShotDistance = shotDistance;
+        }
+
+        Vector3 launchOrigin;
+        if (weapon.IsAntiTankGuidedMissile && world.IsAircraft(attacker.Id))
+        {
+            float lateralSign = sideToggle == 0 ? -1f : 1f;
+            float rightX = MathF.Cos(cs.HullHeading);
+            float rightZ = -MathF.Sin(cs.HullHeading);
+            launchOrigin = muzzlePos + new Vector3(rightX * (3.2f * lateralSign), -0.35f, rightZ * (3.2f * lateralSign));
+        }
+        else
+        {
+            launchOrigin = muzzlePos + new Vector3(0f, 1.35f, 0f);
+        }
+
+        Vector3 toTarget = impactPoint - launchOrigin;
+        float dist3D = toTarget.Length();
+        Vector3 launchDir = dist3D > 0.1f ? toTarget / dist3D : new Vector3(-MathF.Sin(cs.HullHeading), -0.05f, -MathF.Cos(cs.HullHeading));
+        launchDir = Vector3.Normalize(launchDir);
+
+        float speed = weapon.ProjectileSpeed > 1f ? weapon.ProjectileSpeed : 135f;
+        float maxTurnRad = (weapon.MissileMaxTurnRateDegPerSec > 0f ? weapon.MissileMaxTurnRateDegPerSec : 52f) * MathF.PI / 180f;
+        float fuzeRadius = weapon.MissileProximityFuzeRadius > 0.5f ? weapon.MissileProximityFuzeRadius : 2.5f;
+        int maxFlightTicks = weapon.MissileMaxFlightTicks > 0 ? weapon.MissileMaxFlightTicks : 320;
+        int motorBurnTicks = weapon.MissileMotorBurnTicks > 0 ? weapon.MissileMotorBurnTicks : 150;
+
+        GuidedMissileState missile = new()
+        {
+            Owner = attacker.Owner,
+            ShooterId = attacker.Id,
+            ShooterDefinition = attacker.Definition,
+            TargetId = default,
+            TargetStructureId = targetStructure,
+            StaticTargetPos = impactPoint,
+            PresentationId = weapon.PresentationId,
+            Guidance = weapon.GuidanceKind != MissileGuidanceKind.None ? weapon.GuidanceKind : MissileGuidanceKind.Optical,
+            Position = launchOrigin,
+            Velocity = launchDir * speed,
+            Speed = speed,
+            MaxTurnRateRadPerSec = maxTurnRad,
+            Damage = weapon.Damage,
+            SplashRadius = weapon.SplashRadius,
+            ProximityFuzeRadius = fuzeRadius,
+            IrCountermeasureResistance = Math.Clamp(weapon.IrCountermeasureResistance, 0f, 1f),
+            LaunchedTick = tick,
+            MaxFlightTicks = maxFlightTicks,
+            MotorBurnTicks = motorBurnTicks,
+            Decoyed = false,
+            DecoyTargetPos = Vector3.Zero,
+            FlareEvaluatedBurstTick = -10000,
+            Penetration = weapon.GetPenetrationAt(shotDistance),
+            StructuralDamage = weapon.StructuralDamage
+        };
+
+        if (world.TryAddGuidedMissile(missile, out _))
+        {
+            RecordMissileLaunchedEvent(
+                tick,
+                weapon.PresentationId,
+                attacker.Id,
+                attacker.Owner,
+                default,
+                0,
+                launchOrigin,
+                impactPoint);
+        }
+    }
+
+    private void StepAirRocketSalvo(
+        int tick,
+        UnitState attacker,
+        in UnitCombatProfile profile,
+        ref WorldState.CombatState cs,
+        WorldState world)
+    {
+        if (cs.Stance == FireStance.HoldFire ||
+            world.IsCrashing(attacker.Id) ||
+            (world.IsAircraft(attacker.Id) && !world.IsAirborne(attacker.Id)))
+        {
+            cs.RocketSalvoRemaining = 0;
+            cs.RocketSalvoCooldownTicks = 0;
+            cs.RocketSalvoTarget = default;
+            world.SetCombatState(attacker.Id, cs);
+            return;
+        }
+
+        if (cs.RocketSalvoCooldownTicks > 0)
+        {
+            cs.RocketSalvoCooldownTicks--;
+            if (cs.RocketSalvoCooldownTicks > 0)
+            {
+                world.SetCombatState(attacker.Id, cs);
+                return;
+            }
+        }
+
+        int rocketSlot = -1;
+        WeaponDefinition? rocketWeapon = null;
+        for (int s = 0; s < profile.WeaponSlotCount; s++)
+        {
+            WeaponDefinition? w = profile.GetWeaponSlot(s);
+            if (w is not null && w.IsUnguidedAirRocket)
+            {
+                rocketSlot = s;
+                rocketWeapon = w;
+                break;
+            }
+        }
+
+        if (rocketWeapon is null || GetSlotAmmo(in cs, rocketSlot) <= 0)
+        {
+            cs.RocketSalvoRemaining = 0;
+            cs.RocketSalvoCooldownTicks = 0;
+            cs.RocketSalvoTarget = default;
+            world.SetCombatState(attacker.Id, cs);
+            return;
+        }
+
+        // Unguided rockets always fire at the snapshot ground aim point captured at salvo start
+        // (never peeks hidden TargetEntityId position) and abort if out of range or forward firing arc.
+        Vector3 aimPt = cs.RocketSalvoTarget;
+        Vector2 aim2D = new(aimPt.X, aimPt.Z);
+        float aimDist = Vector2.Distance(attacker.Position, aim2D);
+        float desiredYaw = NormalizeYaw(MathF.Atan2(-(aim2D.X - attacker.Position.X), -(aim2D.Y - attacker.Position.Y)));
+        bool withinArc = MathF.Abs(ShorterArcDelta(cs.HullHeading, desiredYaw)) <= 0.55f;
+        if (aimDist < rocketWeapon.MinRange || aimDist > rocketWeapon.Range + RangeToleranceMargin || !withinArc)
+        {
+            cs.RocketSalvoRemaining = 0;
+            cs.RocketSalvoCooldownTicks = 0;
+            cs.RocketSalvoTarget = default;
+            world.SetCombatState(attacker.Id, cs);
+            return;
+        }
+
+        // Consume 1 rocket without resetting the main salvo reload cooldown
+        switch (rocketSlot)
+        {
+            case 0: cs.Ammunition = Math.Max(0, cs.Ammunition - 1); break;
+            case 1: cs.SecondaryAmmo1 = Math.Max(0, cs.SecondaryAmmo1 - 1); break;
+            case 2: cs.SecondaryAmmo2 = Math.Max(0, cs.SecondaryAmmo2 - 1); break;
+        }
+        cs.RocketSalvoRemaining--;
+        cs.RocketSalvoCooldownTicks = cs.RocketSalvoRemaining > 0 ? Math.Max(1, rocketWeapon.SalvoIntervalTicks) : 0;
+        if (cs.RocketSalvoRemaining == 0)
+        {
+            cs.RocketSalvoTarget = default;
+        }
+        world.RecordUnitFired(attacker.Id, tick);
+
+        FireSingleAirRocket(tick, attacker, rocketWeapon, aimPt, ref cs, world);
+        world.SetCombatState(attacker.Id, cs);
+    }
+
+    private void FireSingleAirRocket(
+        int tick,
+        UnitState attacker,
+        WeaponDefinition weapon,
+        Vector3 aimTarget,
+        ref WorldState.CombatState cs,
+        WorldState world)
+    {
+        float u = (float)CombatRandom.NextDouble();
+        float radialFactor = 0.45f * (MathF.Sqrt(u) + u);
+        float dispRadius = weapon.DispersionRadius > 0.5f ? weapon.DispersionRadius : 10f;
+        if (attacker.Moving)
+            dispRadius *= 1.25f;
+        float radius = dispRadius * radialFactor;
+        float angle = (float)(CombatRandom.NextDouble() * Math.Tau);
+
+        float margin = MathF.Min(2f, MathF.Min(world.Map.Width, world.Map.Depth) * 0.1f);
+        Vector2 impact2D = new(
+            Math.Clamp(aimTarget.X + MathF.Cos(angle) * radius, margin, MathF.Max(margin, world.Map.Width - margin)),
+            Math.Clamp(aimTarget.Z + MathF.Sin(angle) * radius, margin, MathF.Max(margin, world.Map.Depth - margin)));
+        float impactY = _geometry.GetSurfaceHeight(impact2D, supportSurface: 0);
+        Vector3 target3D = new(impact2D.X, impactY, impact2D.Y);
+
+        // Alternate port/starboard wing pod launch position
+        float lateralSign = cs.RocketSalvoPodToggle == 0 ? -1f : 1f;
+        cs.RocketSalvoPodToggle = (byte)(cs.RocketSalvoPodToggle == 0 ? 1 : 0);
+        float rightX = MathF.Cos(cs.HullHeading);
+        float rightZ = -MathF.Sin(cs.HullHeading);
+        float launchGroundY = world.GetSurfaceHeight(_geometry, attacker.Position, attacker.SupportSurface);
+        float alt = world.GetUnitAltitude(attacker.Id);
+        Vector3 origin3D = new(
+            attacker.Position.X + rightX * (1.95f * lateralSign),
+            launchGroundY + alt + weapon.MuzzleHeight,
+            attacker.Position.Y + rightZ * (1.95f * lateralSign));
+
+        ArtilleryBallistics.ComputeDirectRocketTrajectory(origin3D, target3D, weapon.ProjectileSpeed, out int flightTicks, out _);
+
+        RocketProjectileState projectile = new(
+            attacker.Id,
+            attacker.Definition,
+            attacker.Owner,
+            weapon.PresentationId,
+            origin3D,
+            target3D,
+            tick,
+            tick + flightTicks,
+            weapon.Damage,
+            weapon.SplashRadius,
+            weapon.GetPenetrationAt(Vector2.Distance(attacker.Position, impact2D)),
+            weapon.StructuralDamage);
+
+        if (world.TryAddArtilleryProjectile(in projectile))
+        {
+            TotalShotsFired++;
+            if (FirstShotTick < 0)
+            {
+                FirstShotTick = tick;
+                FirstShotDistance = Vector2.Distance(attacker.Position, impact2D);
+            }
+            RecordRocketLaunchedEvent(tick, weapon.PresentationId, attacker.Id, attacker.Owner, origin3D, target3D);
         }
     }
 
@@ -2425,6 +3154,123 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
             }
         }
 
+        // Apply structural damage when a guided missile with StructuralDamage hits a building or bridge
+        if (missile.StructuralDamage > 0 && missile.TargetStructureId != default)
+        {
+            if (_buildingDestruction is not null && world.TryGetDestructibleStructure(missile.TargetStructureId, out _))
+            {
+                if (_buildingDestruction.ApplyDirectHit(
+                        world,
+                        tick,
+                        missile.TargetStructureId,
+                        missile.Position,
+                        missile.StructuralDamage,
+                        out _,
+                        out byte floorsLost,
+                        out bool sectionFullyCollapsed))
+                {
+                    RecordStructureImpactEvent(
+                        tick,
+                        missile.PresentationId,
+                        missile.ShooterId,
+                        missile.Owner,
+                        missile.TargetStructureId,
+                        detOrigin,
+                        missile.Position,
+                        floorsLost > 0 && !sectionFullyCollapsed,
+                        sectionFullyCollapsed,
+                        world);
+
+                    ApplyGarrisonStructuralCasualties(
+                        world,
+                        tick,
+                        missile.TargetStructureId,
+                        missile.StructuralDamage,
+                        floorsLost,
+                        sectionFullyCollapsed,
+                        immediateRemoval: false);
+                }
+            }
+            else if (_bridgeDestruction is not null && world.TryGetBridgeState(missile.TargetStructureId, out _))
+            {
+                if (_bridgeDestruction.ApplyDirectHit(
+                        world,
+                        tick,
+                        missile.TargetStructureId,
+                        missile.Position,
+                        missile.StructuralDamage,
+                        out _,
+                        out bool bridgeDestroyed))
+                {
+                    RecordBridgeImpactEvent(
+                        tick,
+                        missile.PresentationId,
+                        missile.ShooterId,
+                        missile.Owner,
+                        missile.TargetStructureId,
+                        detOrigin,
+                        missile.Position,
+                        bridgeDestroyed,
+                        world);
+                }
+            }
+        }
+
+        // Apply radial blast splash for missiles with SplashRadius (e.g. ATGM HEAT warhead on ground or vehicle impact)
+        if (missile.SplashRadius > 0f && WeaponPresentation.IsAntiTankGuidedMissile(missile.PresentationId))
+        {
+            Vector2 det2D = new(missile.Position.X, missile.Position.Z);
+            float splashR = missile.SplashRadius;
+            float splashRSq = splashR * splashR;
+            for (int uIdx = world.Count - 1; uIdx >= 0; uIdx--)
+            {
+                UnitState candidate = world.GetUnitAt(uIdx);
+                if (candidate.Id == missile.TargetId && hitTarget)
+                    continue;
+                if (world.IsContained(candidate.Id) || world.IsCrashing(candidate.Id) || world.IsAirborne(candidate.Id))
+                    continue;
+                float dSq = Vector2.DistanceSquared(candidate.Position, det2D);
+                if (dSq > splashRSq)
+                    continue;
+
+                float dist = MathF.Sqrt(dSq);
+                float falloff = Math.Clamp(1f - dist / splashR, 0.15f, 1f);
+                // HEAT blast is lethal to soft infantry/unarmored targets but reduced against heavy armor
+                float armorScale = 1f;
+                if (_combatCatalog.TryGetProfile(candidate.Definition, out UnitCombatProfile candProfile) &&
+                    candProfile.Armor.Side > 12f)
+                {
+                    armorScale = 0.25f;
+                }
+                int splashDmg = Math.Max(1, (int)MathF.Round(missile.Damage * 0.45f * falloff * armorScale));
+                world.ApplyDamage(candidate.Id, splashDmg, out bool splashKilled);
+                TotalDamageApplied += splashDmg;
+                if (world.TryGetCombatState(candidate.Id, out WorldState.CombatState candCs))
+                {
+                    candCs.LastTookFireTick = tick;
+                    candCs.LastTookFireAttacker = missile.ShooterId;
+                    world.SetCombatState(candidate.Id, candCs);
+                }
+                if (splashKilled)
+                {
+                    TotalUnitsDestroyed++;
+                    if (missile.ShooterId.Value != 0 && _killCount < _kills.Length)
+                    {
+                        _kills[_killCount++] = new CombatKillRecord(
+                            tick,
+                            missile.ShooterId,
+                            missile.ShooterDefinition,
+                            missile.Owner,
+                            candidate.Id,
+                            candidate.Definition,
+                            candidate.Owner,
+                            dist);
+                    }
+                    DestroyUnit(candidate.Id, world, tick);
+                }
+            }
+        }
+
         if (!hitTarget || missile.TargetId.Value == 0)
             return;
 
@@ -2433,6 +3279,20 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
             world.IsCrashing(victim.Id))
         {
             return;
+        }
+
+        // For anti-tank guided missiles, validate HEAT penetration against actual target aspect armor
+        if (WeaponPresentation.IsAntiTankGuidedMissile(missile.PresentationId) &&
+            missile.Penetration > 0f &&
+            _combatCatalog.TryGetProfile(victim.Definition, out UnitCombatProfile victimProfile))
+        {
+            float victimHeading = world.TryGetCombatState(victim.Id, out WorldState.CombatState vCsArmor) ? vCsArmor.HullHeading : 0f;
+            ArmorSide aspect = DetermineHitSide(new Vector2(detOrigin.X, detOrigin.Z), victim.Position, victimHeading, victimProfile.Armor);
+            float armorMm = GetArmorThickness(victimProfile.Armor, aspect);
+            if (missile.Penetration < armorMm)
+            {
+                return;
+            }
         }
 
         int damage = Math.Max(1, missile.Damage);
@@ -3154,17 +4014,39 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
 
         Vector2 target2D = new(targetPoint.X, targetPoint.Z);
         TurnWeaponToward(ref cs, in profile, attacker.Moving, attacker.Position, target2D);
+        if (profile.HasSecondaryWeapons && world.IsAircraft(attacker.Id) && !attacker.Moving)
+        {
+            TurnAirborneHullToward(ref cs, attacker.Position, target2D);
+        }
 
+        int agSlot = 0;
+        WeaponDefinition agWeapon = weapon;
         float dist = Vector2.Distance(attacker.Position, target2D);
-        if (dist > weapon.Range + RangeToleranceMargin)
+        if (profile.HasSecondaryWeapons)
+        {
+            if (!TrySelectWeaponForAttackGround(in profile, in cs, targetStructure != default, dist, out agSlot, out agWeapon))
+            {
+                cs.Status = AttackExecutionStatus.NoAmmo;
+                world.SetCombatState(attacker.Id, cs);
+                return;
+            }
+        }
+
+        if (dist > agWeapon.Range + RangeToleranceMargin)
         {
             cs.Status = AttackExecutionStatus.OutOfRange;
             TryPursueTarget(tick, attacker, target2D, ref cs, world);
             world.SetCombatState(attacker.Id, cs);
             return;
         }
+        if (agWeapon.MinRange > 0f && dist < agWeapon.MinRange)
+        {
+            cs.Status = AttackExecutionStatus.OutOfRange;
+            world.SetCombatState(attacker.Id, cs);
+            return;
+        }
 
-        if (!HasLineOfFireToPoint(attacker, weapon, targetPoint, targetStructure, world, out Vector3 impactPoint, out Vector3 muzzlePos))
+        if (!HasLineOfFireToPoint(attacker, agWeapon, targetPoint, targetStructure, world, out Vector3 impactPoint, out Vector3 muzzlePos))
         {
             cs.Status = AttackExecutionStatus.Obstructed;
             TryPursueTarget(tick, attacker, target2D, ref cs, world);
@@ -3180,22 +4062,40 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
 
         cs.PursuitDestination = Vector2.Zero;
         cs.LastPursuitRequestTick = -1;
+        cs.ActiveWeaponSlot = (byte)agSlot;
 
-        if (cs.Ammunition <= 0)
+        if (GetSlotAmmo(in cs, agSlot) <= 0)
         {
             cs.Status = AttackExecutionStatus.NoAmmo;
             world.SetCombatState(attacker.Id, cs);
             return;
         }
 
-        if (cs.ReloadTicksRemaining > 0 || !IsTurretAligned(cs.TurretYaw, attacker.Position, target2D))
+        bool agAligned = (agWeapon.IsUnguidedAirRocket || agWeapon.IsAntiTankGuidedMissile) && world.IsAircraft(attacker.Id)
+            ? IsTurretAligned(cs.HullHeading, attacker.Position, target2D)
+            : IsTurretAligned(cs.TurretYaw, attacker.Position, target2D);
+        if (GetSlotReload(in cs, agSlot) > 0 || !agAligned ||
+            (agWeapon.IsAntiTankGuidedMissile && agWeapon.GuidanceKind == MissileGuidanceKind.Optical &&
+             HasActiveOpticalMissileInFlight(world, attacker.Id)))
         {
             cs.Status = AttackExecutionStatus.Aiming;
             world.SetCombatState(attacker.Id, cs);
             return;
         }
 
-        ExecuteAttackGroundShot(tick, attacker, weapon, muzzlePos, impactPoint, targetStructure, ref cs, world);
+        if (agWeapon.IsUnguidedAirRocket)
+        {
+            ExecuteAirRocketSalvoStart(tick, attacker, agWeapon, impactPoint, ref cs, world, agSlot);
+            return;
+        }
+
+        if (agWeapon.IsGuidedMissile)
+        {
+            ExecuteAttackGroundMissileLaunch(tick, attacker, agWeapon, muzzlePos, impactPoint, targetStructure, ref cs, world, agSlot);
+            return;
+        }
+
+        ExecuteAttackGroundShot(tick, attacker, agWeapon, muzzlePos, impactPoint, targetStructure, ref cs, world, agSlot);
     }
 
     private bool HasLineOfFireToPoint(
@@ -3240,11 +4140,11 @@ public sealed class CombatSystem : ISimulationSystem, IRandomStreamsAware
         Vector3 impactPoint,
         StructureId targetStructure,
         ref WorldState.CombatState cs,
-        WorldState world)
+        WorldState world,
+        int weaponSlot = 0)
     {
-        cs.Ammunition = Math.Max(0, cs.Ammunition - 1);
-        cs.ReloadTicksRemaining = weapon.ReloadDurationTicks;
-        cs.Status = cs.Ammunition <= 0 ? AttackExecutionStatus.NoAmmo : AttackExecutionStatus.Aiming;
+        ConsumeSlotAmmoAndStartReload(ref cs, weaponSlot, 1, weapon.ReloadDurationTicks);
+        cs.Status = GetSlotAmmo(in cs, weaponSlot) <= 0 ? AttackExecutionStatus.NoAmmo : AttackExecutionStatus.Aiming;
         if (_combatCatalog.TryGetProfile(attacker.Definition, out UnitCombatProfile atkProfile) && !atkProfile.LeavesWreck)
         {
             Vector2 shotDir2D = new(impactPoint.X - attacker.Position.X, impactPoint.Z - attacker.Position.Y);

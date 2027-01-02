@@ -23,7 +23,8 @@ internal static class HelicopterFlightRegressionTests
         CheckContextActionPanelHelicopterControls(scene);
         CheckBoardThenTakeOffInPlaceViaContextPanel(scene);
         CheckMi8mtUnitViewRigWreckAndContact(scene);
-        GD.Print("HELICOPTER_FLIGHT_REGRESSIONS_OK 8/8 passed: ch47d_rig_animation ch47d_cargo_visuals_zone_circle helicopter_sound_zero_alloc ch47d_wreck_no_blur enemy_helicopter_contact context_panel_zero_alloc board_then_takeoff_in_place mi8mt_rig_wreck_contact");
+        CheckMi24dAttackHelicopterRigWeaponsAndHud(scene);
+        GD.Print("HELICOPTER_FLIGHT_REGRESSIONS_OK 9/9 passed: ch47d_rig_animation ch47d_cargo_visuals_zone_circle helicopter_sound_zero_alloc ch47d_wreck_no_blur enemy_helicopter_contact context_panel_zero_alloc board_then_takeoff_in_place mi8mt_rig_wreck_contact mi24d_attack_rig_weapons_hud");
     }
 
     private static void RequireNoShadowCasting(Node node, string label)
@@ -551,6 +552,138 @@ internal static class HelicopterFlightRegressionTests
         }
         finally
         {
+            scene.RemoveChild(parent);
+            parent.QueueFree();
+        }
+    }
+
+    private static void CheckMi24dAttackHelicopterRigWeaponsAndHud(Node3D scene)
+    {
+        Node3D parent = new();
+        UnitCatalog catalog = ColdWarContent.LoadCatalog();
+        SelectionCard card = new(catalog);
+        scene.AddChild(parent);
+        scene.AddChild(card);
+        try
+        {
+            UnitView view = new("mi24d", faction: "soviet", classification: "helicopter");
+            parent.AddChild(view.Root);
+
+            Require(view.HasVehicleModel, "Mi-24D must instantiate its 3-LOD PBR GLB visual.");
+            Require(view.IsHelicopter, "Mi-24D UnitView must detect helicopter capability.");
+            Require(view.LodCount == 3, $"Mi-24D expected 3 LODs, got {view.LodCount}.");
+
+            view.UpdatePosition(new Vector3(340f, 4f, 700f));
+            view.SetHullHeading(-MathF.PI * 0.5f);
+            view.UpdateFlightState(55.0f, -0.08f, 0.0f, FlightPhase.Airborne);
+            for (int f = 0; f < 120; f++)
+            {
+                view.UpdateEffects(0.016);
+            }
+
+            Require(view.AreRotorBlursVisible, "Airborne Mi-24D must display rotor blur discs at full RPM.");
+            Require(view.TryGetMuzzleTransformForTarget(new Vector3(900f, 4f, 700f), out Transform3D muzzleXform),
+                "Mi-24D must resolve chin YakB-12.7 Muzzle transform.");
+            bool gotPodA = view.TryGetNextRocketPodTransform(out Transform3D podA);
+            bool gotPodB = view.TryGetNextRocketPodTransform(out Transform3D podB);
+            Require(gotPodA && gotPodB,
+                "Mi-24D must resolve alternating RocketPodLeft and RocketPodRight transforms.");
+            Require(podA.Origin.DistanceTo(podB.Origin) > 1.5f, "Mi-24D rocket pods must alternate across wings.");
+            bool gotAtgmA = view.TryGetNextAtgmTransform(out Transform3D atgmA);
+            bool gotAtgmB = view.TryGetNextAtgmTransform(out Transform3D atgmB);
+            Require(gotAtgmA && gotAtgmB,
+                "Mi-24D must resolve alternating AtgmLeft and AtgmRight transforms.");
+            Require(atgmA.Origin.DistanceTo(atgmB.Origin) > 4.0f, "Mi-24D ATGM rails must alternate across wingtips.");
+
+            // Steady-state UpdateEffects must be zero-allocation
+            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 60; f++)
+            {
+                view.UpdateEffects(0.016);
+            }
+            long allocDelta = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+            Require(allocDelta == 0, $"Mi-24D steady-state UpdateEffects must allocate 0 bytes, got {allocDelta}.");
+
+            // SelectionCard must render all 3 weapon ammo counters and stay zero-alloc when unchanged
+            ushort mi24Def = catalog.RequireDefinitionIndex("mi24d");
+            OwnUnitObservation mi24Obs = new(
+                new EntityId(77),
+                mi24Def,
+                new NumericsVector2(340f, 700f),
+                0,
+                Health: 175,
+                Ammunition: 3,
+                ReloadTicksRemaining: 0,
+                Altitude: 55f,
+                FlightPhase: FlightPhase.Airborne,
+                AltitudeBand: AltitudeBand.High,
+                HasFlightCapability: true,
+                FlareCharges: 12,
+                CountermeasureFlags: CountermeasureFlags.HasFlares | CountermeasureFlags.AutoFlares,
+                SecondaryAmmo1: 58,
+                SecondaryAmmo2: 295,
+                ActiveWeaponSlot: 1);
+            card.UpdateSingleOwnUnit(mi24Obs);
+            Require(card.Line2Text.Contains("ATGM 3/4", StringComparison.Ordinal) &&
+                    card.Line2Text.Contains("S-5M 58/64", StringComparison.Ordinal) &&
+                    card.Line2Text.Contains("YakB 295/300", StringComparison.Ordinal),
+                $"Mi-24D SelectionCard expected multi-weapon ammo summary, got '{card.Line2Text}'.");
+
+            long cardBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 30; f++)
+            {
+                card.UpdateSingleOwnUnit(mi24Obs);
+            }
+            long cardDelta = GC.GetAllocatedBytesForCurrentThread() - cardBefore;
+            Require(cardDelta == 0, $"Mi-24D SelectionCard steady-state update must allocate 0 bytes, got {cardDelta}.");
+
+            // Regression: when primary ATGMs are expended (0/4) but S-5M rockets & YakB-12.7 remain,
+            // SelectionCard, UnitCommandPanel, and ContextActionPanel must stay ready and controllable!
+            OwnUnitObservation atgmsEmptyObs = mi24Obs with { Ammunition = 0, SecondaryAmmo1 = 58, SecondaryAmmo2 = 295, ActiveWeaponSlot = 1 };
+            card.UpdateSingleOwnUnit(atgmsEmptyObs);
+            Require(card.Readiness.State == DeadGround.Sandbox.WeaponReadinessState.Ready,
+                $"Mi-24D with 0 ATGMs but 58 rockets must remain Ready, got {card.Readiness.State}.");
+
+            UnitCommandPanel cmdPanel = new(catalog);
+            ContextActionPanel ctxPanel = new(catalog);
+            scene.AddChild(cmdPanel);
+            scene.AddChild(ctxPanel);
+            try
+            {
+                ClientReplica replica = new();
+                byte[] snapBuf = new byte[WireProtocol.SnapshotHeaderSize + WireProtocol.UnitSize];
+                OwnUnitObservation[] snapUnits = [atgmsEmptyObs];
+                int snapLen = WireProtocol.WriteSnapshot(snapBuf, 1, 10, snapUnits);
+                Require(replica.TryApply(snapBuf.AsSpan(0, snapLen)), "Snapshot with 0 ATGM Mi-24D must apply.");
+
+                HashSet<EntityId> sel = [atgmsEmptyObs.Id];
+                cmdPanel.UpdateSelection(sel, replica, finished: false);
+                Require(!cmdPanel.AttackButton.Disabled, "ATTACK button must remain enabled when Mi-24D still has S-5M/YakB ammo.");
+                ctxPanel.UpdateContext(sel, replica);
+                Require(ctxPanel.AttackGroundButton.Visible && !ctxPanel.AttackGroundButton.Disabled,
+                    "Attack Ground button must remain enabled when Mi-24D has 0 ATGMs but S-5M rockets remain.");
+            }
+            finally
+            {
+                scene.RemoveChild(cmdPanel);
+                cmdPanel.QueueFree();
+                scene.RemoveChild(ctxPanel);
+                ctxPanel.QueueFree();
+            }
+
+            // Wreck hides MainRotorBlur and TailRotorBlur
+            WreckView wreck = new("mi24d", faction: "soviet", initialCameraSize: 80f);
+            parent.AddChild(wreck.Root);
+            Require(wreck.HasVehicleModel, "Mi-24D wreck must instantiate its authored GLB visual.");
+            Node3D? wreckMainBlur = wreck.Model.FindChild("MainRotorBlur", recursive: true, owned: false) as Node3D;
+            Node3D? wreckTailBlur = wreck.Model.FindChild("TailRotorBlur", recursive: true, owned: false) as Node3D;
+            Require(wreckMainBlur is not null && !wreckMainBlur.Visible, "Mi-24D wreck must hide MainRotorBlur.");
+            Require(wreckTailBlur is not null && !wreckTailBlur.Visible, "Mi-24D wreck must hide TailRotorBlur.");
+        }
+        finally
+        {
+            scene.RemoveChild(card);
+            card.QueueFree();
             scene.RemoveChild(parent);
             parent.QueueFree();
         }

@@ -99,6 +99,7 @@ string[] validScenarios =
     "infantry-playground",
     "infantry-transport",
     "helicopter-playground",
+    "attack-heli-playground",
     "artillery-playground",
     "air-defense-playground",
     "sead-playground",
@@ -134,6 +135,7 @@ StaticGeometry? scenarioGeometry = scenario switch
     "infantry-playground" => InfantryPlaygroundScenario.CreateStaticGeometry(),
     "infantry-transport" => InfantryTransportScenario.CreateStaticGeometry(),
     "helicopter-playground" => HelicopterPlaygroundScenario.CreateStaticGeometry(),
+    "attack-heli-playground" => AttackHelicopterPlaygroundScenario.CreateStaticGeometry(),
     "artillery-playground" => ArtilleryPlaygroundScenario.CreateStaticGeometry(),
     "air-defense-playground" => AirDefensePlaygroundScenario.CreateStaticGeometry(),
     "sead-playground" => SeadPlaygroundScenario.CreateStaticGeometry(),
@@ -163,6 +165,7 @@ MatchSetup setup = scenario switch
     "infantry-playground" => InfantryPlaygroundScenario.CreateMatchSetup(scenarioGeometry!),
     "infantry-transport" => InfantryTransportScenario.CreateMatchSetup(scenarioGeometry!),
     "helicopter-playground" => HelicopterPlaygroundScenario.CreateMatchSetup(scenarioGeometry!),
+    "attack-heli-playground" => AttackHelicopterPlaygroundScenario.CreateMatchSetup(scenarioGeometry!),
     "artillery-playground" => ArtilleryPlaygroundScenario.CreateMatchSetup(scenarioGeometry!),
     "air-defense-playground" => AirDefensePlaygroundScenario.CreateMatchSetup(scenarioGeometry!),
     "sead-playground" => SeadPlaygroundScenario.CreateMatchSetup(scenarioGeometry!),
@@ -204,6 +207,7 @@ Simulation CreateSimulation(ulong seed = 0)
         "infantry-playground" => InfantryPlaygroundScenario.CreateSimulation(scenarioGeometry!, matchSeed: effectiveSeed),
         "infantry-transport" => InfantryTransportScenario.CreateSimulation(scenarioGeometry!, matchSeed: effectiveSeed),
         "helicopter-playground" => HelicopterPlaygroundScenario.CreateSimulation(scenarioGeometry!, matchSeed: effectiveSeed),
+        "attack-heli-playground" => AttackHelicopterPlaygroundScenario.CreateSimulation(scenarioGeometry!, matchSeed: effectiveSeed),
         "artillery-playground" => ArtilleryPlaygroundScenario.CreateSimulation(scenarioGeometry!, matchSeed: effectiveSeed),
         "air-defense-playground" => AirDefensePlaygroundScenario.CreateSimulation(scenarioGeometry!, matchSeed: effectiveSeed),
         "sead-playground" => SeadPlaygroundScenario.CreateSimulation(scenarioGeometry!, matchSeed: effectiveSeed),
@@ -636,6 +640,22 @@ if (smokeTest)
             throw new InvalidOperationException($"Ustye-ground smoke test: unit did not move. start={startPos} end={endPos}");
 
         Console.WriteLine($"USTYE_GROUND_SMOKE_OK tick={session.Tick} own_units={session.Replica.OwnUnits.Length} moved={Vector2.Distance(startPos, endPos):F1}");
+        return;
+    }
+
+    if (scenario == "attack-heli-playground")
+    {
+        for (int i = 0; i < 10; i++) session.Advance(1d / Simulation.TickRate);
+        if (session.Replica.OwnUnits.Length != 7)
+            throw new InvalidOperationException($"Attack-heli-playground smoke test: expected 7 Soviet units, got {session.Replica.OwnUnits.Length}.");
+
+        EntityId hindAlpha = session.Replica.OwnUnits[0].Id;
+        session.OrderHelicopter(hindAlpha, HelicopterOrderKind.SetAltitudeBand, AltitudeBand.High);
+        for (int i = 0; i < 60; i++) session.Advance(1d / Simulation.TickRate);
+        if (!session.Replica.TryGetOwnUnit(hindAlpha, out OwnUnitObservation hindAfter) || hindAfter.Altitude < 25f)
+            throw new InvalidOperationException("Attack-heli-playground smoke test: Hind Alpha did not climb to High altitude.");
+
+        Console.WriteLine($"ATTACK_HELI_PLAYGROUND_SMOKE_OK tick={session.Tick} own_units={session.Replica.OwnUnits.Length} alt={hindAfter.Altitude:F1}");
         return;
     }
 

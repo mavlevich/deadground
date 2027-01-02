@@ -39,6 +39,8 @@ internal sealed class UnitView
         internal Node3D? Muzzle;
         internal Node3D[] LaunchTubes = [];
         internal Node3D[] RailMissiles = [];
+        internal Node3D[] RocketPods = [];
+        internal Node3D[] AtgmRails = [];
         internal AnimationPlayer? AnimPlayer;
         internal Vector3 BarrelBindPosition;
         internal Vector3 BarrelSpinBindPosition;
@@ -730,6 +732,8 @@ internal sealed class UnitView
         };
         rig.LaunchTubes = FindLaunchTubes(rig.GunPitch ?? lod);
         rig.RailMissiles = FindRailMissiles(rig.GunPitch ?? lod);
+        rig.RocketPods = CollectNamedNodes(lod, "RocketPodLeft", "RocketPodRight");
+        rig.AtgmRails = CollectNamedNodes(lod, "AtgmLeft", "AtgmRight");
         rig.BarrelBindPosition = rig.BarrelRecoil?.Position ?? Vector3.Zero;
         rig.BarrelSpinBindPosition = rig.BarrelSpin?.Position ?? Vector3.Zero;
         rig.MainRotorBindRotation = rig.MainRotor?.Rotation ?? Vector3.Zero;
@@ -1112,7 +1116,11 @@ internal sealed class UnitView
     {
         if (IsHelicopter)
         {
-            // CH-47D door gunners fire from port/starboard cabin door windows facing the target.
+            if (ActiveRig.Muzzle is not null || _muzzle is not null)
+            {
+                return TryGetMuzzleTransform(out transform);
+            }
+            // CH-47D / Mi-8MT door gunners fire from port/starboard cabin door windows facing the target.
             Transform3D modelXform = Model.GlobalTransform;
             Vector3 toTarget = targetWorldPos - modelXform.Origin;
             float sideSign = modelXform.Basis.X.Dot(toTarget) >= 0f ? 1f : -1f;
@@ -1122,6 +1130,42 @@ internal sealed class UnitView
             return true;
         }
         return TryGetMuzzleTransform(out transform);
+    }
+
+    public bool TryGetNextRocketPodTransform(out Transform3D transform)
+    {
+        Node3D[] pods = ActiveRig.RocketPods;
+        if (pods.Length > 0)
+        {
+            int idx = _nextLaunchTubeCursor % pods.Length;
+            _nextLaunchTubeCursor++;
+            transform = pods[idx].GlobalTransform;
+            return true;
+        }
+        return TryGetNextLaunchTubeTransform(out transform);
+    }
+
+    public bool TryGetNextAtgmTransform(out Transform3D transform)
+    {
+        Node3D[] rails = ActiveRig.AtgmRails;
+        if (rails.Length > 0)
+        {
+            int idx = _nextLaunchTubeCursor % rails.Length;
+            _nextLaunchTubeCursor++;
+            transform = rails[idx].GlobalTransform;
+            return true;
+        }
+        return TryGetNextLaunchTubeTransform(out transform);
+    }
+
+    private static Node3D[] CollectNamedNodes(Node3D root, string nameA, string nameB)
+    {
+        Node3D? a = root.FindChild(nameA, recursive: true, owned: false) as Node3D;
+        Node3D? b = root.FindChild(nameB, recursive: true, owned: false) as Node3D;
+        if (a is not null && b is not null) return [a, b];
+        if (a is not null) return [a];
+        if (b is not null) return [b];
+        return [];
     }
 
     public bool TryGetNextLaunchTubeTransform(out Transform3D transform)
