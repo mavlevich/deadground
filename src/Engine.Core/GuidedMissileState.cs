@@ -99,6 +99,10 @@ public struct GuidedMissileState
     public uint DecoyFlareId;
     public Vector3 DecoyTargetPos;
     public int FlareEvaluatedBurstTick;
+    public float Penetration;
+    public int StructuralDamage;
+    public StructureId TargetStructureId;
+    public Vector3 StaticTargetPos;
 }
 
 /// <summary>

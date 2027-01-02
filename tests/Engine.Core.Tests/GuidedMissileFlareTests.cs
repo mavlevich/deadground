@@ -348,9 +348,9 @@ public sealed class GuidedMissileFlareTests
     [Fact]
     public void WireProtocolV31_RoundTripsFlaresAndGuidedMissiles_AndRejectsV30Handshake()
     {
-        Assert.Equal(35, MatchSetup.CurrentProtocolVersion);
-        Assert.Equal(35, WireProtocol.Version);
-        Assert.Equal(84, WireProtocol.UnitSize);
+        Assert.Equal(36, MatchSetup.CurrentProtocolVersion);
+        Assert.Equal(36, WireProtocol.Version);
+        Assert.Equal(89, WireProtocol.UnitSize);
         Assert.Equal(31, WireProtocol.MissileSize);
         Assert.Equal(15, WireProtocol.DeployFlaresSize);
 

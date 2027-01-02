@@ -631,9 +631,9 @@ public sealed class PontoonBridgingTests
     [Fact]
     public void WireProtocolV35_AndFogOfWar_ReplicateDynamicBridgesPrivatelyAndRoundTripCommands()
     {
-        Assert.Equal(35, MatchSetup.CurrentProtocolVersion);
-        Assert.Equal(35, WireProtocol.Version);
-        Assert.Equal(84, WireProtocol.UnitSize);
+        Assert.Equal(36, MatchSetup.CurrentProtocolVersion);
+        Assert.Equal(36, WireProtocol.Version);
+        Assert.Equal(89, WireProtocol.UnitSize);
         Assert.Equal(37, WireProtocol.BridgeSize);
 
         // 1. Command packet round-trip + invalid packet rejection.

@@ -45,6 +45,7 @@ public readonly record struct RocketProjectileState(
 public static class ArtilleryBallistics
 {
     public const float DefaultRocketSpeed = 160f;
+    public const float DefaultAirRocketSpeed = 185f;
     public const float DefaultHowitzerSpeed = 185f;
     public const float MinApexHeight = 35f;
     public const float MaxApexHeight = 380f;
@@ -66,6 +67,20 @@ public static class ArtilleryBallistics
         float approxArcLength = MathF.Sqrt(horizontalDist * horizontalDist + (2f * apexHeight) * (2f * apexHeight));
         float flightSeconds = MathF.Max(0.5f, approxArcLength / effectiveSpeed);
         flightTicks = Math.Max(10, (int)MathF.Round(flightSeconds * Simulation.TickRate));
+    }
+
+    public static void ComputeDirectRocketTrajectory(
+        Vector3 origin,
+        Vector3 target,
+        float speed,
+        out int flightTicks,
+        out float apexHeight)
+    {
+        float dist3D = Vector3.Distance(origin, target);
+        apexHeight = Math.Clamp(dist3D * 0.012f, 0.5f, 6.0f);
+        float effectiveSpeed = speed > 1f ? speed : DefaultAirRocketSpeed;
+        float flightSeconds = MathF.Max(0.20f, dist3D / effectiveSpeed);
+        flightTicks = Math.Max(4, (int)MathF.Round(flightSeconds * Simulation.TickRate));
     }
 
     public static void SamplePositionAndTangent(

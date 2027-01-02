@@ -75,6 +75,12 @@ public partial class Main : Node3D
     private EntityId _demoPontoonArtyId1;
     private EntityId _demoPontoonArtyId2;
     private StructureId _demoPontoonBridgeId;
+    private string? _attackHeliDemoCaptureDir;
+    private int _attackHeliDemoStage = -1;
+    private double _attackHeliDemoTimer;
+    private double _attackHeliDemoElapsed;
+    private EntityId _demoHindAlphaId;
+    private bool _demoHindOrderSent;
     private Control? _garrisonBadgeRoot;
     private StructureId _hoveredGarrisonStructure;
     private uint _pendingAttackGroundMinSeq;
@@ -488,6 +494,12 @@ public partial class Main : Node3D
                     demoPontoonBridging = true;
                     i++;
                 }
+                else if (args[i] == "--attack-heli-demo-capture" && i + 1 < args.Length)
+                {
+                    _attackHeliDemoCaptureDir = args[i + 1];
+                    _scenario = "attack-heli-playground";
+                    i++;
+                }
                 else if (args[i] == "--camera-size" && i + 1 < args.Length && float.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out float cSize))
                 {
                     overrideCameraSize = cSize;
@@ -713,6 +725,12 @@ public partial class Main : Node3D
                 _map = scenarioGeometry.HeightMap;
                 setup = HelicopterPlaygroundScenario.CreateMatchSetup(scenarioGeometry);
             }
+            else if (_scenario == "attack-heli-playground")
+            {
+                scenarioGeometry = AttackHelicopterPlaygroundScenario.CreateStaticGeometry();
+                _map = scenarioGeometry.HeightMap;
+                setup = AttackHelicopterPlaygroundScenario.CreateMatchSetup(scenarioGeometry);
+            }
             else if (_scenario == "artillery-playground")
             {
                 scenarioGeometry = ArtilleryPlaygroundScenario.CreateStaticGeometry();
@@ -792,6 +810,7 @@ public partial class Main : Node3D
                     "infantry-playground" => InfantryPlaygroundScenario.CreateSimulation(scenarioGeometry!),
                     "infantry-transport" => InfantryTransportScenario.CreateSimulation(scenarioGeometry!),
                     "helicopter-playground" => HelicopterPlaygroundScenario.CreateSimulation(scenarioGeometry!),
+                    "attack-heli-playground" => AttackHelicopterPlaygroundScenario.CreateSimulation(scenarioGeometry!),
                     "artillery-playground" => ArtilleryPlaygroundScenario.CreateSimulation(scenarioGeometry!),
                     "air-defense-playground" => AirDefensePlaygroundScenario.CreateSimulation(scenarioGeometry!),
                     "sead-playground" => SeadPlaygroundScenario.CreateSimulation(scenarioGeometry!),
@@ -901,6 +920,14 @@ public partial class Main : Node3D
                     localSimulation.TryEnqueue(1, new MoveCommand(cmdSeq++, localSimulation.Tick, new EntityId(5), new NumericsVector2(2728f, 2594f)));
                     localSimulation.TryEnqueue(1, new MoveCommand(cmdSeq++, localSimulation.Tick, new EntityId(6), new NumericsVector2(2728f, 2612f)));
                     StepTicks(460);
+                }
+                if (_attackHeliDemoCaptureDir is not null && _scenario == "attack-heli-playground")
+                {
+                    System.IO.Directory.CreateDirectory(_attackHeliDemoCaptureDir);
+                    _attackHeliDemoStage = 0;
+                    _attackHeliDemoTimer = 0.65;
+                    _attackHeliDemoElapsed = 0;
+                    _demoHindOrderSent = false;
                 }
                 _session = new LocalSession(localSimulation);
             }
@@ -1062,6 +1089,7 @@ public partial class Main : Node3D
             "infantry-playground" => 120,
             "infantry-transport" => 120,
             "helicopter-playground" => 180,
+            "attack-heli-playground" => AttackHelicopterPlaygroundScenario.DefaultCameraSize,
             "artillery-playground" => 220,
             "air-defense-playground" => 440,
             "sead-playground" => SeadPlaygroundScenario.DefaultCameraSize,
@@ -1087,6 +1115,7 @@ public partial class Main : Node3D
             "infantry-playground" => new Vector3(130f, 0f, 180f),
             "infantry-transport" => new Vector3(128f, 0f, 195f),
             "helicopter-playground" => new Vector3(HelicopterPlaygroundScenario.ChinookAlphaPos.X + 20f, 2f, HelicopterPlaygroundScenario.ChinookAlphaPos.Y),
+            "attack-heli-playground" => new Vector3(AttackHelicopterPlaygroundScenario.DefaultCameraFocus.X, AttackHelicopterPlaygroundScenario.BaseHeight, AttackHelicopterPlaygroundScenario.DefaultCameraFocus.Y),
             "artillery-playground" => new Vector3(1024f, 4f, ArtilleryPlaygroundScenario.GradAlphaPos.Y),
             "air-defense-playground" => new Vector3(1024f, 12f, 920f),
             "sead-playground" => new Vector3(SeadPlaygroundScenario.DefaultCameraFocus.X, SeadPlaygroundScenario.BaseHeight, SeadPlaygroundScenario.DefaultCameraFocus.Y),
@@ -1099,7 +1128,7 @@ public partial class Main : Node3D
         _initialSpawnFocus = initialFocus;
         _initialSpawnSize = initialCameraSize;
         _cameraRig = new CameraRig(_camera, initialFocus, initialCameraSize, _map.Width, _map.Depth);
-        if (_scenario == "ustye-ground" || _scenario == "ustye-raid" || _scenario == "tank-battle" || _scenario == "artillery-playground" || _scenario == "air-defense-playground" || _scenario == "sead-playground" || _scenario == "urban-destruction-playground" || _scenario == "proving-ground")
+        if (_scenario == "ustye-ground" || _scenario == "ustye-raid" || _scenario == "tank-battle" || _scenario == "attack-heli-playground" || _scenario == "artillery-playground" || _scenario == "air-defense-playground" || _scenario == "sead-playground" || _scenario == "urban-destruction-playground" || _scenario == "proving-ground")
         {
             _cameraRig.Model.SetSizeLimits(30f, 5500f);
             _cameraRig.FarClipMargin = 3000f;
@@ -1668,6 +1697,7 @@ public partial class Main : Node3D
             ProcessForestDemoCapture(delta);
             ProcessTransportDemoCapture(delta);
             ProcessPontoonDemoCapture(delta);
+            ProcessAttackHeliDemoCapture(delta);
             _viewCapture?.Process(delta);
             return;
         }
@@ -2407,6 +2437,7 @@ public partial class Main : Node3D
         ProcessForestDemoCapture(delta);
         ProcessTransportDemoCapture(delta);
         ProcessPontoonDemoCapture(delta);
+        ProcessAttackHeliDemoCapture(delta);
         _viewCapture?.Process(delta);
 
         if (_screenshotOnFinishPath is not null && _missionPanel?.IsMissionFinished == true)
@@ -2493,6 +2524,7 @@ public partial class Main : Node3D
                     "infantry-playground" => _terrainWindingValid && _session.Tick >= 10 && _session.Replica.OwnUnits.Length == 4 && CheckInfantryPlaygroundCleanPositions(_session.Replica.OwnUnits),
                     "infantry-transport" => _terrainWindingValid && _session.Tick >= 10 && _session.Replica.OwnUnits.Length == 5,
                     "helicopter-playground" => _terrainWindingValid && _session.Tick >= 10 && _session.Replica.OwnUnits.Length == 6,
+                    "attack-heli-playground" => _terrainWindingValid && _session.Tick >= 10 && _session.Replica.OwnUnits.Length == 7,
                     "artillery-playground" => _terrainWindingValid && _session.Tick >= 10 && _session.Replica.OwnUnits.Length == 4,
                     "air-defense-playground" => _terrainWindingValid && _session.Tick >= 10 && _session.Replica.OwnUnits.Length >= 3,
                     "sead-playground" => _terrainWindingValid && _session.Tick >= 10 && _session.Replica.OwnUnits.Length >= 9,
@@ -2516,6 +2548,7 @@ public partial class Main : Node3D
                     "infantry-playground" => "INFANTRY_PLAYGROUND_SMOKE",
                     "infantry-transport" => "INFANTRY_TRANSPORT_SMOKE",
                     "helicopter-playground" => "HELICOPTER_PLAYGROUND_SMOKE",
+                    "attack-heli-playground" => "ATTACK_HELI_PLAYGROUND_SMOKE",
                     "artillery-playground" => "ARTILLERY_PLAYGROUND_SMOKE",
                     "air-defense-playground" => "AIR_DEFENSE_PLAYGROUND_SMOKE",
                     "sead-playground" => "SEAD_PLAYGROUND_SMOKE",
@@ -3873,15 +3906,26 @@ public partial class Main : Node3D
                     foreach (EntityId unitId in _unitViews.Selected)
                     {
                         if (_session.Replica.TryGetOwnUnit(unitId, out OwnUnitObservation obs) &&
-                            obs.Ammunition > 0 &&
+                            obs.TotalAmmunition > 0 &&
                             obs.ContainerId == default &&
                             obs.Definition < _catalog.Units.Length &&
                             _catalog.Weapons is not null)
                         {
-                            string? wId = _catalog.Units[obs.Definition].Weapon;
-                            WeaponData? weapon = null;
-                            if (wId is not null)
+                            UnitDefinition uDef = _catalog.Units[obs.Definition];
+                            bool canAttackGround = false;
+                            // Check slot 0 (primary) and up to 2 secondary weapon slots
+                            for (int slot = 0; slot < 3; slot++)
                             {
+                                string? wId = slot == 0
+                                    ? uDef.Weapon
+                                    : (uDef.SecondaryWeapons is not null && slot - 1 < uDef.SecondaryWeapons.Length
+                                        ? uDef.SecondaryWeapons[slot - 1]
+                                        : null);
+                                if (wId is null) continue;
+                                int slotAmmo = slot == 0 ? obs.Ammunition : (slot == 1 ? obs.SecondaryAmmo1 : obs.SecondaryAmmo2);
+                                if (slotAmmo <= 0) continue;
+
+                                WeaponData? weapon = null;
                                 for (int wi = 0; wi < _catalog.Weapons.Length; wi++)
                                 {
                                     if (string.Equals(_catalog.Weapons[wi].Id, wId, StringComparison.Ordinal))
@@ -3890,8 +3934,14 @@ public partial class Main : Node3D
                                         break;
                                     }
                                 }
+                                if (weapon is not null && !weapon.IsIndirectFire && !weapon.AirTargetsOnly &&
+                                    (targetStructureId == default || weapon.StructuralDamage > 0))
+                                {
+                                    canAttackGround = true;
+                                    break;
+                                }
                             }
-                            if (weapon is not null && !weapon.IsIndirectFire && !weapon.AirTargetsOnly && weapon.StructuralDamage > 0)
+                            if (canAttackGround)
                             {
                                 if (_session.AttackGround(unitId, targetPoint, targetStructureId))
                                 {
@@ -4320,14 +4370,22 @@ public partial class Main : Node3D
                 bool anyInRange = false;
                 foreach (EntityId unitId in _unitViews.Selected)
                 {
-                    if (!_session.Replica.TryGetOwnUnit(unitId, out OwnUnitObservation own) || own.Ammunition == 0) continue;
+                    if (!_session.Replica.TryGetOwnUnit(unitId, out OwnUnitObservation own) || own.TotalAmmunition == 0) continue;
                     float dist = NumericsVector2.Distance(own.Position, contact.Position);
                     if (dist < nearestDist) nearestDist = dist;
-                    if (own.Definition < _catalog.Units.Length)
+                    if (own.Definition < _catalog.Units.Length && _catalog.Weapons is not null)
                     {
-                        string? weaponId = _catalog.Units[own.Definition].Weapon;
-                        if (weaponId is not null && _catalog.Weapons is not null)
+                        UnitDefinition uDef = _catalog.Units[own.Definition];
+                        for (int slot = 0; slot < 3 && !anyInRange; slot++)
                         {
+                            string? weaponId = slot == 0
+                                ? uDef.Weapon
+                                : (uDef.SecondaryWeapons is not null && slot - 1 < uDef.SecondaryWeapons.Length
+                                    ? uDef.SecondaryWeapons[slot - 1]
+                                    : null);
+                            if (weaponId is null) continue;
+                            int slotAmmo = slot == 0 ? own.Ammunition : (slot == 1 ? own.SecondaryAmmo1 : own.SecondaryAmmo2);
+                            if (slotAmmo <= 0) continue;
                             for (int i = 0; i < _catalog.Weapons.Length; i++)
                             {
                                 if (string.Equals(_catalog.Weapons[i].Id, weaponId, StringComparison.Ordinal))
@@ -5535,6 +5593,182 @@ public partial class Main : Node3D
         }
     }
 
+    private void ProcessAttackHeliDemoCapture(double delta)
+    {
+        if (_attackHeliDemoCaptureDir is null || _attackHeliDemoStage < 0 || _session is null)
+            return;
+
+        _orderCursorOverlay?.HideTooltip();
+        _attackHeliDemoTimer -= delta;
+        _attackHeliDemoElapsed += delta;
+        if (_attackHeliDemoElapsed > 45.0)
+        {
+            GD.PrintErr($"ATTACK_HELI_DEMO_CAPTURE_TIMEOUT stage={_attackHeliDemoStage}");
+            _attackHeliDemoStage = -1;
+            GetTree().Quit(1);
+            return;
+        }
+
+        void FrameDemoCamera(Vector3 focus, float size)
+        {
+            _cameraRig.Model.CurrentSize = size;
+            _cameraRig.Model.SetZoom(size);
+            _cameraRig.CenterOn(focus);
+        }
+
+        // Resolve Hind Alpha (airborne Mi-24D)
+        if (_demoHindAlphaId == default)
+        {
+            ReadOnlySpan<OwnUnitObservation> units = _session.Replica.OwnUnits;
+            for (int i = 0; i < units.Length; i++)
+            {
+                if (units[i].HasFlightCapability && units[i].FlightPhase == FlightPhase.Airborne)
+                {
+                    _demoHindAlphaId = units[i].Id;
+                    break;
+                }
+            }
+            if (_demoHindAlphaId == default)
+                return;
+        }
+
+        if (_attackHeliDemoStage == 3)
+        {
+            // Capture active impact zone on US mechanized column + updated 3-weapon ammo HUD
+            FrameDemoCamera(new Vector3(AttackHelicopterPlaygroundScenario.UsApc1Pos.X + 45f, 6f, AttackHelicopterPlaygroundScenario.UsApc1Pos.Y + 20f), 205f);
+            if (_attackHeliDemoTimer <= 0)
+            {
+                Image? img = GetViewport().GetTexture().GetImage();
+                if (img is not null)
+                {
+                    string p4 = System.IO.Path.Combine(_attackHeliDemoCaptureDir, "attack_heli_4_combat_aftermath.png");
+                    img.SavePng(p4);
+                    GD.Print($"ATTACK_HELI_DEMO_SCREENSHOT 4: {p4}");
+                }
+                GD.Print("ATTACK_HELI_DEMO_CAPTURE_OK");
+                _attackHeliDemoStage = -1;
+                GetTree().Quit(0);
+            }
+            return;
+        }
+
+        if (!_session.Replica.TryGetOwnUnit(_demoHindAlphaId, out OwnUnitObservation hind))
+        {
+            GD.PrintErr($"ATTACK_HELI_DEMO_HIND_LOST stage={_attackHeliDemoStage} elapsed={_attackHeliDemoElapsed:F1}s");
+            _attackHeliDemoStage = -1;
+            GetTree().Quit(1);
+            return;
+        }
+
+        float groundY = _map.GetHeight(hind.Position.X, hind.Position.Y);
+        Vector3 hindFocus = new(hind.Position.X, groundY + hind.Altitude * 0.45f, hind.Position.Y);
+
+        if (_attackHeliDemoStage == 0)
+        {
+            // Pop up above the forested ridge to High altitude (55m) and capture Hind Alpha + treeline + full 3-weapon HUD
+            if (!_demoHindOrderSent)
+            {
+                _session.SetFireStance(_demoHindAlphaId, FireStance.HoldFire);
+                _session.OrderHelicopter(_demoHindAlphaId, HelicopterOrderKind.SetAltitudeBand, AltitudeBand.High);
+                _demoHindOrderSent = true;
+            }
+            _unitViews.Selected.Clear();
+            _unitViews.Selected.Add(_demoHindAlphaId);
+            UpdateSelectionPresentation();
+            _contextActionPanel.UpdateContext(_unitViews.Selected, _session.Replica);
+            FrameDemoCamera(hindFocus + new Vector3(48f, 0f, 0f), 145f);
+
+            if (hind.Altitude >= 48f && _attackHeliDemoTimer <= 0)
+            {
+                Image? img = GetViewport().GetTexture().GetImage();
+                if (img is not null)
+                {
+                    string p1 = System.IO.Path.Combine(_attackHeliDemoCaptureDir, "attack_heli_1_popup_hud.png");
+                    img.SavePng(p1);
+                    GD.Print($"ATTACK_HELI_DEMO_SCREENSHOT 1: {p1}");
+                }
+
+                // Release weapons, pop ASO-2V flares preemptively against SAM lock, and order ATGM strike on M60A1
+                _session.SetFireStance(_demoHindAlphaId, FireStance.FireAtWill);
+                _session.DeployFlares(_demoHindAlphaId, toggleAuto: false);
+                ContactId tankContact = default;
+                ReadOnlySpan<ContactObservation> contacts = _session.Replica.Contacts;
+                for (int i = 0; i < contacts.Length; i++)
+                {
+                    if (contacts[i].Classification == ContactClassification.Tank)
+                    {
+                        tankContact = contacts[i].Id;
+                        break;
+                    }
+                }
+                if (tankContact != default)
+                {
+                    _session.Attack(_demoHindAlphaId, tankContact);
+                }
+                _attackHeliDemoStage = 1;
+                _attackHeliDemoTimer = 0.28;
+                _demoHindOrderSent = false;
+            }
+        }
+        else if (_attackHeliDemoStage == 1)
+        {
+            // Capture right after 9M17P Falanga ATGM launches off wingtip rail (Hind + missile + flares in frame!)
+            FrameDemoCamera(hindFocus + new Vector3(52f, 0f, 0f), 135f);
+            if (hind.Ammunition < 4)
+            {
+                if (_attackHeliDemoTimer <= 0)
+                {
+                    Image? img = GetViewport().GetTexture().GetImage();
+                    if (img is not null)
+                    {
+                        string p2 = System.IO.Path.Combine(_attackHeliDemoCaptureDir, "attack_heli_2_atgm_launch.png");
+                        img.SavePng(p2);
+                        GD.Print($"ATTACK_HELI_DEMO_SCREENSHOT 2: {p2}");
+                    }
+                    // Advance over the treeline to rocket attack position (470, 700)
+                    _session.Move(_demoHindAlphaId, new NumericsVector2(470f, 700f));
+                    _attackHeliDemoStage = 2;
+                    _attackHeliDemoTimer = 0.14;
+                    _demoHindOrderSent = false;
+                }
+            }
+            else
+            {
+                _attackHeliDemoTimer = 0.22;
+            }
+        }
+        else if (_attackHeliDemoStage == 2)
+        {
+            // Once over the treeline, unleash staggered 6-rocket UB-32A-24 S-5M diving salvo onto US APC/infantry + flares!
+            FrameDemoCamera(hindFocus + new Vector3(90f, 0f, -6f), 165f);
+            if (!_demoHindOrderSent && hind.Position.X >= 435f)
+            {
+                _session.AttackGround(_demoHindAlphaId, new NumericsVector3(AttackHelicopterPlaygroundScenario.UsApc1Pos.X, AttackHelicopterPlaygroundScenario.BaseHeight, AttackHelicopterPlaygroundScenario.UsApc1Pos.Y));
+                _session.DeployFlares(_demoHindAlphaId, toggleAuto: false);
+                _demoHindOrderSent = true;
+            }
+            if (_demoHindOrderSent && hind.SecondaryAmmo1 <= 61)
+            {
+                if (_attackHeliDemoTimer <= 0)
+                {
+                    Image? img = GetViewport().GetTexture().GetImage();
+                    if (img is not null)
+                    {
+                        string p3 = System.IO.Path.Combine(_attackHeliDemoCaptureDir, "attack_heli_3_rocket_salvo.png");
+                        img.SavePng(p3);
+                        GD.Print($"ATTACK_HELI_DEMO_SCREENSHOT 3: {p3}");
+                    }
+                    _attackHeliDemoStage = 3;
+                    _attackHeliDemoTimer = 2.6;
+                }
+            }
+            else if (_demoHindOrderSent)
+            {
+                _attackHeliDemoTimer = 0.12;
+            }
+        }
+    }
+
     internal void OnDeployFlaresRequested()
     {
         int deployed = 0;
@@ -6648,6 +6882,17 @@ public partial class Main : Node3D
             Simulation localSimulation = HelicopterPlaygroundScenario.CreateSimulation(scenarioGeometry);
             _session = new LocalSession(localSimulation, player: 1);
         }
+        else if (scenarioName == "attack-heli-playground")
+        {
+            scenarioGeometry = AttackHelicopterPlaygroundScenario.CreateStaticGeometry();
+            _map = scenarioGeometry.HeightMap;
+            setup = AttackHelicopterPlaygroundScenario.CreateMatchSetup(scenarioGeometry);
+            _matchSetup = setup;
+            _scenarioGeometry = scenarioGeometry;
+            _catalog = ScenarioContent.LoadCatalog("attack-heli-playground");
+            Simulation localSimulation = AttackHelicopterPlaygroundScenario.CreateSimulation(scenarioGeometry);
+            _session = new LocalSession(localSimulation, player: 1);
+        }
         else if (scenarioName == "artillery-playground")
         {
             scenarioGeometry = ArtilleryPlaygroundScenario.CreateStaticGeometry();
@@ -6735,6 +6980,7 @@ public partial class Main : Node3D
             "infantry-playground" => new Vector3(130f, 0f, 180f),
             "infantry-transport" => new Vector3(128f, 0f, 195f),
             "helicopter-playground" => new Vector3(HelicopterPlaygroundScenario.ChinookAlphaPos.X + 20f, 2f, HelicopterPlaygroundScenario.ChinookAlphaPos.Y),
+            "attack-heli-playground" => new Vector3(AttackHelicopterPlaygroundScenario.DefaultCameraFocus.X, AttackHelicopterPlaygroundScenario.BaseHeight, AttackHelicopterPlaygroundScenario.DefaultCameraFocus.Y),
             "artillery-playground" => new Vector3(1024f, 4f, ArtilleryPlaygroundScenario.GradAlphaPos.Y),
             "air-defense-playground" => new Vector3(1024f, 12f, 920f),
             "sead-playground" => new Vector3(SeadPlaygroundScenario.DefaultCameraFocus.X, SeadPlaygroundScenario.BaseHeight, SeadPlaygroundScenario.DefaultCameraFocus.Y),
@@ -6752,6 +6998,7 @@ public partial class Main : Node3D
             "infantry-playground" => 120f,
             "infantry-transport" => 120f,
             "helicopter-playground" => 180f,
+            "attack-heli-playground" => AttackHelicopterPlaygroundScenario.DefaultCameraSize,
             "artillery-playground" => 220f,
             "air-defense-playground" => 440f,
             "sead-playground" => SeadPlaygroundScenario.DefaultCameraSize,
@@ -6991,6 +7238,7 @@ public partial class Main : Node3D
             "infantry-playground" => "INFANTRY PLAYGROUND",
             "infantry-transport" => "INFANTRY TRANSPORT PROVING GROUND",
             "helicopter-playground" => "HELICOPTER FLIGHT PROVING GROUND",
+            "attack-heli-playground" => "MI-24D HIND-D ATTACK HELICOPTER PROVING GROUND",
             "artillery-playground" => "BM-21 GRAD ROCKET ARTILLERY PROVING GROUND",
             "air-defense-playground" => "9K35 STRELA-10 AIR DEFENSE & FLARES PROVING GROUND",
             "sead-playground" => "SEAD PLAYGROUND: WEST = PURE M163 VADS | EAST = CHAPARRAL + VADS",

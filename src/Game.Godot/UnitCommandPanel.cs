@@ -143,7 +143,7 @@ internal sealed partial class UnitCommandPanel : PanelContainer
                 reverse |= movement.ReverseSpeed > 0;
             }
             armed |= def.Weapon is not null;
-            attack |= def.Weapon is not null && own.Ammunition > 0;
+            attack |= def.Weapon is not null && own.TotalAmmunition > 0;
             stanceMask |= 1 << (int)own.Stance;
         }
         bool mixedStance = stanceMask != 0 && (stanceMask & (stanceMask - 1)) != 0;

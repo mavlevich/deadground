@@ -260,9 +260,9 @@ public sealed class ArtilleryRocketTests
     [Fact]
     public void WireProtocolV29_RoundTripsFireMissionArtillerySnapshotAndRejectsV28Handshake()
     {
-        Assert.Equal(35, MatchSetup.CurrentProtocolVersion);
-        Assert.Equal(35, WireProtocol.Version);
-        Assert.Equal(84, WireProtocol.UnitSize);
+        Assert.Equal(36, MatchSetup.CurrentProtocolVersion);
+        Assert.Equal(36, WireProtocol.Version);
+        Assert.Equal(89, WireProtocol.UnitSize);
         Assert.Equal(40, WireProtocol.ContactSize);
 
         // 1. FireMissionCommand round-trip

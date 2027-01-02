@@ -204,7 +204,13 @@ public readonly record struct OwnUnitObservation(
     GarrisonSlotKind GarrisonSlotKind = GarrisonSlotKind.None,
     BridgeLayerPhase BridgeLayerPhase = BridgeLayerPhase.Packed,
     byte BridgeLayerProgressPercent = 0,
-    StructureId DeployedBridgeId = default);
+    StructureId DeployedBridgeId = default,
+    ushort SecondaryAmmo1 = 0,
+    ushort SecondaryAmmo2 = 0,
+    byte ActiveWeaponSlot = 0)
+{
+    public int TotalAmmunition => Ammunition + SecondaryAmmo1 + SecondaryAmmo2;
+}
 
 public interface ISimulationRules
 {

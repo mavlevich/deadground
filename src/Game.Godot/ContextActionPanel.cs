@@ -757,10 +757,36 @@ internal sealed partial class ContextActionPanel : PanelContainer
                     artilleryMinReloadTicks = obs.ReloadTicksRemaining;
                 }
             }
-            else if (weaponData is not null && !weaponData.AirTargetsOnly && weaponData.StructuralDamage > 0 && obs.ContainerId == default)
+            else if (obs.ContainerId == default && def is not null)
             {
-                attackGroundCapableCount++;
-                attackGroundAmmoTotal += obs.Ammunition;
+                bool hasAgCapable = false;
+                int unitAgAmmo = 0;
+                if (weaponData is not null && !weaponData.AirTargetsOnly && weaponData.StructuralDamage > 0)
+                {
+                    hasAgCapable = true;
+                    unitAgAmmo += obs.Ammunition;
+                }
+                if (def.SecondaryWeapons is not null)
+                {
+                    for (int s = 0; s < def.SecondaryWeapons.Length && s < 2; s++)
+                    {
+                        WeaponData? secW = FindWeaponData(def.SecondaryWeapons[s]);
+                        if (secW is not null && !secW.IsIndirectFire && !secW.AirTargetsOnly)
+                        {
+                            // Secondary weapons like S-5M rockets (with structural damage) or YakB-12.7 support attack ground
+                            if (secW.StructuralDamage > 0 || weaponData?.StructuralDamage > 0)
+                            {
+                                hasAgCapable = true;
+                                unitAgAmmo += s == 0 ? obs.SecondaryAmmo1 : obs.SecondaryAmmo2;
+                            }
+                        }
+                    }
+                }
+                if (hasAgCapable)
+                {
+                    attackGroundCapableCount++;
+                    attackGroundAmmoTotal += unitAgAmmo;
+                }
             }
 
             if (def?.BridgeLayer is not null && obs.ContainerId == default && obs.SlungById == default)

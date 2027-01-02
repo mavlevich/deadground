@@ -122,7 +122,7 @@ internal sealed partial class RoleBadgeOverlay : Control
             UnitDefinition? definition = hasDefinition ? _catalog.Units[obs.Definition] : null;
             badge.BindUnit(id, roleText, groupNumber, hasDefinition ? _classifications[obs.Definition] : ContactClassification.Unknown);
             WeaponReadinessPresentation readiness = WeaponReadinessPresentation.From(
-                definition?.Weapon is not null, obs.Ammunition, obs.ReloadTicksRemaining,
+                definition?.Weapon is not null, obs.TotalAmmunition, obs.ReloadTicksRemaining,
                 hasDefinition ? _reloadDurations[obs.Definition] : 0);
             bool selected = unitViews.Selected.Contains(id);
             bool needsAttention = obs.Health < (definition?.MaxHealth ?? 100) || readiness.State is WeaponReadinessState.Reloading or WeaponReadinessState.Empty;

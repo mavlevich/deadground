@@ -348,6 +348,17 @@ public sealed class GuidedMissileSystem : ISimulationSystem, IRandomStreamsAware
                     {
                         targetVel3D = new Vector3(fs.Velocity.X, 0f, fs.Velocity.Y);
                     }
+                    else if (targetUnit.Moving)
+                    {
+                        Vector2 toMove = targetUnit.Target - targetUnit.Position;
+                        float moveDistSq = toMove.LengthSquared();
+                        if (moveDistSq > 1f)
+                        {
+                            Vector2 dir2D = toMove / MathF.Sqrt(moveDistSq);
+                            float targetSpeed = Math.Clamp(world.GetUnitSpeed(targetUnit.Id), 0f, 35f);
+                            targetVel3D = new Vector3(dir2D.X * targetSpeed, 0f, dir2D.Y * targetSpeed);
+                        }
+                    }
                     float timeToIntercept = Math.Clamp(distToTarget / MathF.Max(10f, missile.Speed), 0f, 1.8f);
                     Vector3 aimPoint = targetPos + targetVel3D * timeToIntercept;
                     SteerToward(ref missile, aimPoint, dt, turnRateMultiplier: 1.0f);
@@ -397,6 +408,11 @@ public sealed class GuidedMissileSystem : ISimulationSystem, IRandomStreamsAware
                 if (missile.MaxFlightTicks > shortLimit)
                     missile.MaxFlightTicks = shortLimit;
             }
+            else if (missile.StaticTargetPos != default)
+            {
+                // Guided ATGM attacking a static ground point or structure
+                SteerToward(ref missile, missile.StaticTargetPos, dt, turnRateMultiplier: 1.0f);
+            }
 
             Vector3 nextPos = prevPos + missile.Velocity * dt;
             missile.Position = nextPos;
@@ -415,6 +431,20 @@ public sealed class GuidedMissileSystem : ISimulationSystem, IRandomStreamsAware
                 if (segDistSq <= triggerRadius * triggerRadius)
                 {
                     missile.Position = targetCenter;
+                    GuidedMissileState impact = missile;
+                    world.RemoveGuidedMissileAt(mIdx);
+                    TotalMissilesHit++;
+                    OnMissileDetonated?.Invoke(world, tick, impact, true);
+                    continue;
+                }
+            }
+            else if (missile.TargetId.Value == 0 && missile.StaticTargetPos != default)
+            {
+                float triggerRadius = MathF.Max(2.5f, missile.ProximityFuzeRadius);
+                float segDistSq = DistancePointToSegmentSquared(missile.StaticTargetPos, prevPos, nextPos);
+                if (segDistSq <= triggerRadius * triggerRadius)
+                {
+                    missile.Position = missile.StaticTargetPos;
                     GuidedMissileState impact = missile;
                     world.RemoveGuidedMissileAt(mIdx);
                     TotalMissilesHit++;
@@ -638,7 +668,8 @@ public sealed class GuidedMissileSystem : ISimulationSystem, IRandomStreamsAware
     {
         float groundY = world.GetSurfaceHeight(_geometry, unit.Position, unit.SupportSurface);
         float alt = world.GetUnitAltitude(unit.Id);
-        return new Vector3(unit.Position.X, groundY + alt + 2.2f, unit.Position.Y);
+        float verticalOffset = world.IsAirborne(unit.Id) ? 2.2f : 1.35f;
+        return new Vector3(unit.Position.X, groundY + alt + verticalOffset, unit.Position.Y);
     }
 
     private static float DistancePointToSegmentSquared(Vector3 point, Vector3 a, Vector3 b)

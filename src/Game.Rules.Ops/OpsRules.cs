@@ -335,7 +335,8 @@ public sealed record UnitDefinition(
     int InternalCargoSlots = 0,
     bool CanInternalLoad = false,
     bool CanSlingLoad = false,
-    float VisualSignature = 1.0f);
+    float VisualSignature = 1.0f,
+    string[]? SecondaryWeapons = null);
 
 public sealed record FactionData(string Id, string? Name = null);
 
@@ -681,7 +682,11 @@ public sealed class OpsCombatCatalog : IUnitCombatCatalog
                                                 ? WeaponPresentationKind.RotaryAutocannon
                                                 : string.Equals(w.PresentationKind, "tube_artillery", StringComparison.OrdinalIgnoreCase)
                                                     ? WeaponPresentationKind.TubeArtillery
-                                                    : throw new InvalidOperationException($"Unsupported presentation_kind '{w.PresentationKind}'.");
+                                                    : string.Equals(w.PresentationKind, "anti_tank_guided_missile", StringComparison.OrdinalIgnoreCase)
+                                                        ? WeaponPresentationKind.AntiTankGuidedMissile
+                                                        : string.Equals(w.PresentationKind, "unguided_air_rocket", StringComparison.OrdinalIgnoreCase)
+                                                            ? WeaponPresentationKind.UnguidedAirRocket
+                                                            : throw new InvalidOperationException($"Unsupported presentation_kind '{w.PresentationKind}'.");
 
                 MissileGuidanceKind guidanceKind = ParseGuidanceKind(w.GuidanceKind);
 
@@ -756,6 +761,17 @@ public sealed class OpsCombatCatalog : IUnitCombatCatalog
                 unit.FrontSectorAngle > 0f ? unit.FrontSectorAngle : 90f,
                 unit.RearSectorAngle > 0f ? unit.RearSectorAngle : 90f);
             bool leavesWreck = !string.Equals(unit.Classification, "infantry", StringComparison.OrdinalIgnoreCase);
+            WeaponDefinition[]? secondaryWeapons = null;
+            if (unit.SecondaryWeapons is { Length: > 0 })
+            {
+                secondaryWeapons = new WeaponDefinition[unit.SecondaryWeapons.Length];
+                for (int sw = 0; sw < unit.SecondaryWeapons.Length; sw++)
+                {
+                    if (!weapons.TryGetValue(unit.SecondaryWeapons[sw], out WeaponDefinition? swDef))
+                        throw new InvalidOperationException($"Unit '{unit.Id}' references unknown secondary weapon '{unit.SecondaryWeapons[sw]}'.");
+                    secondaryWeapons[sw] = swDef;
+                }
+            }
             _profiles[i] = new UnitCombatProfile(
                 unit.MaxHealth,
                 weapon,
@@ -763,7 +779,8 @@ public sealed class OpsCombatCatalog : IUnitCombatCatalog
                 armor,
                 unit.Radius > 0f ? unit.Radius : 1.0f,
                 leavesWreck,
-                unit.ContainerDestructionDamage > 0 ? unit.ContainerDestructionDamage : 50);
+                unit.ContainerDestructionDamage > 0 ? unit.ContainerDestructionDamage : 50,
+                secondaryWeapons);
         }
     }
 
@@ -1171,7 +1188,9 @@ public static class PrototypeScenario
                     !string.Equals(weapon.PresentationKind, "rocket_artillery", StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(weapon.PresentationKind, "surface_to_air_missile", StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(weapon.PresentationKind, "rotary_autocannon", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(weapon.PresentationKind, "tube_artillery", StringComparison.OrdinalIgnoreCase))
+                    !string.Equals(weapon.PresentationKind, "tube_artillery", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(weapon.PresentationKind, "anti_tank_guided_missile", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(weapon.PresentationKind, "unguided_air_rocket", StringComparison.OrdinalIgnoreCase))
                 {
                     throw new InvalidOperationException($"Unknown weapon presentation_kind '{weapon.PresentationKind}'.");
                 }
@@ -1279,6 +1298,16 @@ public static class PrototypeScenario
                 throw new InvalidOperationException("Invalid unit max health.");
             if (unit.Weapon is not null && !weaponNames.Contains(unit.Weapon))
                 throw new InvalidOperationException("Unknown weapon referenced by unit.");
+            if (unit.SecondaryWeapons is not null)
+            {
+                if (unit.SecondaryWeapons.Length > 2)
+                    throw new InvalidOperationException($"Unit '{unit.Id}' exceeds maximum supported secondary weapons (2).");
+                foreach (string swId in unit.SecondaryWeapons)
+                {
+                    if (string.IsNullOrWhiteSpace(swId) || !weaponNames.Contains(swId))
+                        throw new InvalidOperationException($"Unit '{unit.Id}' references unknown secondary weapon '{swId}'.");
+                }
+            }
             if (unit.TargetPoints is null or { Length: < 1 or > 8 })
                 throw new InvalidOperationException("Invalid target points count.");
             foreach (float height in unit.TargetPoints)

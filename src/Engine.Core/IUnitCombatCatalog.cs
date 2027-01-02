@@ -29,7 +29,9 @@ public enum WeaponPresentationKind : byte
     RifleAk = 6,
     AntiTankRocket = 7,
     RotaryAutocannon = 8,
-    TubeArtillery = 9
+    TubeArtillery = 9,
+    AntiTankGuidedMissile = 10,
+    UnguidedAirRocket = 11
 }
 
 public static class WeaponPresentation
@@ -51,6 +53,8 @@ public static class WeaponPresentation
             (byte)WeaponPresentationKind.AntiTankRocket => WeaponPresentationKind.AntiTankRocket,
             (byte)WeaponPresentationKind.RotaryAutocannon => WeaponPresentationKind.RotaryAutocannon,
             (byte)WeaponPresentationKind.TubeArtillery => WeaponPresentationKind.TubeArtillery,
+            (byte)WeaponPresentationKind.AntiTankGuidedMissile => WeaponPresentationKind.AntiTankGuidedMissile,
+            (byte)WeaponPresentationKind.UnguidedAirRocket => WeaponPresentationKind.UnguidedAirRocket,
             _ => WeaponPresentationKind.None
         };
     }
@@ -81,6 +85,12 @@ public static class WeaponPresentation
 
     public static bool IsSurfaceToAirMissile(ushort presentationId) =>
         GetKind(presentationId) == WeaponPresentationKind.SurfaceToAirMissile;
+
+    public static bool IsAntiTankGuidedMissile(ushort presentationId) =>
+        GetKind(presentationId) == WeaponPresentationKind.AntiTankGuidedMissile;
+
+    public static bool IsUnguidedAirRocket(ushort presentationId) =>
+        GetKind(presentationId) == WeaponPresentationKind.UnguidedAirRocket;
 }
 
 public readonly record struct AccuracyPoint(float Range, float HitProbability);
@@ -129,6 +139,8 @@ public sealed record WeaponDefinition(
 {
     public bool IsGuidedMissile => GuidanceKind != MissileGuidanceKind.None;
     public bool IsAntiTankRocket => WeaponPresentation.IsAntiTankRocket(PresentationId);
+    public bool IsAntiTankGuidedMissile => WeaponPresentation.IsAntiTankGuidedMissile(PresentationId);
+    public bool IsUnguidedAirRocket => WeaponPresentation.IsUnguidedAirRocket(PresentationId);
     public bool CanFireOnMove => MovingAccuracyMultiplier > 0f && !IsIndirectFire && !IsGuidedMissile;
     public float Dispersion => DispersionMils;
 
@@ -186,7 +198,21 @@ public readonly record struct UnitCombatProfile(
     UnitArmor Armor = default,
     float Radius = 1.0f,
     bool LeavesWreck = true,
-    int ContainerDestructionDamage = 50);
+    int ContainerDestructionDamage = 50,
+    WeaponDefinition[]? SecondaryWeapons = null)
+{
+    public bool HasSecondaryWeapons => SecondaryWeapons is { Length: > 0 };
+
+    public int WeaponSlotCount => (Weapon is not null ? 1 : 0) + (SecondaryWeapons?.Length ?? 0);
+
+    public WeaponDefinition? GetWeaponSlot(int slot) => slot switch
+    {
+        0 => Weapon,
+        1 => SecondaryWeapons is { Length: > 0 } ? SecondaryWeapons[0] : null,
+        2 => SecondaryWeapons is { Length: > 1 } ? SecondaryWeapons[1] : null,
+        _ => null
+    };
+}
 
 /// <summary>
 /// Catalog interface providing combat profiles to combat systems.

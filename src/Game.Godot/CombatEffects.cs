@@ -2325,12 +2325,22 @@ void fragment() {
             else if (ev.Kind == CombatEventKind.RocketLaunched)
             {
                 bool isTubeArtillery = WeaponPresentation.IsTubeArtillery(ev.PresentationId);
+                bool isAirRocket = WeaponPresentation.IsUnguidedAirRocket(ev.PresentationId);
                 System.Numerics.Vector3 simOrigin = ev.Origin;
                 System.Numerics.Vector3 simTarget = ev.Target;
-                float projSpeed = isTubeArtillery
-                    ? ArtilleryBallistics.DefaultHowitzerSpeed
-                    : ArtilleryBallistics.DefaultRocketSpeed;
-                ArtilleryBallistics.ComputeTrajectory(simOrigin, simTarget, projSpeed, out int flightTicks, out float apexHeight);
+                int flightTicks;
+                float apexHeight;
+                if (isAirRocket)
+                {
+                    ArtilleryBallistics.ComputeDirectRocketTrajectory(simOrigin, simTarget, ArtilleryBallistics.DefaultAirRocketSpeed, out flightTicks, out apexHeight);
+                }
+                else
+                {
+                    float projSpeed = isTubeArtillery
+                        ? ArtilleryBallistics.DefaultHowitzerSpeed
+                        : ArtilleryBallistics.DefaultRocketSpeed;
+                    ArtilleryBallistics.ComputeTrajectory(simOrigin, simTarget, projSpeed, out flightTicks, out apexHeight);
+                }
                 float flightDuration = flightTicks * Simulation.TickSeconds;
 
                 if (ageSeconds >= flightDuration + RocketTrailSmokeLifetime)
@@ -2357,6 +2367,16 @@ void fragment() {
                         if (ageSeconds < 0.15f)
                         {
                             shooter.ApplyHowitzerRecoil(shotDir);
+                        }
+                    }
+                    else if (isAirRocket)
+                    {
+                        if (shooter.TryGetNextRocketPodTransform(out Transform3D podXform))
+                        {
+                            launchOrigin = podXform.Origin;
+                            tubeBasis = podXform.Basis.Orthonormalized();
+                            backblastPos = podXform.Origin + tubeBasis.Z * 2.2f;
+                            hasBackblast = true;
                         }
                     }
                     else
@@ -2553,9 +2573,13 @@ void fragment() {
                 Basis tubeBasis = Basis.Identity;
                 bool hasBackblast = false;
 
+                bool isAtgm = WeaponPresentation.IsAntiTankGuidedMissile(ev.PresentationId);
                 if (ev.ShooterUnitId.Value != 0 && unitViews.Views.TryGetValue(ev.ShooterUnitId, out UnitView? shooter))
                 {
-                    if (shooter.TryGetNextLaunchTubeTransform(out Transform3D tubeXform))
+                    bool foundOrigin = isAtgm
+                        ? shooter.TryGetNextAtgmTransform(out Transform3D tubeXform)
+                        : shooter.TryGetNextLaunchTubeTransform(out tubeXform);
+                    if (foundOrigin)
                     {
                         launchOrigin = tubeXform.Origin;
                         tubeBasis = tubeXform.Basis.Orthonormalized();
@@ -2617,18 +2641,41 @@ void fragment() {
                     continue;
 
                 bool hit = ev.Result == HitResult.Penetrated;
-                SpawnAirburst(target, hit, ageSeconds);
-                if (ageSeconds < 0.25f)
+                bool isAtgm = WeaponPresentation.IsAntiTankGuidedMissile(ev.PresentationId);
+                if (isAtgm)
                 {
-                    PlaySound(
-                        _airburstVariants[_presentationRng.Next(AirburstVariantCount)],
-                        target,
-                        SoundPriority.Explosion,
-                        maxDistance: 1300f,
-                        unitSize: 68f);
-                    if (hit)
+                    SpawnExplosion(target + new Vector3(0f, 0.45f, 0f), ageSeconds, scaleMultiplier: hit ? 1.15f : 0.72f, lifetimeMultiplier: 1.0f);
+                    SpawnArtilleryBurstParticles(target, ageSeconds, scale: hit ? 0.72f : 0.45f);
+                    SpawnFlashLight(target + new Vector3(0f, 1.4f, 0f), energy: hit ? 12.0f : 6.0f, range: 26f, lifetime: 0.22f);
+                    if (ageSeconds < 0.25f)
                     {
-                        OnBlastImpulse?.Invoke(target, 0.55f);
+                        PlaySound(
+                            _artilleryImpactVariants[_presentationRng.Next(ArtilleryImpactVariantCount)],
+                            target,
+                            SoundPriority.Explosion,
+                            maxDistance: 1350f,
+                            unitSize: 70f);
+                        if (hit)
+                        {
+                            OnBlastImpulse?.Invoke(target, 0.65f);
+                        }
+                    }
+                }
+                else
+                {
+                    SpawnAirburst(target, hit, ageSeconds);
+                    if (ageSeconds < 0.25f)
+                    {
+                        PlaySound(
+                            _airburstVariants[_presentationRng.Next(AirburstVariantCount)],
+                            target,
+                            SoundPriority.Explosion,
+                            maxDistance: 1300f,
+                            unitSize: 68f);
+                        if (hit)
+                        {
+                            OnBlastImpulse?.Invoke(target, 0.55f);
+                        }
                     }
                 }
             }

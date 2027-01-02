@@ -487,8 +487,8 @@ public sealed class VehicleSeparationTests
     [Fact]
     public void Scenario12_NetworkReplication_WaitingForClearance_WireProtocol()
     {
-        Assert.Equal(35, MatchSetup.CurrentProtocolVersion);
-        Assert.Equal(35, WireProtocol.Version);
+        Assert.Equal(36, MatchSetup.CurrentProtocolVersion);
+        Assert.Equal(36, WireProtocol.Version);
 
         OwnUnitObservation unit = new(
             Id: new EntityId(42),
