@@ -490,4 +490,130 @@ public sealed class AttackHelicopterCombatTests
         Assert.Equal(SessionConnectionState.Failed, legacyClient.State);
         Assert.Contains("ProtocolVersionMismatch", legacyClient.StatusDescription);
     }
+
+    private static (Simulation Sim, EntityId CobraId, EntityId TargetId, CombatSystem Combat, GuidedMissileSystem Missiles)
+        CreateCobraDuel(string targetUnitId, Vector2 targetPos, bool cobraAirborne = true, bool targetHoldFire = true, ulong seed = 2501UL)
+    {
+        UnitCatalog catalog = ColdWarContent.LoadCatalog();
+        ushort[] flatHeights = new ushort[201 * 201];
+        Array.Fill(flatHeights, (ushort)400);
+        HeightMap map = new(201, 201, 10.0f, 0.01f, flatHeights);
+        StaticGeometry geometry = new(map, ReadOnlySpan<OpaqueStructure>.Empty);
+        OpsRules rules = new(geometry, catalog);
+        WorldState world = new(map);
+
+        ushort ah1sIdx = catalog.RequireDefinitionIndex("ah1s");
+        UnitDefinition ah1sDef = catalog.RequireDefinition("ah1s");
+        ushort targetIdx = catalog.RequireDefinitionIndex(targetUnitId);
+        UnitDefinition targetDef = catalog.RequireDefinition(targetUnitId);
+
+        Vector2 cobraPos = new(1700f, 1000f);
+        EntityId cobraId = world.CreateUnit(2, ah1sIdx, cobraPos, ah1sDef.Speed, ah1sDef.MaxHealth, catalog.GetAmmoCapacity(ah1sDef), MathF.PI * 0.5f);
+        EntityId targetId = world.CreateUnit(1, targetIdx, targetPos, targetDef.Speed, targetDef.MaxHealth, catalog.GetAmmoCapacity(targetDef), -MathF.PI * 0.5f, passengerCapacity: targetDef.PassengerCapacity);
+
+        Simulation sim = new(world, rules, seed);
+        if (cobraAirborne)
+        {
+            SetAirborne(sim, cobraId, 55f, AltitudeBand.High, cobraPos, MathF.PI * 0.5f);
+        }
+        if (targetHoldFire)
+        {
+            sim.TryEnqueue(1, new SetFireStanceCommand(1, 0, targetId, FireStance.HoldFire));
+        }
+
+        CombatSystem combat = sim.Combat ?? throw new InvalidOperationException("Missing CombatSystem");
+        GuidedMissileSystem missiles = sim.GuidedMissiles ?? throw new InvalidOperationException("Missing GuidedMissileSystem");
+        return (sim, cobraId, targetId, combat, missiles);
+    }
+
+    [Fact]
+    public void Ah1sCobra_CatalogAndMultiWeaponProfile_ValidatesAllThreeWeapons()
+    {
+        UnitCatalog catalog = ColdWarContent.LoadCatalog();
+        UnitDefinition cobra = catalog.RequireDefinition("ah1s");
+        ushort idx = catalog.RequireDefinitionIndex("ah1s");
+        OpsCombatCatalog combatCatalog = new(catalog);
+
+        Assert.True(combatCatalog.TryGetProfile(idx, out UnitCombatProfile profile));
+        Assert.Equal("us", cobra.Faction);
+        Assert.Equal(3, profile.WeaponSlotCount);
+        Assert.True(profile.HasSecondaryWeapons);
+        Assert.Equal("atgm_bgm71_tow", profile.GetWeaponSlot(0)?.Id);
+        Assert.Equal("rocket_70mm_hydra", profile.GetWeaponSlot(1)?.Id);
+        Assert.Equal("autocannon_20mm_m197", profile.GetWeaponSlot(2)?.Id);
+        Assert.True(profile.GetWeaponSlot(0)!.IsAntiTankGuidedMissile);
+        Assert.Equal(MissileGuidanceKind.Optical, profile.GetWeaponSlot(0)!.GuidanceKind);
+        Assert.Equal(8, profile.GetWeaponSlot(0)!.AmmoCapacity);
+        Assert.True(profile.GetWeaponSlot(1)!.IsUnguidedAirRocket);
+        Assert.Equal(38, profile.GetWeaponSlot(1)!.AmmoCapacity);
+        Assert.Equal(4, profile.GetWeaponSlot(1)!.SalvoCount);
+        Assert.True(profile.GetWeaponSlot(2)!.CanTargetAir);
+        Assert.Equal(750, profile.GetWeaponSlot(2)!.AmmoCapacity);
+        Assert.Equal(0, cobra.PassengerCapacity);
+        Assert.True(cobra.VisualSignature < 1.0f, "Narrow AH-1S Cobra silhouette should have visual_signature < 1.0.");
+        Assert.NotNull(cobra.Flares);
+        Assert.Equal(12, cobra.Flares!.Charges);
+    }
+
+    [Fact]
+    public void Ah1sCobra_OpticalTow_DestroysT62AtStandoffWithExactTwoMissiles()
+    {
+        // Soviet T-62 at 1,400 m west: inside 1,750 m BGM-71 TOW range, outside 1,000 m Hydra range
+        var (sim, cobraId, tankId, _, missiles) = CreateCobraDuel("t62", new Vector2(300f, 1000f));
+
+        bool sawTowInFlight = false;
+        for (int t = 0; t < 480; t++)
+        {
+            sim.Step();
+            if (sim.World.GuidedMissileCount > 0)
+                sawTowInFlight = true;
+            if (!sim.World.TryGetUnit(tankId, out _))
+                break;
+        }
+
+        Assert.True(sawTowInFlight, "AH-1S Cobra should launch optical BGM-71 TOW against standoff T-62.");
+        Assert.Equal(2, missiles.TotalMissilesHit);
+        Assert.False(sim.World.TryGetUnit(tankId, out _), "T-62 should be destroyed by BGM-71 TOW ATGMs.");
+        Assert.True(sim.World.TryGetCombatState(cobraId, out WorldState.CombatState cs));
+        // 8 initial TOWs - 2 fired = 6 remaining (1-channel SACLOS prevents wasting a 3rd TOW)
+        Assert.Equal(6, cs.Ammunition);
+        Assert.Equal(38, cs.SecondaryAmmo1);
+        Assert.Equal(750, cs.SecondaryAmmo2);
+    }
+
+    [Fact]
+    public void Ah1sCobra_ConservesTowsAgainstInfantry_AndEngagesMi24dWith20mmVulcan()
+    {
+        // 1. Soviet Rifleman at 700 m: Cobra conserves all 8 TOWs and fires 4-rocket Hydra 70 salvo
+        {
+            var (sim, cobraId, infId, _, _) = CreateCobraDuel("soviet_rifleman", new Vector2(1000f, 1000f));
+            bool sawHydra = false;
+            for (int t = 0; t < 240; t++)
+            {
+                sim.Step();
+                if (sim.World.ArtilleryProjectiles.Length > 0)
+                    sawHydra = true;
+                if (!sim.World.TryGetUnit(infId, out _) && sawHydra && t > 60)
+                    break;
+            }
+            Assert.True(sim.World.TryGetCombatState(cobraId, out WorldState.CombatState cs));
+            Assert.Equal(8, cs.Ammunition);
+            Assert.True(sawHydra, "AH-1S Cobra should fire Hydra 70 rocket salvo against infantry.");
+            Assert.True(cs.SecondaryAmmo1 <= 34, $"Expected 4-rocket Hydra salvo consumed, remaining={cs.SecondaryAmmo1}");
+        }
+
+        // 2. Airborne Soviet Mi-24D at 600 m: Cobra engages air target with 20 mm M197 rotary chin cannon
+        {
+            var (sim, cobraId, hindId, combat, _) = CreateCobraDuel("mi24d", new Vector2(1100f, 1000f));
+            SetAirborne(sim, hindId, 50f, AltitudeBand.High, new Vector2(1100f, 1000f), -MathF.PI * 0.5f);
+            for (int t = 0; t < 160; t++)
+                sim.Step();
+
+            Assert.True(sim.World.TryGetCombatState(cobraId, out WorldState.CombatState cs));
+            Assert.Equal(8, cs.Ammunition);
+            Assert.Equal(38, cs.SecondaryAmmo1);
+            Assert.True(cs.SecondaryAmmo2 < 750, "20mm M197 rotary cannon should engage airborne Mi-24D.");
+            Assert.True(combat.TotalShotsFired > 0);
+        }
+    }
 }
