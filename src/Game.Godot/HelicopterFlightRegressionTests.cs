@@ -24,7 +24,8 @@ internal static class HelicopterFlightRegressionTests
         CheckBoardThenTakeOffInPlaceViaContextPanel(scene);
         CheckMi8mtUnitViewRigWreckAndContact(scene);
         CheckMi24dAttackHelicopterRigWeaponsAndHud(scene);
-        GD.Print("HELICOPTER_FLIGHT_REGRESSIONS_OK 9/9 passed: ch47d_rig_animation ch47d_cargo_visuals_zone_circle helicopter_sound_zero_alloc ch47d_wreck_no_blur enemy_helicopter_contact context_panel_zero_alloc board_then_takeoff_in_place mi8mt_rig_wreck_contact mi24d_attack_rig_weapons_hud");
+        CheckAh1sCobraRigWeaponsAndHud(scene);
+        GD.Print("HELICOPTER_FLIGHT_REGRESSIONS_OK 10/10 passed: ch47d_rig_animation ch47d_cargo_visuals_zone_circle helicopter_sound_zero_alloc ch47d_wreck_no_blur enemy_helicopter_contact context_panel_zero_alloc board_then_takeoff_in_place mi8mt_rig_wreck_contact mi24d_attack_rig_weapons_hud ah1s_cobra_rig_weapons_hud");
     }
 
     private static void RequireNoShadowCasting(Node node, string label)
@@ -679,6 +680,96 @@ internal static class HelicopterFlightRegressionTests
             Node3D? wreckTailBlur = wreck.Model.FindChild("TailRotorBlur", recursive: true, owned: false) as Node3D;
             Require(wreckMainBlur is not null && !wreckMainBlur.Visible, "Mi-24D wreck must hide MainRotorBlur.");
             Require(wreckTailBlur is not null && !wreckTailBlur.Visible, "Mi-24D wreck must hide TailRotorBlur.");
+        }
+        finally
+        {
+            scene.RemoveChild(card);
+            card.QueueFree();
+            scene.RemoveChild(parent);
+            parent.QueueFree();
+        }
+    }
+
+    private static void CheckAh1sCobraRigWeaponsAndHud(Node3D scene)
+    {
+        Node3D parent = new();
+        UnitCatalog catalog = ColdWarContent.LoadCatalog();
+        SelectionCard card = new(catalog);
+        scene.AddChild(parent);
+        scene.AddChild(card);
+        try
+        {
+            UnitView view = new("ah1s", faction: "us", classification: "helicopter");
+            parent.AddChild(view.Root);
+
+            Require(view.HasVehicleModel, "AH-1S Cobra must instantiate its 3-LOD PBR GLB visual.");
+            Require(view.IsHelicopter, "AH-1S Cobra UnitView must detect helicopter capability.");
+            Require(view.LodCount == 3, $"AH-1S Cobra expected 3 LODs, got {view.LodCount}.");
+
+            view.UpdatePosition(new Vector3(1460f, 4f, 810f));
+            view.SetHullHeading(MathF.PI * 0.5f);
+            view.UpdateFlightState(55.0f, -0.06f, 0.0f, FlightPhase.Airborne);
+            for (int f = 0; f < 120; f++)
+            {
+                view.UpdateEffects(0.016);
+            }
+
+            Require(view.AreRotorBlursVisible, "Airborne AH-1S Cobra must display rotor blur discs at full RPM.");
+            Require(view.TryGetMuzzleTransformForTarget(new Vector3(800f, 4f, 810f), out _),
+                "AH-1S Cobra must resolve chin M197 20mm Muzzle transform.");
+            bool gotPodA = view.TryGetNextRocketPodTransform(out Transform3D podA);
+            bool gotPodB = view.TryGetNextRocketPodTransform(out Transform3D podB);
+            Require(gotPodA && gotPodB && podA.Origin.DistanceTo(podB.Origin) > 1.2f,
+                "AH-1S Cobra must resolve alternating Hydra 70 RocketPodLeft and RocketPodRight transforms.");
+            bool gotAtgmA = view.TryGetNextAtgmTransform(out Transform3D atgmA);
+            bool gotAtgmB = view.TryGetNextAtgmTransform(out Transform3D atgmB);
+            Require(gotAtgmA && gotAtgmB && atgmA.Origin.DistanceTo(atgmB.Origin) > 2.0f,
+                "AH-1S Cobra must resolve alternating M65 TOW AtgmLeft and AtgmRight transforms.");
+
+            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 60; f++)
+            {
+                view.UpdateEffects(0.016);
+            }
+            long allocDelta = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+            Require(allocDelta == 0, $"AH-1S Cobra steady-state UpdateEffects must allocate 0 bytes, got {allocDelta}.");
+
+            ushort ah1sDef = catalog.RequireDefinitionIndex("ah1s");
+            OwnUnitObservation cobraObs = new(
+                new EntityId(88),
+                ah1sDef,
+                new NumericsVector2(1460f, 810f),
+                0,
+                Health: 135,
+                Ammunition: 7,
+                ReloadTicksRemaining: 0,
+                Altitude: 55f,
+                FlightPhase: FlightPhase.Airborne,
+                AltitudeBand: AltitudeBand.High,
+                HasFlightCapability: true,
+                FlareCharges: 12,
+                CountermeasureFlags: CountermeasureFlags.HasFlares | CountermeasureFlags.AutoFlares,
+                SecondaryAmmo1: 34,
+                SecondaryAmmo2: 735,
+                ActiveWeaponSlot: 0);
+            card.UpdateSingleOwnUnit(cobraObs);
+            Require(card.Line2Text.Contains("TOW 7/8", StringComparison.Ordinal) &&
+                    card.Line2Text.Contains("HYD 34/38", StringComparison.Ordinal) &&
+                    card.Line2Text.Contains("20mm 735/750", StringComparison.Ordinal),
+                $"AH-1S SelectionCard expected 'TOW 7/8 | HYD 34/38 | 20mm 735/750', got '{card.Line2Text}'.");
+
+            // Expended TOWs (0/8) with remaining Hydra/20mm must remain Ready
+            card.UpdateSingleOwnUnit(cobraObs with { Ammunition = 0, ActiveWeaponSlot = 1 });
+            Require(card.Readiness.State == DeadGround.Sandbox.WeaponReadinessState.Ready,
+                "AH-1S Cobra with 0 TOWs but remaining Hydra/20mm must stay Ready.");
+
+            WreckView wreck = new("ah1s", faction: "us", initialCameraSize: 80f);
+            parent.AddChild(wreck.Root);
+            Require(wreck.HasVehicleModel, "AH-1S Cobra wreck must instantiate its authored GLB visual.");
+            Node3D? wreckMainBlur = wreck.Model.FindChild("MainRotorBlur", recursive: true, owned: false) as Node3D;
+            Node3D? wreckTailBlur = wreck.Model.FindChild("TailRotorBlur", recursive: true, owned: false) as Node3D;
+            Require(wreckMainBlur is not null && !wreckMainBlur.Visible, "AH-1S Cobra wreck must hide MainRotorBlur.");
+            Require(wreckTailBlur is not null && !wreckTailBlur.Visible, "AH-1S Cobra wreck must hide TailRotorBlur.");
         }
         finally
         {

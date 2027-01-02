@@ -38,6 +38,7 @@ public static class AttackHelicopterPlaygroundScenario
     public static readonly Vector2 UsApc2Pos = new(1080.0f, 745.0f);
     public static readonly Vector2 UsVadsPos = new(1500.0f, 620.0f);
     public static readonly Vector2 UsChaparralPos = new(1540.0f, 440.0f);
+    public static readonly Vector2 UsCobraPos = new(1460.0f, 810.0f);
     public static readonly Vector2 UsInfantryBasePos = new(1010.0f, 700.0f);
 
     public static readonly Vector2 DefaultCameraFocus = new(560.0f, 700.0f);
@@ -147,6 +148,9 @@ public static class AttackHelicopterPlaygroundScenario
         ushort chapIdx = catalog.RequireDefinitionIndex("m48_chaparral");
         UnitDefinition chapDef = catalog.RequireDefinition("m48_chaparral");
 
+        ushort ah1sIdx = catalog.RequireDefinitionIndex("ah1s");
+        UnitDefinition ah1sDef = catalog.RequireDefinition("ah1s");
+
         ushort usRifleIdx = catalog.RequireDefinitionIndex("us_rifleman");
         UnitDefinition usRifleDef = catalog.RequireDefinition("us_rifleman");
 
@@ -170,6 +174,7 @@ public static class AttackHelicopterPlaygroundScenario
         world.CreateUnit(2, m113Idx, UsApc2Pos, m113Def.Speed, m113Def.MaxHealth, catalog.GetAmmoCapacity(m113Def), facingWest, passengerCapacity: m113Def.PassengerCapacity);
         world.CreateUnit(2, vadsIdx, UsVadsPos, vadsDef.Speed, vadsDef.MaxHealth, catalog.GetAmmoCapacity(vadsDef), facingWest);
         world.CreateUnit(2, chapIdx, UsChaparralPos, chapDef.Speed, chapDef.MaxHealth, catalog.GetAmmoCapacity(chapDef), facingWest);
+        EntityId usCobra = world.CreateUnit(2, ah1sIdx, UsCobraPos, ah1sDef.Speed, ah1sDef.MaxHealth, catalog.GetAmmoCapacity(ah1sDef), facingWest);
 
         for (int i = 0; i < 3; i++)
         {
@@ -194,6 +199,24 @@ public static class AttackHelicopterPlaygroundScenario
             hcs.HullHeading = -MathF.PI * 0.5f; // Facing +X (east)
             hcs.TurretYaw = -MathF.PI * 0.5f;
             sim.World.SetCombatState(hindAlpha, hcs);
+        }
+
+        // Start US AH-1S Cobra airborne at NOE hover (18 m) guarding the southern flank of the US column
+        if (sim.World.TryGetFlightState(usCobra, out WorldState.UnitFlightState cfs))
+        {
+            cfs.Initialized = true;
+            cfs.HasCapability = true;
+            cfs.Phase = FlightPhase.Airborne;
+            cfs.DesiredBand = AltitudeBand.Low;
+            cfs.Altitude = 18.0f;
+            cfs.TargetPosition = UsCobraPos;
+            sim.World.SetFlightState(usCobra, cfs);
+        }
+        if (sim.World.TryGetCombatState(usCobra, out WorldState.CombatState ccs))
+        {
+            ccs.HullHeading = MathF.PI * 0.5f; // Facing -X (west)
+            ccs.TurretYaw = MathF.PI * 0.5f;
+            sim.World.SetCombatState(usCobra, ccs);
         }
 
         return sim;

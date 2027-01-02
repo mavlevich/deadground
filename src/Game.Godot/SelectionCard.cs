@@ -457,10 +457,11 @@ internal sealed partial class SelectionCard : PanelContainer
 
             if (def.SecondaryWeapons is { Length: > 0 })
             {
+                string primaryShort = ownWeapon is not null ? FormatShortWeaponTag(ownWeapon.Id) : "ATGM";
                 WeaponData? sec1 = FindWeapon(def.SecondaryWeapons[0]);
                 int sec1Max = sec1?.AmmoCapacity ?? 0;
                 string sec1Short = sec1 is not null ? FormatShortWeaponTag(sec1.Id) : def.SecondaryWeapons[0];
-                string line = $"ATGM {ownUnit.Ammunition}/{maxAmmo} | {sec1Short} {ownUnit.SecondaryAmmo1}/{sec1Max}";
+                string line = $"{primaryShort} {ownUnit.Ammunition}/{maxAmmo} | {sec1Short} {ownUnit.SecondaryAmmo1}/{sec1Max}";
                 if (def.SecondaryWeapons.Length > 1)
                 {
                     WeaponData? sec2 = FindWeapon(def.SecondaryWeapons[1]);
@@ -968,14 +969,20 @@ internal sealed partial class SelectionCard : PanelContainer
         "atgm_9m17p_falanga" => "9M17P Falanga ATGM",
         "rocket_57mm_s5m" => "UB-32 57mm S-5M Rockets",
         "mg_12_7mm_yakb" => "12.7mm YakB-12.7 Rotary",
+        "atgm_bgm71_tow" => "BGM-71 TOW ATGM",
+        "rocket_70mm_hydra" => "M261 70mm Hydra Rockets",
+        "autocannon_20mm_m197" => "20mm M197 Vulcan",
         _ => id
     };
 
     private static string FormatShortWeaponTag(string id) => id switch
     {
-        "atgm_9m17p_falanga" => "Falanga",
+        "atgm_9m17p_falanga" => "ATGM",
         "rocket_57mm_s5m" => "S-5M",
         "mg_12_7mm_yakb" => "YakB",
+        "atgm_bgm71_tow" => "TOW",
+        "rocket_70mm_hydra" => "HYD",
+        "autocannon_20mm_m197" => "20mm",
         _ => id
     };
 

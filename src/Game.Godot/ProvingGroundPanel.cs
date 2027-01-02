@@ -37,6 +37,7 @@ internal sealed partial class ProvingGroundPanel : PanelContainer
         ("CH-47D", "ch47d"),
         ("Mi-8MT", "mi8mt"),
         ("Mi-24D Hind", "mi24d"),
+        ("AH-1S Cobra", "ah1s"),
     ];
 
     private readonly VBoxContainer _body;
