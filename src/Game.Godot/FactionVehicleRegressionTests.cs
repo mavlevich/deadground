@@ -211,6 +211,7 @@ internal static class FactionVehicleRegressionTests
 
         CheckPbrVehicleMaterials("res://Assets/Vehicles/M151A2/m151a2.glb");
         CheckPbrHelicopterMaterials("res://Assets/Vehicles/MI24D/mi24d.glb");
+        CheckPbrHelicopterMaterials("res://Assets/Vehicles/AH1S/ah1s.glb");
     }
 
     private static void CheckPbrHelicopterMaterials(string path)

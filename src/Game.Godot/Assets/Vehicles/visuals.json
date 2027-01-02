@@ -217,6 +217,14 @@
     ],
     "scale": 1.0
   },
+  "ah1s": {
+    "scene": "res://Assets/Vehicles/AH1S/ah1s.glb",
+    "lods": [
+      "res://Assets/Vehicles/AH1S/ah1s_lod1.glb",
+      "res://Assets/Vehicles/AH1S/ah1s_lod2.glb"
+    ],
+    "scale": 1.0
+  },
   "contact_helicopter": {
     "scene": "res://Assets/Vehicles/CH47/ch47_lod1.glb",
     "lods": [

@@ -91,6 +91,7 @@ public partial class VehiclePreviewView : Node3D
             "m577" => "res://Assets/Vehicles/M577/manifest.json",
             "m151a2" => "res://Assets/Vehicles/M151A2/manifest.json",
             "mi24d" => "res://Assets/Vehicles/MI24D/manifest.json",
+            "ah1s" => "res://Assets/Vehicles/AH1S/manifest.json",
             "t62alt" => "res://Assets/Vehicles/T62Alt/manifest.json",
             "m60a1" => "res://Assets/Vehicles/M60/manifest.json",
             _ => "res://Assets/Vehicles/T62/manifest.json"
@@ -194,7 +195,7 @@ public partial class VehiclePreviewView : Node3D
         {
             Environment = new Godot.Environment
             {
-                BackgroundMode = _previewUnitId is "m151a2" or "mi24d"
+                BackgroundMode = _previewUnitId is "m151a2" or "mi24d" or "ah1s"
                     ? Godot.Environment.BGMode.Sky
                     : Godot.Environment.BGMode.Color,
                 BackgroundColor = new Color("161d1a"),
@@ -497,6 +498,9 @@ public partial class VehiclePreviewView : Node3D
             ("mi24d", 1) => "res://Assets/Vehicles/MI24D/mi24d_lod1.glb",
             ("mi24d", 2) => "res://Assets/Vehicles/MI24D/mi24d_lod2.glb",
             ("mi24d", _) => "res://Assets/Vehicles/MI24D/mi24d.glb",
+            ("ah1s", 1) => "res://Assets/Vehicles/AH1S/ah1s_lod1.glb",
+            ("ah1s", 2) => "res://Assets/Vehicles/AH1S/ah1s_lod2.glb",
+            ("ah1s", _) => "res://Assets/Vehicles/AH1S/ah1s.glb",
             ("t62alt", 1) => "res://Assets/Vehicles/T62Alt/t62alt_lod1.glb",
             ("t62alt", 2) => "res://Assets/Vehicles/T62Alt/t62alt_lod2.glb",
             ("t62alt", _) => "res://Assets/Vehicles/T62Alt/t62alt.glb",
@@ -523,6 +527,7 @@ public partial class VehiclePreviewView : Node3D
             "m577" => "M577 Command",
             "m151a2" => "M151A2 MUTT",
             "mi24d" => "Mi-24D Hind-D",
+            "ah1s" => "AH-1S Cobra",
             "t62alt" => "T-62",
             "m60a1" => "M60A1 Patton",
             _ => "T-62"
@@ -535,6 +540,7 @@ public partial class VehiclePreviewView : Node3D
             "m577" => "M577",
             "m151a2" => "M151A2",
             "mi24d" => "MI24D",
+            "ah1s" => "AH1S",
             "t62alt" => "T62Alt",
             "m60a1" => "M60A1",
             _ => "T62"
@@ -545,7 +551,7 @@ public partial class VehiclePreviewView : Node3D
         _t62Root.AddChild(_t62ModelInstance);
         _t62Label.Position = _previewUnitId switch
         {
-            "mi24d" => new Vector3(0, 5.4f, 0),
+            "mi24d" or "ah1s" => new Vector3(0, 5.4f, 0),
             "pmp_kraz255" or "m812_ribbon" or "m577" => new Vector3(0, 4.1f, 0),
             _ => new Vector3(0, 3.2f, 0)
         };
@@ -665,7 +671,7 @@ public partial class VehiclePreviewView : Node3D
     private CameraPreset[] ActivePresets => _previewUnitId switch
     {
         "m151a2" => _compactHeroPresets,
-        "mi24d" => _helicopterHeroPresets,
+        "mi24d" or "ah1s" => _helicopterHeroPresets,
         _ => _presets
     };
 
@@ -868,6 +874,7 @@ public partial class VehiclePreviewView : Node3D
                 "m577" => "DEAD GROUND   /   M577 COMMAND VEHICLE ASSET PREVIEW",
                 "m151a2" => "DEAD GROUND   /   M151A2 MUTT VEHICLE ASSET PREVIEW",
                 "mi24d" => "DEAD GROUND   /   MI-24D HIND-D ATTACK HELICOPTER PREVIEW",
+                "ah1s" => "DEAD GROUND   /   BELL AH-1S COBRA ATTACK HELICOPTER PREVIEW",
                 "t62alt" => "DEAD GROUND   /   T-62 VEHICLE ASSET PREVIEW",
                 "m60a1" => "DEAD GROUND   /   M60A1 VEHICLE ASSET PREVIEW",
                 _ => "DEAD GROUND   /   T-62 VEHICLE ASSET PREVIEW"

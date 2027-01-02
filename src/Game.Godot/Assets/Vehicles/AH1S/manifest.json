@@ -1,0 +1,53 @@
+{
+  "unit_id": "ah1s",
+  "display_name": "Bell AH-1S Cobra",
+  "faction": "us",
+  "category": "attack_helicopter",
+  "source": {
+    "title": "Bell AH-1 SuperCobra",
+    "author": "drcrazzie",
+    "author_url": "https://sketchfab.com/drcrazzie",
+    "url": "https://sketchfab.com/3d-models/bell-ah-1-supercobra-6ee99382b2764fa6a3d761c3d4caec43",
+    "license": "CC-BY-4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "modifications": "Normalized to 1:1 metric scale (13.41 m main rotor), Cold War US Army CARC Olive Drab PBR grading, dielectric smoked canopy glass, added M65 quad TOW launcher pods, articulated Dead Ground rotor/turret/ordnance rigging, and 3-LOD decimation."
+  },
+  "lods": [
+    {
+      "lod": 0,
+      "file": "ah1s.glb",
+      "triangles": 30592,
+      "size_bytes": 3759808,
+      "bounds_m": {
+        "width_x": 13.41,
+        "length_y": 16.138,
+        "height_z": 3.816,
+        "min_z": 0.0
+      }
+    },
+    {
+      "lod": 1,
+      "file": "ah1s_lod1.glb",
+      "triangles": 15360,
+      "size_bytes": 1414804,
+      "bounds_m": {
+        "width_x": 13.41,
+        "length_y": 16.138,
+        "height_z": 3.816,
+        "min_z": -0.0
+      }
+    },
+    {
+      "lod": 2,
+      "file": "ah1s_lod2.glb",
+      "triangles": 7627,
+      "size_bytes": 591144,
+      "bounds_m": {
+        "width_x": 13.41,
+        "length_y": 16.138,
+        "height_z": 3.818,
+        "min_z": -0.0019
+      }
+    }
+  ]
+}
